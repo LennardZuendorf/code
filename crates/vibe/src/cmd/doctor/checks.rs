@@ -269,9 +269,13 @@ fn entries<'a>(listing: &'a str, id: &str) -> Vec<Vec<&'a str>> {
 
 /// True when the listing says the plugin `id` is installed but not enabled.
 fn listed_disabled(listing: &str, id: &str) -> bool {
-    entries(listing, id)
-        .iter()
-        .any(|b| b.iter().any(|l| l.to_lowercase().contains("disabled")))
+    entries(listing, id).iter().any(|b| {
+        b.iter().any(|l| {
+            let l = l.to_lowercase();
+            // Droid lists a disabled plugin under `Inactive:` as `not enabled`.
+            l.contains("disabled") || l.contains("not enabled")
+        })
+    })
 }
 
 /// The scopes the listing shows for `id`: Claude's `Scope:` field, Droid's `[scope]`, OMP's

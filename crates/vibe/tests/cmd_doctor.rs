@@ -831,6 +831,19 @@ fn the_unrecorded_multicall_links_beside_an_installed_binary_are_checked() {
 // --- fix round 1 ----------------------------------------------------------------------
 
 #[test]
+fn a_droid_row_under_inactive_is_a_disabled_plugin() {
+    // Verified against droid 0.228.0: a plugin whose `enabledPlugins` entry is false is listed
+    // under an `Inactive:` heading with the words `not enabled` (never `disabled`).
+    let fx = fixture("doctor-droid-inactive");
+    fx.home.write(
+        "droid-list.txt",
+        &format!("Installed plugins:\nInactive:\n  vibe@{VERSION}  [user]  abc  not enabled\n"),
+    );
+    let out = fx.doctor(&["--droid"]);
+    assert!(failures(&out).contains("plugin-disabled"), "{}", out.text());
+}
+
+#[test]
 fn another_plugins_disabled_row_does_not_fail_vibe() {
     let fx = fixture("doctor-other-rows");
     // Codex: a table, one row per plugin, no blank lines.
