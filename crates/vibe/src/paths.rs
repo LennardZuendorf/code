@@ -88,6 +88,9 @@ pub struct Paths {
     pub omp_dir: PathBuf,
     /// The shared skills hub.
     pub agents_skills: PathBuf,
+    /// Extra roots a run may write under: the repository of a `--local` run and the directory
+    /// beside the binary where the multicall links go. Empty for a plain run.
+    pub extra_roots: Vec<PathBuf>,
 }
 
 impl Paths {
@@ -144,7 +147,17 @@ impl Paths {
             claude_config_env: claude_override,
             claude_json,
             codex_dir,
+            extra_roots: Vec::new(),
         })
+    }
+
+    /// A copy that may also write under `root` (a repository, or the directory of the binary).
+    pub fn with_root(&self, root: &Path) -> Paths {
+        let mut paths = self.clone();
+        if !paths.extra_roots.iter().any(|r| r == root) {
+            paths.extra_roots.push(root.to_path_buf());
+        }
+        paths
     }
 
     /// Refuses projection through an ancestor that escapes the configured target root.
@@ -168,6 +181,7 @@ impl Paths {
         ];
         let root = roots
             .into_iter()
+            .chain(self.extra_roots.iter())
             .filter(|r| path.starts_with(r))
             .max_by_key(|r| r.components().count())
             .ok_or_else(|| fail("outside configured projection roots"))?;

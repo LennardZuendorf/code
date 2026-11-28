@@ -386,21 +386,47 @@ fn install_command(
     ))
 }
 
-/// `uninstall` and `doctor` act on every host and the global scope only, for now.
-fn refuse_selection(hosts: &HostArgs, scope: &ScopeArgs) -> Option<ExitCode> {
+/// `uninstall` and `doctor` act on every host; they take no host flag, for now.
+fn refuse_hosts(hosts: &HostArgs) -> Option<ExitCode> {
     let named = hosts.named().map_or(true, |h| !h.is_empty());
-    (named || hosts.all || scope.local.is_some())
-        .then(|| usage("host and --local flags are not supported here yet"))
+    (named || hosts.all).then(|| usage("host flags are not supported here yet"))
+}
+
+/// `doctor` acts on the global scope only, for now.
+fn refuse_selection(hosts: &HostArgs, scope: &ScopeArgs) -> Option<ExitCode> {
+    refuse_hosts(hosts).or_else(|| {
+        scope
+            .local
+            .is_some()
+            .then(|| usage("host and --local flags are not supported here yet"))
+    })
 }
 
 fn uninstall_command(hosts: &HostArgs, scope: &ScopeArgs, dry_run: bool) -> ExitCode {
-    if let Some(refused) = refuse_selection(hosts, scope) {
+    if let Some(refused) = refuse_hosts(hosts) {
         return refused;
     }
+    let scope = match scope.resolve() {
+        Ok(s) => s,
+        Err(e) => return usage(&e),
+    };
     let paths = match Paths::from_env(&Env::from_process()) {
         Ok(p) => p,
         Err(e) => return refuse(&e.to_string()),
     };
+    if let Scope::Local(repo) = scope {
+        if !repo.is_dir() {
+            return usage(&format!("--local {}: not a directory", repo.display()));
+        }
+        return code(cmd::uninstall::uninstall_local(
+            &paths,
+            &repo,
+            dry_run,
+            "claude",
+            &mut io::stdout(),
+            &mut io::stderr(),
+        ));
+    }
     code(cmd::uninstall::uninstall(
         &paths,
         dry_run,

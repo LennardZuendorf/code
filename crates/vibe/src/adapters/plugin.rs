@@ -49,7 +49,7 @@ fn scope_flag(scope: &Scope) -> &'static str {
 
 /// The repository a project scope names; Codex has no project scope in its CLI, so its
 /// install is always the user's.
-fn project_dir(h: Harness, scope: &Scope) -> Option<&Path> {
+pub(crate) fn project_dir(h: Harness, scope: &Scope) -> Option<&Path> {
     match scope {
         Scope::Local(dir) if h != Harness::Codex => Some(dir),
         _ => None,
@@ -233,7 +233,7 @@ fn plan_removal(h: Harness, key: &str, old: &PluginAction, market: bool, p: &mut
     drop_record(key, last, p);
 }
 
-fn codex_block_key(repo: &Path) -> String {
+pub(crate) fn codex_block_key(repo: &Path) -> String {
     format!("{CODEX_PROJECT_KEY}{}", repo.display())
 }
 
@@ -447,5 +447,40 @@ pub fn plan_uninstall(ctx: &Ctx, h: Harness) -> Projection {
             }));
         }
     }
+    p
+}
+
+/// Plans the removal of the project-scope plugin of `h` in `repo` (`vibe uninstall --local`):
+/// that one plugin, and its marketplace only when no other recorded action still needs it.
+/// Codex has no project scope: its plugin is the user's and stays; only the project config
+/// block of `repo` goes.
+pub fn plan_uninstall_project(ctx: &Ctx, h: Harness, repo: &Path) -> Projection {
+    let mut p = Projection::default();
+    if h == Harness::Codex {
+        let key = codex_block_key(repo);
+        if ctx.state.targets.contains_key(&key) {
+            let path = repo.join(".codex").join("config.toml");
+            let removal = block_item(ctx, h, &key, &path, Style::Hash, None);
+            p.merge(shared::drop_empty_created(ctx, removal, |bytes| {
+                String::from_utf8_lossy(bytes).trim().is_empty()
+            }));
+        }
+        return p;
+    }
+    let key = plugin_key(h, Some(repo));
+    let Some(action) = ctx.state.owned.plugin_actions.get(&key) else {
+        return p;
+    };
+    let mut last = push_uninstall(h, action, OnFailure::GoneIfAbsent, &mut p);
+    if !name_in_use(ctx, h, &key, &action.marketplace) {
+        last = Some(push_market_remove(
+            h,
+            action,
+            OnFailure::GoneIfAbsent,
+            live_project(h, action),
+            &mut p,
+        ));
+    }
+    drop_record(&key, last, &mut p);
     p
 }

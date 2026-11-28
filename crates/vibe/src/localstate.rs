@@ -1,0 +1,345 @@
+//! `<repo>/.vibe/install-state.json`: what `vibe install --local` did in one repository.
+//!
+//! Each record is one action. `vibe uninstall --local` reverses these and nothing else.
+//!
+//! - `plugin`: a plugin install through a host CLI. The action itself (marketplace, plugin id,
+//!   scope) stays in the global state under `key`: a host keeps one marketplace registration
+//!   per user, so its removal has to see every scope's records, not this repository's alone.
+//! - `file`: a plugin file vibe wrote (OpenCode's `.opencode/plugins/vibe.ts`), recorded in the
+//!   global state under `key`.
+//! - `config`: a marked block in a host's project config (Codex), recorded in the global
+//!   state under `key`.
+//! - `block`: the managed `vibe:instructions` block of `AGENTS.md`; `created` says vibe made
+//!   the file.
+//! - `lines`: the exact lines vibe appended to `.gitignore`.
+//! - `cursor`: the flow cursor vibe seeded. Reported at uninstall, never removed: it is the
+//!   user's runtime state from the first transition on.
+//!
+//! Links (the `vibe-spec` and `vibe-flow` multicall links beside the binary) and MCP servers
+//! are user-level effects with their own records in the global state, so they are not repeated
+//! here.
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use vibe_core::json::{self, Object, Value};
+
+/// The record file of the repository `repo`.
+pub fn file(repo: &Path) -> PathBuf {
+    repo.join(".vibe").join("install-state.json")
+}
+
+/// What one record is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A plugin install through a host CLI.
+    Plugin,
+    /// A plugin file.
+    File,
+    /// A block in a host's project config.
+    Config,
+    /// The managed block of `AGENTS.md`.
+    Block,
+    /// Lines appended to `.gitignore`.
+    Lines,
+    /// The seeded flow cursor.
+    Cursor,
+}
+
+impl Kind {
+    fn id(self) -> &'static str {
+        match self {
+            Kind::Plugin => "plugin",
+            Kind::File => "file",
+            Kind::Config => "config",
+            Kind::Block => "block",
+            Kind::Lines => "lines",
+            Kind::Cursor => "cursor",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Kind> {
+        [
+            Kind::Plugin,
+            Kind::File,
+            Kind::Config,
+            Kind::Block,
+            Kind::Lines,
+            Kind::Cursor,
+        ]
+        .into_iter()
+        .find(|k| k.id() == s)
+    }
+}
+
+/// One recorded action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Record {
+    /// What the action is.
+    pub kind: Kind,
+    /// The host of a `plugin`, `file` or `config` record.
+    pub host: Option<String>,
+    /// The global-state key of a `plugin`, `file` or `config` record.
+    pub key: Option<String>,
+    /// The repository-relative path of a `block`, `lines` or `cursor` record.
+    pub path: Option<String>,
+    /// The lines of a `lines` record.
+    pub lines: Vec<String>,
+    /// True when vibe created the file of a `block` or `lines` record.
+    pub created: bool,
+}
+
+impl Record {
+    fn blank(kind: Kind) -> Record {
+        Record {
+            kind,
+            host: None,
+            key: None,
+            path: None,
+            lines: Vec::new(),
+            created: false,
+        }
+    }
+
+    /// A record that points at the global state: `plugin`, `file` or `config`.
+    pub fn global(kind: Kind, host: &str, key: &str) -> Record {
+        Record {
+            host: Some(host.to_string()),
+            key: Some(key.to_string()),
+            ..Record::blank(kind)
+        }
+    }
+
+    /// The managed `AGENTS.md` block at `path`.
+    pub fn block(path: &str, created: bool) -> Record {
+        Record {
+            path: Some(path.to_string()),
+            created,
+            ..Record::blank(Kind::Block)
+        }
+    }
+
+    /// Lines vibe appended to `path`.
+    pub fn lines(path: &str, lines: Vec<String>, created: bool) -> Record {
+        Record {
+            path: Some(path.to_string()),
+            lines,
+            created,
+            ..Record::blank(Kind::Lines)
+        }
+    }
+
+    /// The cursor vibe seeded at `path`.
+    pub fn cursor(path: &str) -> Record {
+        Record {
+            path: Some(path.to_string()),
+            ..Record::blank(Kind::Cursor)
+        }
+    }
+
+    fn to_value(&self) -> Value {
+        let mut o = Object::new();
+        o.insert("kind", Value::str(self.kind.id()));
+        if let Some(h) = &self.host {
+            o.insert("host", Value::str(h));
+        }
+        if let Some(k) = &self.key {
+            o.insert("key", Value::str(k));
+        }
+        if let Some(p) = &self.path {
+            o.insert("path", Value::str(p));
+        }
+        if !self.lines.is_empty() {
+            o.insert(
+                "lines",
+                Value::Array(self.lines.iter().map(|l| Value::str(l)).collect()),
+            );
+        }
+        if self.created {
+            o.insert("created", Value::Bool(true));
+        }
+        Value::Object(o)
+    }
+
+    fn from_value(v: &Value) -> Result<Record, String> {
+        let text = |k: &str| v.path(&[k]).and_then(Value::as_str).map(str::to_string);
+        let kind = text("kind")
+            .and_then(|k| Kind::parse(&k))
+            .ok_or("a record needs a known \"kind\"")?;
+        let lines = match v.path(&["lines"]) {
+            None => Vec::new(),
+            Some(l) => l
+                .as_array()
+                .ok_or("\"lines\" must be an array")?
+                .iter()
+                .map(|s| {
+                    s.as_str()
+                        .map(str::to_string)
+                        .ok_or("\"lines\" must hold strings")
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        };
+        let rec = Record {
+            kind,
+            host: text("host"),
+            key: text("key"),
+            path: text("path"),
+            lines,
+            created: matches!(v.path(&["created"]), Some(Value::Bool(true))),
+        };
+        let complete = match kind {
+            Kind::Plugin | Kind::File | Kind::Config => rec.host.is_some() && rec.key.is_some(),
+            Kind::Block | Kind::Cursor => rec.path.is_some(),
+            Kind::Lines => rec.path.is_some() && !rec.lines.is_empty(),
+        };
+        if complete {
+            Ok(rec)
+        } else {
+            Err(format!("a \"{}\" record is missing a field", kind.id()))
+        }
+    }
+}
+
+/// The records of one repository.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LocalState {
+    /// The recorded actions, in the order they were made.
+    pub records: Vec<Record>,
+}
+
+impl LocalState {
+    /// Adds `record` unless an equal one is there. A `lines` record of the same file extends
+    /// the earlier one.
+    pub fn add(&mut self, record: Record) {
+        if matches!(record.kind, Kind::Block | Kind::Cursor)
+            && let Some(old) = self
+                .records
+                .iter_mut()
+                .find(|r| r.kind == record.kind && r.path == record.path)
+        {
+            old.created |= record.created;
+            return;
+        }
+        if record.kind == Kind::Lines
+            && let Some(old) = self
+                .records
+                .iter_mut()
+                .find(|r| r.kind == Kind::Lines && r.path == record.path)
+        {
+            for l in record.lines {
+                if !old.lines.contains(&l) {
+                    old.lines.push(l);
+                }
+            }
+            old.created |= record.created;
+            return;
+        }
+        if !self.records.contains(&record) {
+            self.records.push(record);
+        }
+    }
+
+    /// The pretty JSON form, ending in a newline.
+    pub fn to_text(&self) -> String {
+        let mut o = Object::new();
+        o.insert("v", json::parse("1").unwrap_or(Value::Null));
+        o.insert(
+            "records",
+            Value::Array(self.records.iter().map(Record::to_value).collect()),
+        );
+        let mut text = json::to_pretty(&Value::Object(o));
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text
+    }
+
+    fn parse(text: &str) -> Result<LocalState, String> {
+        let root = json::parse(text).map_err(|e| e.to_string())?;
+        match root.path(&["v"]) {
+            Some(Value::Number(n)) if n.as_str() == "1" => {}
+            _ => return Err("unsupported install-state version".to_string()),
+        }
+        let list = root
+            .path(&["records"])
+            .and_then(Value::as_array)
+            .ok_or("\"records\" must be an array")?;
+        let records = list
+            .iter()
+            .map(Record::from_value)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(LocalState { records })
+    }
+}
+
+/// Loads the records of `repo`. `Ok(None)` when the file does not exist; a file that cannot be
+/// read or parsed is an error, never an empty list.
+pub fn load(repo: &Path) -> Result<Option<LocalState>, String> {
+    let path = file(repo);
+    let shown = path.display();
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{shown}: {e}")),
+        Ok(m) if m.file_type().is_symlink() => {
+            return Err(format!("{shown} is a symlink \u{2014} not read"));
+        }
+        Ok(_) => {}
+    }
+    let bytes = fs::read(&path).map_err(|e| format!("{shown}: {e}"))?;
+    let text = String::from_utf8(bytes).map_err(|_| format!("{shown}: not valid UTF-8"))?;
+    LocalState::parse(&text)
+        .map(Some)
+        .map_err(|e| format!("{shown}: {e}"))
+}
+
+/// Writes the records of `repo` atomically. An empty list removes the file instead.
+pub fn save(repo: &Path, state: &LocalState) -> Result<(), String> {
+    let path = file(repo);
+    if state.records.is_empty() {
+        return match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        };
+    }
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    vibe_core::fs::write_atomic(&path, state.to_text().as_bytes()).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    #[test]
+    fn records_round_trip() {
+        let mut s = LocalState::default();
+        s.add(Record::global(Kind::Plugin, "claude", "claude@/r"));
+        s.add(Record::block("AGENTS.md", true));
+        s.add(Record::lines(
+            ".gitignore",
+            vec![".vibe/run/".into()],
+            false,
+        ));
+        s.add(Record::lines(
+            ".gitignore",
+            vec![".vibe/run/".into(), ".vibe/last-inject".into()],
+            false,
+        ));
+        s.add(Record::cursor(".vibe/run/flow/state.json"));
+        assert_eq!(s.records.len(), 4);
+        assert_eq!(s.records[2].lines.len(), 2);
+        let back = LocalState::parse(&s.to_text()).unwrap();
+        assert_eq!(back, s);
+    }
+
+    #[test]
+    fn a_record_without_its_fields_is_refused() {
+        let bad = r#"{"v":1,"records":[{"kind":"block"}]}"#;
+        assert!(LocalState::parse(bad).unwrap_err().contains("missing"));
+        let unknown = r#"{"v":1,"records":[{"kind":"nope"}]}"#;
+        assert!(LocalState::parse(unknown).is_err());
+        assert!(LocalState::parse(r#"{"v":2,"records":[]}"#).is_err());
+    }
+}

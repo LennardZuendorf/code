@@ -175,13 +175,36 @@ pub fn plan_hook_install(ctx: &Ctx, _h: Harness) -> Projection {
 /// Plans the removal of every plugin file recorded for OpenCode, global, local and legacy,
 /// each only while it still carries vibe's marker.
 pub fn plan_uninstall(ctx: &Ctx, _h: Harness) -> Projection {
-    let mut p = Projection::default();
     let id = Harness::Opencode.id();
-    for (k, recorded) in
-        ctx.state.owned.plugins.iter().filter(|(k, _)| {
-            k.as_str() == id || k.strip_prefix(id).is_some_and(|r| r.starts_with('@'))
-        })
+    let mut p = plan_remove_files(ctx, |k| {
+        k == id || k.strip_prefix(id).is_some_and(|r| r.starts_with('@'))
+    });
+    // A legacy file vibe wrote before it was recorded (or whose record was lost).
+    if let Ok(Some(path)) = legacy_file(ctx)
+        && !p
+            .items
+            .iter()
+            .any(|i| matches!(i, PlanItem::FileRemove { path: q, .. } if *q == path))
     {
+        p.items.push(PlanItem::FileRemove {
+            harness: Harness::Opencode,
+            show: path.display().to_string(),
+            path,
+        });
+    }
+    p
+}
+
+/// Plans the removal of the plugin file of `repo` (`vibe uninstall --local`), while it still
+/// carries vibe's marker. The global plugin and the legacy file are not touched.
+pub fn plan_uninstall_project(ctx: &Ctx, repo: &Path) -> Projection {
+    let wanted = key(&Scope::Local(repo.to_path_buf()));
+    plan_remove_files(ctx, |k| k == wanted)
+}
+
+fn plan_remove_files(ctx: &Ctx, keep: impl Fn(&str) -> bool) -> Projection {
+    let mut p = Projection::default();
+    for (k, recorded) in ctx.state.owned.plugins.iter().filter(|(k, _)| keep(k)) {
         let path = PathBuf::from(recorded);
         match guard_target(ctx.paths, &path) {
             Err(n) => p.notes.push(n),
@@ -204,19 +227,6 @@ pub fn plan_uninstall(ctx: &Ctx, _h: Harness) -> Projection {
                 p.edits.push((at, record(k, None)));
             }
         }
-    }
-    // A legacy file vibe wrote before it was recorded (or whose record was lost).
-    if let Ok(Some(path)) = legacy_file(ctx)
-        && !p
-            .items
-            .iter()
-            .any(|i| matches!(i, PlanItem::FileRemove { path: q, .. } if *q == path))
-    {
-        p.items.push(PlanItem::FileRemove {
-            harness: Harness::Opencode,
-            show: path.display().to_string(),
-            path,
-        });
     }
     p
 }

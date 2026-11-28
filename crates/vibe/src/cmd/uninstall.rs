@@ -5,10 +5,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::common;
-use crate::adapters::{self, Ctx, Mode};
+use crate::adapters::{self, Ctx, Mode, opencode, plugin};
 use crate::exec::{self, Outcome};
+use crate::localstate::{self, Kind, LocalState};
 use crate::paths::{Harness, Paths};
 use crate::plan::{Note, OwnedEdit, PlanItem, Projection};
+use crate::repoinit;
 use crate::state;
 use crate::store::Store;
 
@@ -90,8 +92,25 @@ fn dirs_to_remove(paths: &Paths, created: &[String], proj: &Projection) -> Vec<S
     lines
 }
 
+/// The paths with the directories of the multicall links added: they lie beside the binary,
+/// outside the configuration roots.
+fn with_link_dirs(paths: &Paths, state: &state::State) -> Paths {
+    let mut scoped = paths.clone();
+    for (path, _) in &state.owned.links {
+        let link = Path::new(path);
+        let name = link.file_name().and_then(|n| n.to_str());
+        if matches!(name, Some("vibe-spec" | "vibe-flow"))
+            && let Some(dir) = link.parent()
+        {
+            scoped = scoped.with_root(dir);
+        }
+    }
+    scoped
+}
+
 fn run(paths: &Paths, dry_run: bool, claude_bin: &str) -> Result<Outcome, String> {
     let state = state::load(paths)?;
+    let paths = &with_link_dirs(paths, &state);
     let bin = common::vibe_bin().unwrap_or_default();
     let proj = plan(paths, &state, &bin);
     let created = state.owned.created.clone();
@@ -138,6 +157,103 @@ pub fn uninstall(
         return 0;
     }
     let work = || run(paths, dry_run, claude_bin);
+    let result = if dry_run {
+        Ok(Some(work()))
+    } else {
+        exec::with_lock(paths, work)
+    };
+    common::finish(result, dry_run, false, out, err)
+}
+
+fn plan_local(
+    paths: &Paths,
+    repo: &Path,
+    records: &LocalState,
+    state: &state::State,
+) -> Projection {
+    let store = Store::empty();
+    let ctx = Ctx {
+        paths,
+        store: &store,
+        state,
+        vibe_bin: Path::new(""),
+        mode: Mode::Sync,
+        harnesses: &Harness::ALL,
+    };
+    let mut proj = Projection::default();
+    let mut hosts: BTreeSet<Harness> = BTreeSet::new();
+    for rec in &records.records {
+        let Some(host) = rec.host.as_deref().and_then(Harness::parse) else {
+            continue;
+        };
+        if !hosts.insert(host) {
+            continue;
+        }
+        proj.merge(match (rec.kind, host) {
+            (Kind::File, Harness::Opencode) => opencode::plan_uninstall_project(&ctx, repo),
+            _ => plugin::plan_uninstall_project(&ctx, host, repo),
+        });
+    }
+    proj.merge(repoinit::plan_uninstall(paths, repo, records));
+    proj
+}
+
+fn run_local(
+    paths: &Paths,
+    repo: &Path,
+    dry_run: bool,
+    claude_bin: &str,
+) -> Result<Outcome, String> {
+    let paths = &paths.with_root(repo);
+    let shown = localstate::file(repo);
+    let Some(records) = localstate::load(repo)? else {
+        return Ok(Outcome {
+            notes: vec![Note::Info(format!(
+                "nothing installed in {}",
+                repo.display()
+            ))],
+            ..Outcome::default()
+        });
+    };
+    if records.records.is_empty() {
+        return Err(format!(
+            "{}: no records \u{2014} refusing to claim a clean restore",
+            shown.display()
+        ));
+    }
+    let state = state::load(paths)?;
+    let proj = plan_local(paths, repo, &records, &state);
+    let removed = crate::legacy::removed_paths(&proj.items);
+    let (mut outcome, _) = exec::apply(paths, proj, state, dry_run, claude_bin);
+    let line = format!("remove {}", shown.display());
+    if dry_run {
+        outcome.applied.push(format!("would {line}"));
+        return Ok(outcome);
+    }
+    let refused = outcome.notes.iter().any(|n| matches!(n, Note::Refused(_)));
+    if !outcome.failed.is_empty() || refused {
+        return Ok(outcome);
+    }
+    localstate::save(repo, &LocalState::default())?;
+    crate::legacy::prune_emptied(repo, &removed);
+    let _ = fs::remove_dir(repo.join(".vibe"));
+    outcome.applied.push(line);
+    Ok(outcome)
+}
+
+/// Runs `vibe uninstall --local`: reverses the records of `<repo>/.vibe/install-state.json`
+/// and nothing else. The spec root and the flow cursor are never touched. A record file with
+/// no records is a failure, not a clean restore. A failed or refused step keeps the records,
+/// so a re-run finishes the job.
+pub fn uninstall_local(
+    paths: &Paths,
+    repo: &Path,
+    dry_run: bool,
+    claude_bin: &str,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    let work = || run_local(paths, repo, dry_run, claude_bin);
     let result = if dry_run {
         Ok(Some(work()))
     } else {

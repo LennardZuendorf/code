@@ -13,12 +13,14 @@ use super::doctor::find_on_path;
 use crate::adapters::plugin::{self, PluginTarget};
 use crate::adapters::{self, Ctx, Mode, enabled_harnesses};
 use crate::exec::{self, Outcome};
+use crate::localstate::{self, Kind, LocalState, Record};
 pub use crate::paths::Scope;
 use crate::paths::{Harness, Paths};
 use crate::payload;
 use crate::plan::{Note, OwnedEdit, PlanItem, Projection, json_file_item};
-use crate::state::State;
+use crate::state::{State, plugin_key};
 use crate::store::{self, Store, init, skills};
+use crate::{legacy, links, repoinit};
 
 /// What `vibe install` was asked to do.
 #[derive(Clone, Debug, Default)]
@@ -32,7 +34,7 @@ pub struct InstallOpts {
     /// Show the plan without writing.
     pub dry_run: bool,
     /// Where the plugin goes: the user's scope, or the project scope of one repository. The
-    /// store is global either way; the repository init is not provisioned yet.
+    /// store is global either way; a repository also gets its init, see [`crate::repoinit`].
     pub scope: Scope,
     /// True when host flags named `harnesses`: a missing host CLI is then an error for that
     /// host, not a skip.
@@ -450,7 +452,193 @@ fn plan(
     })
 }
 
+/// The `vibe-spec` and `vibe-flow` links beside the running binary.
+const MULTICALL: [&str; 2] = ["vibe-spec", "vibe-flow"];
+
+/// True when a file can be created in `dir`: tried with a probe file that is removed again.
+fn writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".vibe-probe-{}", std::process::id()));
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => fs::remove_file(&probe).is_ok(),
+        Err(_) => false,
+    }
+}
+
+/// Plans the multicall links beside the real path of the running binary: absent ones are
+/// created and recorded; a name that is already something else is kept and noted. Nothing is
+/// planned beside a build-directory binary or in a directory vibe cannot write. Returns the
+/// directory the executor must be allowed to write in.
+fn plan_multicall(
+    state: &State,
+    dry_run: bool,
+    proj: &mut Projection,
+    notes: &mut Vec<Note>,
+) -> Option<PathBuf> {
+    if !cfg!(unix) {
+        return None;
+    }
+    let exe = std::env::current_exe().ok()?;
+    let exe = fs::canonicalize(&exe).unwrap_or(exe);
+    if common::in_build_dir(&exe) {
+        return None;
+    }
+    let dir = exe.parent()?.to_path_buf();
+    let target = PathBuf::from(exe.file_name()?);
+    let mut todo = Vec::new();
+    for name in MULTICALL {
+        let link = dir.join(name);
+        let shown = link.display().to_string();
+        let owned = state
+            .owned
+            .links
+            .iter()
+            .any(|(p, t)| *p == shown && Path::new(t) == target);
+        if owned && links::is_link_to(&link, &target) {
+            continue;
+        }
+        if fs::symlink_metadata(&link).is_ok() {
+            notes.push(Note::Kept(format!(
+                "{shown} exists and vibe did not create it \u{2014} not replaced"
+            )));
+            continue;
+        }
+        todo.push(link);
+    }
+    if todo.is_empty() {
+        return None;
+    }
+    if !dry_run && !writable(&dir) {
+        notes.push(Note::Skipped(format!(
+            "{} is not writable \u{2014} vibe-spec and vibe-flow not linked",
+            dir.display()
+        )));
+        return None;
+    }
+    for link in todo {
+        let at = proj.items.len();
+        proj.edits.push((
+            at,
+            OwnedEdit::Link {
+                path: link.display().to_string(),
+                target: target.display().to_string(),
+                present: true,
+            },
+        ));
+        proj.items.push(PlanItem::LinkCreate {
+            path: link,
+            target: target.clone(),
+        });
+    }
+    Some(dir)
+}
+
+/// What the local pass planned, kept for the records once the run is over.
+struct LocalRun {
+    expect: Vec<Record>,
+    removed: Vec<PathBuf>,
+}
+
+/// Plans the repository part of a `--local` install: the legacy migration, then the init.
+fn plan_local(paths: &Paths, repo: &Path, proj: &mut Projection) -> LocalRun {
+    let (items, notes) = legacy::plan(repo);
+    let removed = legacy::removed_paths(&items);
+    proj.merge(Projection {
+        items,
+        notes,
+        ..Projection::default()
+    });
+    let init = repoinit::plan(paths, repo);
+    proj.merge(init.proj);
+    proj.notes.push(Note::Info(
+        "--local: the global store is ensured and projected as well; your own config applies"
+            .to_string(),
+    ));
+    LocalRun {
+        expect: init.expect,
+        removed,
+    }
+}
+
+/// The records a plugin install of the selected hosts left in `state` for `repo`.
+fn plugin_records(state: &State, harnesses: &[Harness], repo: &Path) -> Vec<Record> {
+    let mut out = Vec::new();
+    for h in harnesses {
+        let key = plugin_key(*h, Some(repo));
+        let id = h.id();
+        if plugin::has_plugin_cli(*h) {
+            if *h == Harness::Codex {
+                let block = plugin::codex_block_key(repo);
+                if state.targets.contains_key(&block) {
+                    out.push(Record::global(Kind::Config, id, &block));
+                }
+            } else if state
+                .owned
+                .plugin_actions
+                .get(&key)
+                .is_some_and(|a| a.installed)
+            {
+                out.push(Record::global(Kind::Plugin, id, &key));
+            }
+        } else if *h == Harness::Opencode && state.owned.plugins.contains_key(&key) {
+            out.push(Record::global(Kind::File, id, &key));
+        }
+    }
+    out
+}
+
+/// Keeps `<repo>/.vibe/install-state.json` in step with what holds on disk now: every
+/// expected record that holds is added, nothing is dropped. Returns the line to print when it
+/// was written.
+fn record_local(
+    repo: &Path,
+    run: &LocalRun,
+    state: &State,
+    harnesses: &[Harness],
+) -> Result<Option<String>, String> {
+    let before = localstate::load(repo)?;
+    let mut after = before.clone().unwrap_or_default();
+    for rec in &run.expect {
+        if repoinit::holds(repo, rec) {
+            after.add(rec.clone());
+        }
+    }
+    for rec in plugin_records(state, harnesses, repo) {
+        after.add(rec);
+    }
+    seal_created(repo, &after);
+    if after.records.is_empty() || before.as_ref() == Some(&after) {
+        return Ok(None);
+    }
+    localstate::save(repo, &after)?;
+    Ok(Some(format!("wrote {}", localstate::file(repo).display())))
+}
+
+/// A file vibe just created is written private by the atomic writer; a repository file is
+/// meant to be readable.
+fn seal_created(repo: &Path, state: &LocalState) {
+    #[cfg(unix)]
+    for rec in state.records.iter().filter(|r| r.created) {
+        use std::os::unix::fs::PermissionsExt;
+        if let Some(rel) = &rec.path {
+            let path = repo.join(rel);
+            if fs::metadata(&path).is_ok_and(|m| m.permissions().mode() & 0o777 == 0o600) {
+                let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o644));
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (repo, state);
+}
+
 fn run(paths: &Paths, opts: &InstallOpts, claude_bin: &str) -> Result<Outcome, String> {
+    let mut scoped = paths.clone();
+    if let Scope::Local(repo) = &opts.scope {
+        scoped = scoped.with_root(repo);
+    }
     let Loaded { state, store } = common::load(paths)?;
     let bin = common::vibe_bin()?;
     let Selected {
@@ -474,9 +662,16 @@ fn run(paths: &Paths, opts: &InstallOpts, claude_bin: &str) -> Result<Outcome, S
         mut proj,
         made_dir,
         notes: planned_notes,
-    } = plan(paths, opts, &state, store, &bin, &harnesses, &target)?;
+    } = plan(&scoped, opts, &state, store, &bin, &harnesses, &target)?;
     let mut notes = select_notes;
     notes.extend(planned_notes);
+    let local = match &opts.scope {
+        Scope::Local(repo) => Some((repo.clone(), plan_local(&scoped, repo, &mut proj))),
+        Scope::Global => None,
+    };
+    if let Some(dir) = plan_multicall(&state, opts.dry_run, &mut proj, &mut notes) {
+        scoped = scoped.with_root(&dir);
+    }
     if common::in_build_dir(&bin) {
         notes.push(Note::Info(format!(
             "hook binary {} is inside a build directory \u{2014} re-run vibe install after installing vibe on PATH",
@@ -494,11 +689,23 @@ fn run(paths: &Paths, opts: &InstallOpts, claude_bin: &str) -> Result<Outcome, S
             },
         ));
     }
-    let (mut outcome, new_state) = exec::apply(paths, proj, state, opts.dry_run, claude_bin);
+    let (mut outcome, new_state) = exec::apply(&scoped, proj, state, opts.dry_run, claude_bin);
     if !outcome.failed.is_empty()
         && let Some(dir) = &made_dir
     {
         let _ = fs::remove_dir(dir);
+    }
+    if let Some((repo, run)) = &local
+        && !opts.dry_run
+    {
+        if outcome.failed.is_empty() {
+            legacy::prune_emptied(repo, &run.removed);
+        }
+        match record_local(repo, run, &new_state, &harnesses) {
+            Ok(Some(line)) => outcome.applied.push(line),
+            Ok(None) => {}
+            Err(e) => outcome.failed.push(e),
+        }
     }
     if !opts.dry_run && outcome.failed.is_empty() && opts.harnesses.is_none() {
         let store = store::load(paths)?;
@@ -508,7 +715,7 @@ fn run(paths: &Paths, opts: &InstallOpts, claude_bin: &str) -> Result<Outcome, S
             common::mcp_hash(paths)
         };
         let stamp = common::stamp(paths, &store, mcp_hash);
-        exec::record_stamp(paths, new_state, stamp, &mut outcome);
+        exec::record_stamp(&scoped, new_state, stamp, &mut outcome);
     }
     outcome.notes.extend(notes);
     outcome.failed.extend(errors);
