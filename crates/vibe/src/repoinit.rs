@@ -19,7 +19,12 @@ const TITLE: &str = "# AGENTS.md \u{2014} vibe Engineering Guide";
 /// The comment above the ignore lines.
 const IGNORE_COMMENT: &str = "# vibe runtime state (not memory)";
 /// The runtime paths this repository's own `.gitignore` carries.
-const IGNORE_LINES: [&str; 3] = [".vibe/run/", ".vibe/last-inject", ".vibe/spec-session"];
+const IGNORE_LINES: [&str; 4] = [
+    ".vibe/run/",
+    ".vibe/last-inject",
+    ".vibe/spec-session",
+    ".vibe/install-state.json",
+];
 /// The flow cursor of a repository.
 pub const CURSOR: &str = ".vibe/run/flow/state.json";
 /// Where earlier layouts kept the cursor; a live cursor there must not be shadowed.

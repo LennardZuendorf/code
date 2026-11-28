@@ -87,7 +87,12 @@ fn local_install_seeds_cursor_only_when_absent() {
     let agents = read(&repo.join("AGENTS.md"));
     assert!(agents.contains(START) && agents.contains(END), "{agents}");
     let ignore = read(&repo.join(".gitignore"));
-    for line in [".vibe/run/", ".vibe/last-inject", ".vibe/spec-session"] {
+    for line in [
+        ".vibe/run/",
+        ".vibe/last-inject",
+        ".vibe/spec-session",
+        ".vibe/install-state.json",
+    ] {
         assert_eq!(ignore.lines().filter(|l| *l == line).count(), 1, "{ignore}");
     }
     // A live cursor of an earlier layout must not be shadowed by a seeded idle one.
@@ -851,7 +856,12 @@ fn gitignore_lines_match_whole_lines_only() {
     assert_ok(&local(&home, &kit, &repo, &["--opencode"]));
     let ignore = read(&repo.join(".gitignore"));
     assert!(ignore.starts_with(user), "{ignore}");
-    for line in [".vibe/run/", ".vibe/last-inject", ".vibe/spec-session"] {
+    for line in [
+        ".vibe/run/",
+        ".vibe/last-inject",
+        ".vibe/spec-session",
+        ".vibe/install-state.json",
+    ] {
         assert_eq!(
             ignore.lines().filter(|l| *l == line).count(),
             1,
