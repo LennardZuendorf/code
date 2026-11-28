@@ -183,12 +183,12 @@ fn push_market_remove(
     on_failure: OnFailure,
     p: &mut Projection,
 ) -> usize {
-    let (_, repo) = parse_scope(&old.scope);
+    // The registration is the user's, whatever scope this record had: no project directory.
     push_cli(
         p,
         h,
         remove_marketplace_args(&old.marketplace),
-        repo,
+        None,
         on_failure,
     )
 }

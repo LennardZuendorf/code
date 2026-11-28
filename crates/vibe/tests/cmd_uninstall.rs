@@ -358,3 +358,67 @@ fn a_real_plugin_uninstall_failure_keeps_the_record_and_exits_1() {
     assert_ok(&out);
     assert!(!state_path(&home).exists());
 }
+
+#[test]
+fn a_deleted_project_repository_is_dropped_alone() {
+    let home = Home::with_store("uninstall-deleted-project");
+    common::fake_host(&home, "claude");
+    let kit = toolkit(&home);
+    let a = home.path("repo-a");
+    let b = home.path("repo-b");
+    for d in [&a, &b] {
+        fs::create_dir_all(d.join(".git")).unwrap();
+    }
+    assert_ok(&install(&home, &kit, &["--claude"]));
+    for d in [&a, &b] {
+        assert_ok(&install(
+            &home,
+            &kit,
+            &["--claude", "--local", d.to_str().unwrap()],
+        ));
+    }
+    fs::remove_dir_all(&a).unwrap();
+    let _ = fs::remove_file(home.path("claude-argv.log"));
+    let out = home.vibe(&["uninstall"], &[]);
+    assert_ok(&out);
+    let calls: Vec<String> = home.claude_calls().iter().map(|c| c.join(" ")).collect();
+    // The other records still go, and the shared marketplace is removed once.
+    assert_eq!(
+        calls,
+        [
+            "plugin uninstall vibe@vibe -s user",
+            "plugin uninstall vibe@vibe -s project",
+            "plugin marketplace remove vibe"
+        ],
+        "{}",
+        out.text()
+    );
+    let note = format!(
+        "note claude: project {} no longer exists; project-scope plugin record dropped",
+        a.display()
+    );
+    assert!(out.text().lines().any(|l| l == note), "{}", out.text());
+    assert!(!out.text().contains("CLI not found"), "{}", out.text());
+    assert!(!state_path(&home).exists());
+}
+
+#[test]
+fn text_that_is_not_about_the_plugin_does_not_drop_a_record() {
+    for text in ["node: command not found", "settings file not found", "boom"] {
+        let home = Home::with_store("uninstall-generic-text");
+        common::fake_host(&home, "claude");
+        let kit = toolkit(&home);
+        assert_ok(&install(&home, &kit, &["--claude"]));
+        let out = home.vibe(
+            &["uninstall"],
+            &[("FAKE_FAIL_MATCH", "uninstall"), ("FAKE_FAIL_TEXT", text)],
+        );
+        assert_eq!(out.code, 1, "{text}: {}\n{}", out.text(), out.stderr);
+        assert!(
+            state(&home)
+                .path(&["owned", "plugin_actions", "claude"])
+                .is_some(),
+            "{text}"
+        );
+    }
+}

@@ -436,3 +436,28 @@ fn uninstalling_a_partial_record_removes_only_the_marketplace() {
         ["droid marketplace remove 0.4.0"]
     );
 }
+
+#[test]
+fn a_missing_project_directory_is_its_own_failure_not_a_missing_cli() {
+    let home = Home::with_store("plug-gone-dir");
+    let repo = home.path("gone-repo");
+    let p = plan(
+        &home,
+        &State::default(),
+        Harness::Claude,
+        &target("0.4.0", Scope::Local(repo.clone())),
+    );
+    let (out, _) = vibe::exec::apply(
+        &paths(&home),
+        p,
+        State::default(),
+        false,
+        "/nonexistent/vibe-test/claude",
+    );
+    assert_eq!(out.failed.len(), 1, "{:?}", out.failed);
+    assert!(
+        out.failed[0].contains("no longer exists") && !out.failed[0].contains("CLI not found"),
+        "{:?}",
+        out.failed
+    );
+}
