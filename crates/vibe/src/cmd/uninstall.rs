@@ -473,6 +473,15 @@ fn plan_local(
         plan.taken += 1;
         plan_pointer(&ctx, repo, rec, &mut plan);
     }
+    // Hermes has no project scope and keeps no project record: a repo whose records are all its
+    // own init was installed for Hermes alone, so naming Hermes takes the init with it.
+    let pointers = records
+        .records
+        .iter()
+        .any(|r| matches!(r.kind, Kind::Plugin | Kind::File | Kind::Config));
+    if !pointers && named.contains(&Harness::Hermes) {
+        plan.taken += 1;
+    }
     // The repository's own init goes with the last host.
     if plan.left.is_empty() && (named.is_empty() || plan.taken > 0) {
         plan.proj

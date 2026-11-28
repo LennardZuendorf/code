@@ -100,6 +100,30 @@ fn local_install_seeds_cursor_only_when_absent() {
 }
 
 #[test]
+fn hermes_local_uninstall_takes_the_repo_init_with_it() {
+    // Hermes has no project scope and keeps no project record, so its local install leaves only
+    // the repo's own init records; naming it must still remove them.
+    let (home, kit, repo) = setup("local-hermes-uninstall");
+    let before = tree(&repo);
+    assert_ok(&local(&home, &kit, &repo, &["--hermes"]));
+    assert!(repo.join("AGENTS.md").exists());
+    let out = uninstall_local(&home, &repo, &["--hermes"]);
+    assert_ok(&out);
+    assert!(!out.text().contains("nothing installed"), "{}", out.text());
+    let mut after = tree(&repo);
+    // The flow cursor is the user's and stays.
+    assert!(after.remove(".vibe/run/flow/state.json").is_some());
+    for dir in [".vibe/", ".vibe/run/", ".vibe/run/flow/"] {
+        after.remove(dir);
+    }
+    assert_eq!(after, before);
+    // With another host's pointer record left in the repo, the init stays.
+    assert_ok(&local(&home, &kit, &repo, &["--hermes", "--opencode"]));
+    assert_ok(&uninstall_local(&home, &repo, &["--hermes"]));
+    assert!(repo.join("AGENTS.md").exists());
+}
+
+#[test]
 fn live_cursor_survives_reinstall() {
     let (home, kit, repo) = setup("local-live-cursor");
     assert_ok(&local(&home, &kit, &repo, &["--opencode"]));
