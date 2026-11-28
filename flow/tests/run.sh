@@ -437,7 +437,7 @@ assert_eq "skills-v2/FV-R3" "template stays within the110line budget" "$((tmpl_l
 assert_contains "skills-v2" "template carries the human gate statement" "$tmpl" "plan → impl, and verify → ship"
 assert_contains "skills-v2" "template carries the style statement" "$tmpl" "brief technical English"
 assert_contains "inject-triggers/6" "template has the managed instructions block" "$tmpl" "<!-- vibe:instructions:start -->"
-assert_contains "inject-triggers/6" "template points to the policy enforcer" "$tmpl" "detect-context.sh decide"
+assert_contains "inject-triggers/6" "template points to the policy enforcer" "$tmpl" "vibe flow policy decide"
 template_gate_lines="$(printf '%s\n' "$tmpl" | grep -c 'approval before crossing: plan → impl, and verify → ship')"
 assert_eq "skills-v2" "template states the gates on exactly one line" "$template_gate_lines" "1"
 tmpl_hand="$(awk '/^<!-- vibe:rules -->$/{skip=1} !skip{print} /^<!-- \/vibe:rules -->$/{skip=0}' "$FLOW/reference/templates/AGENTS.md" | grep -v '^Gates:')"
@@ -1239,27 +1239,6 @@ out="$(printf '' | CLAUDE_PROJECT_DIR="$gsbx" bash "$GUARD" 2>&1; echo "rc=$?")"
 assert_contains "review-fix" "empty stdin exits 0 (graceful)" "$out" "rc=0"
 assert_not_contains "review-fix" "empty stdin does not warn" "$out" "warn"
 rm -rf "$gsbx"
-
-# spec-v04 P4-R16, flipped by review-hardening/7: the per-user plugin's
-# SessionStart detector fires only where the flow is installed
-# (.agents/skills/vibe/state-machine.json). A spec-only repo, whichever root, stays
-# silent: the doctrine is flow doctrine, so it never fires in every spec repo.
-PSS="$SRC_ROOT/plugin/hooks/session-start.sh"
-for root_rel in docs/spec .spec; do # literal
-  psb="$(mktemp -d)"; mkdir -p "$psb/$root_rel"
-  out="$(printf '{}' | CLAUDE_PROJECT_DIR="$psb" CLAUDE_PLUGIN_ROOT="$SRC_ROOT/plugin" bash "$PSS" 2>&1; echo "rc=$?")"
-  assert_eq "spec-v04/p4" "plugin session-start is silent in a $root_rel repo without the flow" "$out" "rc=0"
-  rm -rf "$psb"
-done
-psb="$(mktemp -d)"; mkdir -p "$psb/.agents/skills/vibe"; : > "$psb/.agents/skills/vibe/state-machine.json"
-out="$(printf '{}' | CLAUDE_PROJECT_DIR="$psb" CLAUDE_PLUGIN_ROOT="$SRC_ROOT/plugin" bash "$PSS" 2>&1; echo "rc=$?")"
-assert_contains "spec-v04/p4" "plugin session-start emits the doctrine where the flow is installed" "$out" "vibe flow"
-assert_contains "spec-v04/p4" "plugin session-start exits 0 where the flow is installed" "$out" "rc=0"
-rm -rf "$psb"
-psb="$(mktemp -d)"
-out="$(printf '{}' | CLAUDE_PROJECT_DIR="$psb" CLAUDE_PLUGIN_ROOT="$SRC_ROOT/plugin" bash "$PSS" 2>&1; echo "rc=$?")"
-assert_eq "spec-v04/p4" "plugin session-start is silent in a project with no spec root" "$out" "rc=0"
-rm -rf "$psb"
 
 echo ""
 echo "=== review-fix — merge-settings.sh Bash matcher + idempotency ==="

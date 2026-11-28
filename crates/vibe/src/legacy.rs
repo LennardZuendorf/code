@@ -35,7 +35,7 @@ const HOOK_EVENTS: [&str; 4] = ["SessionStart", "UserPromptSubmit", "PreToolUse"
 /// Paths a manifest can never make migration touch.
 const PROTECTED: [&str; 7] = [
     "docs/spec",
-    ".spec",
+    ".spec", // literal
     CURSOR,
     ".agents/skills/vibe/state.json",
     ".agents/flow/state.json",

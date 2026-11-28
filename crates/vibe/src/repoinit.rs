@@ -196,7 +196,8 @@ pub fn plan(paths: &Paths, repo: &Path) -> Init {
     agents_block(paths, repo, &mut out);
     cursor(repo, &mut out);
     gitignore(paths, repo, &mut out);
-    if !repo.join("docs").join("spec").is_dir() && !repo.join(".spec").is_dir() {
+    let legacy_root = repo.join(".spec").is_dir(); // literal
+    if !repo.join("docs").join("spec").is_dir() && !legacy_root {
         out.proj.notes.push(Note::Info(
             "no spec root \u{2014} run `vibe spec init` to create one".to_string(),
         ));

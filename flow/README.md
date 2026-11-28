@@ -7,65 +7,70 @@
 > Agents route through [SKILL.md](SKILL.md) — the `vibe` skill router — instead.
 
 The **vibe flow** is a state-machine workflow that installs into **Claude Code,
-OpenCode, Codex, and Factory Droid**. It turns a loose "coding with an agent"
-session into a disciplined arc: it routes each phase
+Codex, Factory Droid, OpenCode, Hermes and OMP**. It turns a loose "coding with an
+agent" session into a disciplined arc: it routes each phase
 (strategy / feature / quick) to the right skills and subagents, injects per-turn
 "orders" so the agent always knows the one job for the current state, and guards
-its own write invariants with hooks. It is Markdown and JSON, driven by bash hook
-shims over a zero-dependency Node engine ([engine/](engine)) — Node ≥18, no
-dependencies, no build step. Without node the two hooks that carry a hard block
-fall back to the pre-port bash implementations in
-[hooks-fallback/](hooks-fallback); the two that only inject text no-op.
+its own write invariants with hooks. The runtime is the `vibe` Rust binary
+(`vibe flow …`, `vibe hook …`); the skills are Markdown and JSON embedded in it.
+The Node engine ([engine/](engine)) and the bash tiers ([bin/](bin),
+[hooks-fallback/](hooks-fallback), [scripts/](scripts)) that preceded it remain in the
+source tree only as the live twins of the frozen oracles (`oracles/check.sh` pins
+them); nothing that ships calls them.
 
 It is one of two halves. The other is [the spec framework](https://github.com/LennardZuendorf/vibe/blob/main/spec/README.md),
 which the flow drives for its authoring phases; the [root README](https://github.com/LennardZuendorf/vibe#readme)
-explains the split. The hooks that give the flow its teeth fire on **Claude Code
-only**; on the other hosts the flow runs on its project files and skill entry
-point — see [Host entry points](#host-entry-points).
+explains the split. The hooks that give the flow its teeth run through `vibe hook` on every host that
+has the event — see [Host entry points](#host-entry-points).
 
 ## Quickstart
 
 ```bash
-# Install the flow half into your project:
-./install.sh /path/to/your/repo --only flow
+# 1. Get the binary (no repo checkout, no Node):
+curl -fsSL https://raw.githubusercontent.com/LennardZuendorf/vibe/main/install.sh | sh
+
+# 2. Wire your agents: user scope, or one repository.
+vibe install                    # every agent whose CLI is on PATH (global scope)
+vibe install --local            # this repository only (project config, AGENTS.md, cursor)
+vibe install --claude --local   # name hosts with flags: --claude --codex --droid --opencode --hermes --omp
 ```
 
-The installer copies the flow core into `<repo>/.agents/skills/vibe/`, merges the
-`AGENTS.md` instructions block, seeds + gitignores the flow cursor, and — on
-Claude Code — writes `.claude/settings.json` with the auto-wired hooks
-(`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `Stop`). The `vibe` skill works
-as plain project files immediately;
-the flow hooks activate as soon as the settings.json wiring is in place. `/flow`
-is a native project command on Claude Code, OpenCode, and Factory Droid — the
-local install needs no plugin registration (a
-per-user plugin is available separately: `install.sh --global`). Check health any time:
+`install.sh` is only a bootstrapper: it downloads and checksums the `vibe` release
+for your platform and links `vibe-spec` and `vibe-flow` beside it. `vibe install`
+does the wiring. For Claude Code, Codex and Droid it installs the embedded plugin
+through the agent's own plugin CLI (the plugin carries the hooks and the three
+skills); OpenCode and OMP get a hook shim; Hermes is config-only. `--local` also
+merges the `AGENTS.md` instructions block and seeds and gitignores the flow cursor.
+Check health any time:
 
 ```bash
-bash .agents/skills/vibe/scripts/doctor.sh   # warn-only, always exits 0
+vibe doctor            # findings are named; known host gaps are notes, not failures
 ```
+
+`vibe uninstall [--global|--local]` reverses only what was recorded.
 
 ## Host entry points
 
-One project install (`./install.sh <repo>`) configures the detected host CLIs on
-`PATH`; `--platform claude,opencode,codex,droid,none` selects hosts explicitly
-(comma-separated, last `--platform` wins, `none` exclusive, and an explicit list
-overrides detection). The state machine, the cursor, and the spec-root artifact
-paths are identical on every host — only the entry point differs.
+With no host flag `vibe install` configures every agent whose CLI is on `PATH` and
+skips (with a note) an agent that has a config directory but no CLI. A host flag
+(`--claude`, `--codex`, `--droid`, `--opencode`, `--hermes`, `--omp`) forces that
+host and fails when its CLI is missing. The state machine, the cursor and the
+spec-root artifact paths are identical on every host; only the entry point and the
+hook mechanism differ.
 
-| Host | Start the flow workflow | Skill discovery | Wired per host |
-|---|---|---|---|
-| **Claude Code** | `/flow` (`.claude/commands/flow.md`) | `.agents/skills/{spec,using-spec,vibe}` + `.claude/skills/{spec,using-spec,vibe}` | every hook, via `.claude/settings.json` |
-| **OpenCode** | `/flow` (`.opencode/commands/flow.md`) | `.agents/skills/{spec,using-spec,vibe}` | no hooks |
-| **Codex** | skill invocation only: `$vibe` (or the skill picker `/skills`) — no synthetic `/flow` command | `.agents/skills/{spec,using-spec,vibe}` + `plugins/vibe/skills` | no hooks; no native agent registration |
-| **Factory Droid** | `/flow` (`factory-plugin/commands/flow.md`) | `.agents/skills/{spec,using-spec,vibe}` + `factory-plugin/skills` | no hooks; no native droid registration |
+| Host | Mechanism | Start the flow workflow |
+|---|---|---|
+| **Claude Code** | embedded plugin via `claude plugin`; hooks in the plugin | `/flow` |
+| **Codex** | embedded plugin via `codex plugin`; hooks inline in the manifest (trust them in `/hooks`) | skill invocation: `$vibe` |
+| **Factory Droid** | embedded plugin via `droid plugin`; hooks in the plugin | `/flow` |
+| **OpenCode** | hook shim `vibe.ts` calling `vibe hook` | `/flow` |
+| **OMP** | hook shim `vibe.ts` calling `vibe hook` | skill invocation |
+| **Hermes** | config-only (`config.yaml` hooks and skills) | skill invocation |
 
-The **spec** half is skill-invoked on every host (the skill is user-invocable, so
-hosts that list skills as commands offer it as `/spec`). Hooks
-are Claude Code-only in this slice: OpenCode, Codex, and Factory Droid get the
-skills and a workflow entry point, but the per-turn inject, the `PreToolUse`
-guard, and the `Stop` gate do not fire there, and no host gets native
-agent/droid registration. On a hookless host the flow still runs — `AGENTS.md`
-carries the rules as prose and the agent drives the state machine by hand.
+The **spec** half is skill-invoked on every host. Hook commands are
+`"<absolute vibe path>" hook <event> --host <id>`: no Node, no repo checkout. Where an
+agent lacks an event (for example OpenCode cannot force a Stop continue), `vibe doctor`
+names the gap instead of faking it.
 
 ## Day-to-day usage
 
@@ -76,7 +81,7 @@ A typical session:
    (`/flow strategy.brainstorm` | `feature.design` | `quick.triage` | `setup.detect`).
 3. **Each turn**, the inject hook prepends the current state's orders: the one
    job, what to delegate, what you may write, and the **imperative** transition
-   command to run when done (`done → set-state.sh quick.fix`, or `on ship → /flow
+   command to run when done (`done → vibe flow state set quick.fix`, or `on ship → /flow
    feature.compound confirm` at a gate) — not just a `next:` label. A `vibe-drift:`
    correction line is prepended ahead of the orders **only** when working-tree
    activity contradicts the cursor. You do that job — nothing wider.
@@ -133,14 +138,13 @@ and stay put. `vibe-flow state set idle` is always legal — abort ends any flow
 hand:
 
 ```bash
-bash .agents/skills/vibe/scripts/set-state.sh feature.design my-feature
+vibe flow state set feature.design my-feature
 ```
 
 The `/flow` command is a thin wrapper over the binary: it maps the `confirm`
 token to `--confirm` and runs `vibe-flow state set`, which refuses a target that
-is not in `next` and a gated edge without approval. `set-state.sh` delegates to
-the same binary when it is on `PATH`; without it the script keeps the plain
-writer and says on stderr that the gate was not enforced.
+is not in `next` and a gated edge without approval. (The legacy `scripts/set-state.sh`
+still delegates to the same binary when it is on `PATH`.)
 
 ## Per-turn orders
 
@@ -149,7 +153,7 @@ The per-turn "orders" are not stored in the machine. Skill-owning states carry
 `<!-- vibe:orders:<state> -->` blocks in [SKILL.md](SKILL.md) § Orders. Each turn
 the inject hook resolves the current `<flow>.<phase>`, follows its `skill` link,
 and emits the matching block verbatim. Each block is **imperative** — it names the
-literal transition command to run (`done → set-state.sh quick.fix`, or a gated
+literal transition command to run (`done → vibe flow state set quick.fix`, or a gated
 `on ship → /flow feature.compound confirm`), not just a `next:` label — and
 `<feature>` is the only interpolation, so the inject stays prompt-cache stable. A
 `vibe-drift:` correction line is prepended ahead of the orders only when
@@ -201,10 +205,8 @@ config time, where you can still act on it, and **errors** (exit 1) when a
 channel breaks it. An edge channel with no blocks claims nothing and is exempt.
 
 ```bash
-node .agents/skills/vibe/engine/cli.mjs render --list     # resolved channels, blocks, sources
-node .agents/skills/vibe/engine/cli.mjs render --check    # lint: unknown ids, budgets, placeholders
-node .agents/skills/vibe/engine/cli.mjs render user-prompt        # see exactly what a turn injects
-node .agents/skills/vibe/engine/cli.mjs render agents-md --write  # sync the AGENTS.md vibe:rules block
+vibe flow render agents-md --check  # exit 1 when the AGENTS.md vibe:rules block is missing or drifted
+vibe flow render agents-md --write  # sync the AGENTS.md vibe:rules block
 ```
 
 ```jsonc
@@ -263,9 +265,9 @@ Thin shells over `scripts/`; the allow/warn/block policy lives once in
 | `stop-gate.sh` | `Stop` | warn-first exit checks; blocks in `*.verify` without a fresh evidence receipt — with or without `jq` |
 
 Orders arrive once, on the turn after the cursor moves. If they are lost (a
-compaction, a missed turn), `bash .agents/skills/vibe/scripts/orders.sh` recovers them.
+compaction, a missed turn), `vibe flow orders` recovers them.
 
-Wired automatically by `install.sh` into `.claude/settings.json`; hook scripts resolve their data via `$CLAUDE_PROJECT_DIR`. Claude Code only — no other host gets hook wiring in this slice.
+Wired by `vibe install`: the plugin (Claude, Codex, Droid), the shim (OpenCode, OMP) or the config (Hermes) runs `"<absolute vibe path>" hook <event> --host <id>`. Where a host lacks an event, `vibe doctor` names the gap.
 
 The `SessionStart` hook single-sources the doctrine from the
 `<!-- vibe:doctrine -->` block in [SKILL.md](SKILL.md) — the one surface that
@@ -274,10 +276,9 @@ it disagrees with what `decide` enforces. (The `AGENTS.md` side stopped being
 hand-authored: its rules block is rendered from `content/policy.json`.) So on
 **Claude Code** the `AGENTS.md` managed block becomes a redundant adapter rather
 than the only carrier. Scope this honestly: the hook ships two ways — through the
-committed `.claude/settings.json` a local install writes, and through the
-**per-user plugin** (`install.sh --global` / `claude plugin install vibe@vibe`),
-whose self-detecting SessionStart hook carries the doctrine in every vibe-enabled
-repo. So `AGENTS.md` is optional **on Claude Code**; on hookless hosts (OpenCode,
+plugin that `vibe install --local` registers for a project, and through the
+**per-user plugin** (`vibe install`), whose SessionStart hook carries the doctrine
+in every vibe-enabled repo. So `AGENTS.md` is optional **on Claude Code**; on hookless hosts (OpenCode,
 Codex, Factory Droid, Warp) there are no hooks at all, so `AGENTS.md` stays the
 carrier there.
 
@@ -307,10 +308,10 @@ Neither restates the other, so the shipped text cannot drift from the enforcer.
 Ask the policy anything, without a hook in the loop:
 
 ```bash
-node .agents/skills/vibe/engine/cli.mjs policy decide docs/spec/lessons.md          # verdict for the CURRENT cursor
-node .agents/skills/vibe/engine/cli.mjs policy decide docs/spec/product.md feature.impl  # …or for a named state
-node .agents/skills/vibe/engine/cli.mjs policy list                             # the loaded rules, one per line
-node .agents/skills/vibe/engine/cli.mjs policy render                           # the {{invariants}} prose
+vibe flow policy decide docs/spec/lessons.md          # verdict for the CURRENT cursor
+vibe flow policy decide docs/spec/product.md feature.impl  # …or for a named state
+vibe flow policy list                             # the loaded rules, one per line
+vibe flow policy render                           # the {{invariants}} prose
 ```
 
 `policy decide` prints `allow` / `warn:<reason>` / `block:<reason>` and exits 0
@@ -400,11 +401,11 @@ The flow half. Addressed at runtime under `.agents/skills/vibe/`.
 | [SKILL.md](SKILL.md) | the `vibe` flow procedures, doctrine, and D12 orders blocks |
 | [state-machine.json](state-machine.json) | static machine — states, skills, `style`, `next` (data, not prose) |
 | [state.example.json](state.example.json) | cursor template; copy to `state.json` to test transitions |
-| `state.json` | runtime cursor — gitignored; created by the installer / `set-state.sh` |
+| `state.json` | runtime cursor — gitignored; created by `vibe install --local`, moved by `vibe flow state set` |
 | [content/policy.json](content/policy.json) | the write invariants as data — read by `decide` and by `{{invariants}}` |
 | [content/vibe.default.json](content/vibe.default.json) | shipped channel + block defaults (a project's `vibe.json` merges over it) |
 | [content/blocks/](content/blocks) | shipped content blocks (flow level/edge/invariants, style, delegation) |
-| [engine/](engine) | the zero-dependency Node engine (`cli.mjs`: `state`, `orders`, `doctrine`, `doctor`, `render`, `policy`, `hook`) |
+| [engine/](engine) | legacy Node engine, kept as the live twin of the frozen JS oracles (`oracles/check.sh`); not shipped — the `vibe` binary serves `vibe flow …` |
 | `.vibe/last-inject` *(project root)* | edge-detection marker — gitignored runtime state, like the cursor |
 | [scripts/](scripts/) | the scripts above |
 | [reference/deps.json](reference/deps.json) | dependency manifest (the table above) |

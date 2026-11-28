@@ -133,7 +133,8 @@ fn local_install_never_touches_docs_spec() {
     fs::create_dir_all(bare.join(".git")).unwrap();
     let out = local(&home, &kit, &bare, &["--opencode"]);
     assert_ok(&out);
-    assert!(!bare.join("docs").exists() && !bare.join(".spec").exists());
+    let legacy_root = bare.join(".spec"); // literal
+    assert!(!bare.join("docs").exists() && !legacy_root.exists());
     assert!(
         out.text().contains("run `vibe spec init`"),
         "{}",

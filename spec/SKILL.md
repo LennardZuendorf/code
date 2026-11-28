@@ -155,8 +155,8 @@ Run `vibe-spec promote` and `vibe-spec init` from the project root; every other
 command finds the spec root from any directory.
 
 A plain install ships no `vibe-spec`. If absent: say "vibe-spec is not
-installed", name the fix (`install.sh --global --build-spec-bin`,
-`cargo install --locked --path crates/vibe-spec`):
+installed", name the fix (`install.sh`,
+`cargo install --locked --path crates/vibe`):
 
 - `<root>` without the binary is `docs/spec/` if present, else the legacy flat root.
 - Flat legacy root: `bash <skill-dir>/scripts/{validate,check-drift,list-specs}.sh`
