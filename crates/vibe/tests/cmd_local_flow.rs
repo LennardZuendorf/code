@@ -384,3 +384,104 @@ fn doctor_local_warns_when_repo_side_flow_data_overrides_the_binarys() {
         "{message}"
     );
 }
+
+// --- the embedded warnings relay refuses links ---------------------------------------------
+
+const BAIT: &str = "outside-line\n";
+
+/// A bare repo at `feature.impl`, set up by `link`, then a warn-only write and a prompt.
+/// Returns the prompt's inject text. `link` receives the repo and an outside directory.
+fn relay_through_links(name: &str, link: impl FnOnce(&Path, &Path)) -> (String, PathBuf) {
+    let (home, kit, repo) = bare(name);
+    install_local(&home, &kit, &repo);
+    fs::create_dir_all(repo.join(".vibe/run/flow")).unwrap();
+    fs::write(
+        repo.join(".vibe/run/flow/state.json"),
+        r#"{"flow":"feature","phase":"impl","feature":"demo"}"#,
+    )
+    .unwrap();
+    let outside = home.path("outside");
+    fs::create_dir_all(&outside).unwrap();
+    link(&repo, &outside);
+    let (code, out, err) = hook(
+        "pre-tool",
+        "PreToolUse",
+        &repo,
+        &home,
+        write_tool(&repo, "docs/spec/features/x/tech.md"),
+    );
+    assert_eq!((code, out.as_str()), (0, ""), "fails open: {err}");
+    let (code, out, err) = hook(
+        "prompt",
+        "UserPromptSubmit",
+        &repo,
+        &home,
+        serde_json::json!({"prompt": "hi"}),
+    );
+    assert_eq!(code, 0, "{err}");
+    (out, outside)
+}
+
+#[test]
+fn a_symlinked_relay_log_is_neither_written_read_nor_relayed() {
+    let (out, outside) = relay_through_links("relay-link-leaf", |repo, outside| {
+        let target = outside.join("victim.log");
+        fs::write(&target, BAIT).unwrap();
+        std::os::unix::fs::symlink(&target, repo.join(".vibe/run/flow/warnings.log")).unwrap();
+    });
+    assert_eq!(
+        fs::read_to_string(outside.join("victim.log")).unwrap(),
+        BAIT
+    );
+    assert!(
+        !out.contains("outside-line") && !out.contains("vibe-warn:"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_symlinked_vibe_dir_gets_no_relay_log() {
+    let (out, outside) = relay_through_links("relay-link-vibe", |repo, outside| {
+        let moved = outside.join("dot-vibe");
+        fs::rename(repo.join(".vibe"), &moved).unwrap();
+        fs::write(moved.join("run/flow/warnings.log"), BAIT).unwrap();
+        std::os::unix::fs::symlink(&moved, repo.join(".vibe")).unwrap();
+    });
+    assert_eq!(
+        fs::read_to_string(outside.join("dot-vibe/run/flow/warnings.log")).unwrap(),
+        BAIT
+    );
+    assert!(
+        !out.contains("outside-line") && !out.contains("vibe-warn:"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_symlinked_run_dir_gets_no_relay_log() {
+    let (out, outside) = relay_through_links("relay-link-run", |repo, outside| {
+        let moved = outside.join("run");
+        fs::rename(repo.join(".vibe/run"), &moved).unwrap();
+        fs::write(moved.join("flow/warnings.log"), BAIT).unwrap();
+        std::os::unix::fs::symlink(&moved, repo.join(".vibe/run")).unwrap();
+    });
+    assert_eq!(
+        fs::read_to_string(outside.join("run/flow/warnings.log")).unwrap(),
+        BAIT
+    );
+    assert!(
+        !out.contains("outside-line") && !out.contains("vibe-warn:"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_symlinked_flow_dir_gets_no_relay_log() {
+    let (out, outside) = relay_through_links("relay-link-flow", |repo, outside| {
+        let moved = outside.join("flow");
+        fs::rename(repo.join(".vibe/run/flow"), &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, repo.join(".vibe/run/flow")).unwrap();
+    });
+    assert!(!outside.join("flow/warnings.log").exists());
+    assert!(!out.contains("vibe-warn:"), "{out}");
+}

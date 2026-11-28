@@ -193,6 +193,36 @@ impl FlowPaths {
         self.data.join("warnings.log")
     }
 
+    /// The warnings relay to append to (`create`) or drain, or `None` when it must not be
+    /// touched. With embedded data the log lives under `<root>/.vibe/run/flow/`: `.vibe`,
+    /// `.vibe/run`, `.vibe/run/flow` and the log itself are `lstat`ed, and any link (or a log
+    /// that is not a regular file) refuses the whole path, so a planted link can neither
+    /// redirect a write nor have its target read or truncated. Missing directories are made one
+    /// level at a time under a confirmed real parent, only when `create`. With repo data the
+    /// path is [`FlowPaths::warnings_log`], unchanged.
+    pub fn relay_log(&self, create: bool) -> Option<PathBuf> {
+        if !self.uses_embedded() {
+            return Some(self.warnings_log());
+        }
+        let mut dir = self.root.clone();
+        for part in [".vibe", "run", "flow"] {
+            dir.push(part);
+            match std::fs::symlink_metadata(&dir) {
+                Ok(meta) if meta.is_dir() => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound && create => {
+                    std::fs::create_dir(&dir).ok()?;
+                }
+                _ => return None,
+            }
+        }
+        let log = dir.join("warnings.log");
+        match std::fs::symlink_metadata(&log) {
+            Ok(meta) if meta.is_file() => Some(log),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound && create => Some(log),
+            _ => None,
+        }
+    }
+
     /// The legacy evidence directory the frozen oracle's receipt tooth reads.
     pub fn legacy_evidence_dir(&self) -> PathBuf {
         self.legacy_data.join("evidence")

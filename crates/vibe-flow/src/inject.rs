@@ -247,7 +247,9 @@ fn collapse(text: &str) -> Vec<String> {
 /// Drains and truncates the relay the guard and Stop hooks append to. What the
 /// cap drops is dropped for good: the relay is a nudge, not a ledger.
 fn drain_relay(paths: &FlowPaths) -> String {
-    let log = paths.warnings_log();
+    let Some(log) = paths.relay_log(false) else {
+        return String::new();
+    };
     let Ok(bytes) = std::fs::read(&log) else {
         return String::new();
     };

@@ -85,17 +85,15 @@ pub fn run(paths: &FlowPaths, event: &str, stdin: &[u8]) -> Outcome {
 // ---------------------------------------------------------------------------
 
 /// Appends one line to the warnings relay the inject hook drains next turn.
-/// A missing data home (with no embedded data to re-home the log) or an unwritable log is a
-/// silent no-op.
+/// A missing data home (with no embedded data to re-home the log), an unwritable log or a
+/// linked relay path (see [`FlowPaths::relay_log`]) is a silent no-op.
 fn append_warn(paths: &FlowPaths, message: &str) {
-    let log = paths.warnings_log();
-    if paths.uses_embedded() {
-        if let Some(dir) = log.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-    } else if !paths.data_dir().is_dir() {
+    if !paths.uses_embedded() && !paths.data_dir().is_dir() {
         return;
     }
+    let Some(log) = paths.relay_log(true) else {
+        return;
+    };
     let opened = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
