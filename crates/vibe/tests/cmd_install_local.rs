@@ -694,12 +694,15 @@ fn opencode_file_is_removed_by_path_without_the_global_state() {
     assert_ok(&uninstall_local(&home, &repo, &[]));
     assert!(!repo.join(".opencode/plugins/vibe.ts").exists());
     assert!(!records_file(&repo).exists());
-    // A moved repo: the file moved with it, and is still removed.
+    // A moved repo: the record's key names the old location, so it is not this repository's
+    // own; it is kept and reported, never acted on.
     assert_ok(&local(&home, &kit, &repo, &["--opencode"]));
     let moved = home.path("moved");
     fs::rename(&repo, &moved).unwrap();
-    assert_ok(&uninstall_local(&home, &moved, &[]));
-    assert!(!moved.join(".opencode/plugins/vibe.ts").exists());
+    let out = uninstall_local(&home, &moved, &[]);
+    assert_eq!(out.code, 1, "{}\n{}", out.text(), out.stderr);
+    assert!(moved.join(".opencode/plugins/vibe.ts").is_file());
+    assert!(read(&records_file(&moved)).contains("\"file\""));
 }
 
 #[test]
@@ -835,4 +838,109 @@ fn a_shared_marketplace_kept_at_local_uninstall_is_said() {
         "{}",
         out.text()
     );
+}
+
+// --- fix round 2: a record's key must be this repository's own ----------------------------
+
+#[test]
+fn foreign_pointer_keys_are_refused_and_act_on_nothing() {
+    let (home, kit, repo) = setup("pointer-foreign");
+    let other = home.path("other");
+    fs::create_dir_all(other.join(".git")).unwrap();
+    // A global install and another repository's install: their records must stay theirs.
+    assert_ok(&install(
+        &home,
+        &kit,
+        &["--claude", "--opencode", "--codex"],
+    ));
+    assert_ok(&local(
+        &home,
+        &kit,
+        &other,
+        &["--claude", "--opencode", "--codex"],
+    ));
+    let other_key = |host: &str| format!("{host}@{}", other.display());
+    let cases: Vec<(&str, String, String)> = vec![
+        (
+            "config on the global claude key",
+            "config",
+            r#""host":"claude","key":"claude""#.into(),
+        ),
+        (
+            "config, codex block of another repo",
+            "config",
+            format!(
+                r#""host":"codex","key":"codex:plugin-project:{}""#,
+                other.display()
+            ),
+        ),
+        (
+            "config, codex with a global key",
+            "config",
+            r#""host":"codex","key":"claude""#.into(),
+        ),
+        (
+            "file on the global opencode key",
+            "file",
+            r#""host":"opencode","key":"opencode""#.into(),
+        ),
+        (
+            "file on another repo's key",
+            "file",
+            format!(r#""host":"opencode","key":"{}""#, other_key("opencode")),
+        ),
+        (
+            "plugin on another repo's key",
+            "plugin",
+            format!(r#""host":"claude","key":"{}""#, other_key("claude")),
+        ),
+        (
+            "unknown host",
+            "file",
+            r#""host":"nosuchhost","key":"opencode""#.into(),
+        ),
+        (
+            "kind and host do not fit",
+            "file",
+            r#""host":"claude","key":"claude""#.into(),
+        ),
+    ]
+    .into_iter()
+    .map(|(name, kind, rest)| (name, kind.to_string(), rest))
+    .collect();
+    let state_before = fs::read(global_state(&home)).unwrap();
+    let plugin_file = home.path(".config/opencode/plugins/vibe.ts");
+    let global_plugin = fs::read(&plugin_file).unwrap();
+    for (name, kind, rest) in cases {
+        write(
+            &records_file(&repo),
+            &format!(r#"{{"v":1,"records":[{{"kind":"{kind}",{rest}}}]}}"#),
+        );
+        for log in ["claude-argv.log", "codex-argv.log"] {
+            let _ = fs::remove_file(home.path(log));
+        }
+        let out = uninstall_local(&home, &repo, &[]);
+        let all = format!("{}{}", out.text(), out.stderr);
+        assert_eq!(out.code, 1, "{name}: {all}");
+        assert!(
+            all.contains("not removed") && all.contains("not clean"),
+            "{name}: {all}"
+        );
+        assert!(
+            home.claude_calls().is_empty(),
+            "{name}: {:?}",
+            home.claude_calls()
+        );
+        assert!(home.host_calls("codex").is_empty(), "{name}");
+        assert_eq!(
+            fs::read(global_state(&home)).unwrap(),
+            state_before,
+            "{name}"
+        );
+        assert_eq!(fs::read(&plugin_file).unwrap(), global_plugin, "{name}");
+        assert!(
+            read(&records_file(&repo)).contains(&kind),
+            "{name}: record kept"
+        );
+    }
 }

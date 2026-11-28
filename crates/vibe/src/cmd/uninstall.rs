@@ -180,20 +180,57 @@ fn scope_is(action: &state::PluginAction, repo: &Path) -> bool {
         .is_some_and(|dir| Path::new(dir) == repo)
 }
 
-/// Plans the reversal of one pointer record. A plugin action that the global state does not
-/// hold (state deleted or reset, global uninstall already ran), or that was recorded for
-/// another location of the repository (it moved), cannot be verified gone: the record is
-/// kept with a note, and the run says so. OpenCode's plugin file and Codex's config block
-/// are found in the repository itself, so they never depend on the global state.
+/// The repository a pointer record's `key` names, when the record is coherent: a `plugin`
+/// record belongs to a host with a project-scope plugin CLI, a `file` record to OpenCode, a
+/// `config` record to Codex, and the key has the shape the install wrote for that kind
+/// (`<host>@<repo>`, or the Codex block key of the repo). `None` for anything else: an
+/// unknown host, a host that does not fit the kind, or a global key.
+fn key_repo(kind: Kind, host: Harness, key: &str) -> Option<&Path> {
+    let rest = match (kind, host) {
+        (Kind::Plugin, Harness::Claude | Harness::Droid | Harness::Omp)
+        | (Kind::File, Harness::Opencode) => key
+            .strip_prefix(host.id())
+            .and_then(|r| r.strip_prefix('@')),
+        (Kind::Config, Harness::Codex) => key.strip_prefix(plugin::CODEX_PROJECT_KEY),
+        _ => None,
+    }?;
+    Some(Path::new(rest))
+}
+
+/// Plans the reversal of one pointer record. A record is acted on only when its key names
+/// THIS repository: the file is repository content, so a key of the user's global install or
+/// of another repository must never reach the host or the global state. A record that fails
+/// that check, a plugin action that the global state does not hold (state deleted or reset,
+/// global uninstall already ran), or one recorded for another location of the repository
+/// (it moved), cannot be verified gone: it is kept with a note, and the run says so.
+/// OpenCode's plugin file and Codex's config block are found in the repository itself, so
+/// they never depend on the global state.
 fn plan_pointer(ctx: &Ctx, repo: &Path, rec: &Record, plan: &mut LocalPlan) {
-    let (Some(host), Some(key)) = (rec.host.as_deref().and_then(Harness::parse), &rec.key) else {
+    let host = rec.host.as_deref().and_then(Harness::parse);
+    let key = rec.key.as_deref();
+    let Some((host, key)) = host
+        .zip(key)
+        .filter(|(h, k)| key_repo(rec.kind, *h, k).is_some_and(|r| r == repo))
+    else {
+        plan.proj.notes.push(Note::Skipped(format!(
+            "{} record for {} with key {}: not this repository's own \u{2014} not removed",
+            if rec.kind == Kind::Plugin {
+                "plugin"
+            } else if rec.kind == Kind::File {
+                "file"
+            } else {
+                "config"
+            },
+            rec.host.as_deref().unwrap_or("?"),
+            key.unwrap_or("?")
+        )));
+        plan.kept.push(rec.clone());
         return;
     };
     match (rec.kind, host) {
-        (Kind::File, Harness::Opencode) => {
-            plan.proj
-                .merge(opencode::plan_uninstall_project(ctx, repo, key));
-        }
+        (Kind::File, _) => plan
+            .proj
+            .merge(opencode::plan_uninstall_project(ctx, repo, key)),
         (Kind::Config, _) => plan
             .proj
             .merge(plugin::plan_uninstall_project(ctx, host, repo, key)),
