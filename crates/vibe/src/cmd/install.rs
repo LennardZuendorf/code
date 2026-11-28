@@ -10,10 +10,12 @@ use vibe_core::json::{self, Object, Value};
 
 use super::common::{self, Loaded};
 use super::doctor::find_on_path;
+use crate::adapters::plugin::{self, PluginTarget};
 use crate::adapters::{self, Ctx, Mode, enabled_harnesses};
 use crate::exec::{self, Outcome};
 pub use crate::paths::Scope;
 use crate::paths::{Harness, Paths};
+use crate::payload;
 use crate::plan::{Note, OwnedEdit, PlanItem, Projection, json_file_item};
 use crate::state::State;
 use crate::store::{self, Store, init, skills};
@@ -29,8 +31,12 @@ pub struct InstallOpts {
     pub toolkit: Option<PathBuf>,
     /// Show the plan without writing.
     pub dry_run: bool,
-    /// Where the wiring goes; only [`Scope::Global`] is provisioned so far.
+    /// Where the plugin goes: the user's scope, or the project scope of one repository. The
+    /// store is global either way; the repository init is not provisioned yet.
     pub scope: Scope,
+    /// True when host flags named `harnesses`: a missing host CLI is then an error for that
+    /// host, not a skip.
+    pub explicit: bool,
 }
 
 /// The hosts `vibe install` acts on, and whether the user named them.
@@ -301,12 +307,70 @@ fn with_toolkit(
     store
 }
 
+/// The hosts to wire, with the notes and errors the selection produced.
+struct Selected {
+    harnesses: Vec<Harness>,
+    notes: Vec<Note>,
+    errors: Vec<String>,
+    /// Claude was selected but its CLI is missing: its MCP servers were not projected.
+    claude_skipped: bool,
+}
+
+/// Picks the hosts: the named ones, else the detected ones, minus those switched off in
+/// `store.json`. A host that installs through its own plugin CLI needs that CLI on `PATH`:
+/// named without it is an error for that host (the others still proceed), detected without
+/// it is skipped with a note. OpenCode, Hermes and OMP have no plugin CLI and are not gated.
+fn select(paths: &Paths, opts: &InstallOpts, store: &Store, claude_bin: &str) -> Selected {
+    let env = Env::from_process();
+    let which = |name: &str| {
+        let name = if name == "claude" { claude_bin } else { name };
+        find_on_path(name, env.var("PATH")).is_some()
+    };
+    let detected = detect(paths, &env);
+    let filter = opts.harnesses.as_deref().unwrap_or(&detected);
+    let wanted = enabled_harnesses(paths, store, Some(filter), false);
+    let mut notes = Vec::new();
+    if opts.harnesses.is_none() {
+        for h in Harness::ALL {
+            if !detected.contains(&h) && store.config.enabled.get(&h).copied().unwrap_or(true) {
+                notes.push(Note::Info(format!(
+                    "{id}: not detected \u{2014} pass --{id} to wire it",
+                    id = h.id()
+                )));
+            }
+        }
+    }
+    let (gated, free): (Vec<Harness>, Vec<Harness>) =
+        wanted.into_iter().partition(|h| plugin::has_plugin_cli(*h));
+    let gated_has_claude = gated.contains(&Harness::Claude);
+    let check = check_cli(
+        &HostSel {
+            hosts: gated,
+            explicit: opts.explicit,
+        },
+        &which,
+    );
+    notes.extend(check.notes);
+    let claude_skipped = gated_has_claude && !check.ready.contains(&Harness::Claude);
+    let mut harnesses = check.ready;
+    harnesses.extend(free);
+    harnesses.sort();
+    Selected {
+        harnesses,
+        notes,
+        errors: check.errors,
+        claude_skipped,
+    }
+}
+
 fn plan(
     paths: &Paths,
     opts: &InstallOpts,
     state: &State,
     mut store: Store,
     bin: &Path,
+    harnesses: &[Harness],
+    target: &PluginTarget,
 ) -> Result<Planned, String> {
     let files = init::init_files(paths, None)?;
     let mut notes = Vec::new();
@@ -341,19 +405,6 @@ fn plan(
     if let Some(t) = &toolkit {
         store = with_toolkit(paths, state, store, t, bin, &mut proj);
     }
-    let detected = detect(paths, &Env::from_process());
-    let filter = opts.harnesses.as_deref().unwrap_or(&detected);
-    let harnesses = enabled_harnesses(paths, &store, Some(filter), false);
-    if opts.harnesses.is_none() {
-        for h in Harness::ALL {
-            if !detected.contains(&h) && store.config.enabled.get(&h).copied().unwrap_or(true) {
-                notes.push(Note::Info(format!(
-                    "{id}: not detected \u{2014} pass --harness {id} to wire it",
-                    id = h.id()
-                )));
-            }
-        }
-    }
     let loaded = Loaded {
         state: state.clone(),
         store,
@@ -365,10 +416,14 @@ fn plan(
             state: &loaded.state,
             vibe_bin: bin,
             mode: Mode::Sync,
-            harnesses: &harnesses,
+            harnesses,
         };
         for h in harnesses.iter().filter(|h| **h != Harness::Opencode) {
-            proj.merge(adapters::plan_hook_install(&ctx, *h));
+            if plugin::has_plugin_cli(*h) {
+                proj.merge(plugin::plan_install(&ctx, *h, target));
+            } else {
+                proj.merge(adapters::plan_hook_install(&ctx, *h));
+            }
         }
     }
     proj.merge(common::project_set(
@@ -376,7 +431,7 @@ fn plan(
         &loaded,
         bin,
         Mode::Sync,
-        &harnesses,
+        harnesses,
     ));
     record_created_dirs(&mut proj);
     notes.extend(loaded.store.notes.iter().cloned().map(Note::Info));
@@ -390,12 +445,30 @@ fn plan(
 fn run(paths: &Paths, opts: &InstallOpts, claude_bin: &str) -> Result<Outcome, String> {
     let Loaded { state, store } = common::load(paths)?;
     let bin = common::vibe_bin()?;
+    let Selected {
+        harnesses,
+        notes: select_notes,
+        errors,
+        claude_skipped,
+    } = select(paths, opts, &store, claude_bin);
+    let version = env!("CARGO_PKG_VERSION");
+    let dir = if !opts.dry_run && harnesses.iter().any(|h| plugin::has_plugin_cli(*h)) {
+        payload::materialize(paths, &bin, version)?
+    } else {
+        paths.plugins_dir().join(version)
+    };
+    let target = PluginTarget {
+        dir,
+        version: version.to_string(),
+        scope: opts.scope.clone(),
+    };
     let Planned {
         mut proj,
         made_dir,
-        notes,
-    } = plan(paths, opts, &state, store, &bin)?;
-    let mut notes = notes;
+        notes: planned_notes,
+    } = plan(paths, opts, &state, store, &bin, &harnesses, &target)?;
+    let mut notes = select_notes;
+    notes.extend(planned_notes);
     if common::in_build_dir(&bin) {
         notes.push(Note::Info(format!(
             "hook binary {} is inside a build directory \u{2014} re-run vibe install after installing vibe on PATH",
@@ -421,7 +494,7 @@ fn run(paths: &Paths, opts: &InstallOpts, claude_bin: &str) -> Result<Outcome, S
     }
     if !opts.dry_run && outcome.failed.is_empty() && opts.harnesses.is_none() {
         let store = store::load(paths)?;
-        let mcp_hash = if outcome.cli_missing {
+        let mcp_hash = if outcome.cli_missing || claude_skipped {
             new_state.mcp_hash.clone()
         } else {
             common::mcp_hash(paths)
@@ -430,6 +503,7 @@ fn run(paths: &Paths, opts: &InstallOpts, claude_bin: &str) -> Result<Outcome, S
         exec::record_stamp(paths, new_state, stamp, &mut outcome);
     }
     outcome.notes.extend(notes);
+    outcome.failed.extend(errors);
     Ok(outcome)
 }
 
@@ -442,12 +516,10 @@ pub fn install(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
-    if let Scope::Local(dir) = &opts.scope {
-        let _ = writeln!(
-            err,
-            "vibe: --local {} is not provisioned yet; only --global works",
-            dir.display()
-        );
+    if let Scope::Local(dir) = &opts.scope
+        && !dir.is_dir()
+    {
+        let _ = writeln!(err, "vibe: --local {}: not a directory", dir.display());
         return exit::USAGE;
     }
     let work = || run(paths, &opts, claude_bin);

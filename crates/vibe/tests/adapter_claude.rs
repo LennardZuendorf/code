@@ -265,6 +265,9 @@ fn cli(p: &Projection) -> Vec<String> {
             PlanItem::ClaudeCli { op } => Some(match op {
                 CliOp::Add { name, json } => format!("add {name} {json}"),
                 CliOp::Remove { name } => format!("remove {name}"),
+                CliOp::PluginCli { host, args, .. } => {
+                    format!("plugin {} {}", host.id(), args.join(" "))
+                }
             }),
             _ => None,
         })

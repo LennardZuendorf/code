@@ -109,7 +109,17 @@ fn text(v: &Value, key: &str) -> Option<String> {
 
 /// Claude's tool name for a host's spelling; unknown names pass through unchanged.
 fn canonical_tool(host: Harness, name: &str) -> String {
-    if matches!(host, Harness::Claude | Harness::Codex | Harness::Droid) {
+    // Droid names its shell and file-creation tools `Execute` and `Create` (its own spelling,
+    // which hook input always reports); every other Droid tool already has Claude's name.
+    if host == Harness::Droid {
+        return match name {
+            "Execute" => "Bash",
+            "Create" => "Write",
+            other => other,
+        }
+        .to_string();
+    }
+    if matches!(host, Harness::Claude | Harness::Codex) {
         return name.to_string();
     }
     let canon = match name.to_ascii_lowercase().as_str() {

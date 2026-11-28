@@ -21,26 +21,61 @@ fn is_link(home: &Home, rel: &str) -> bool {
     fs::symlink_metadata(home.path(rel)).is_ok_and(|m| m.file_type().is_symlink())
 }
 
-fn session_start_commands(home: &Home, rel: &str) -> Vec<String> {
-    let doc = json::parse(&home.read(rel)).unwrap();
-    let mut out = Vec::new();
-    for group in doc
-        .path(&["hooks", "SessionStart"])
+/// The `session-start` hook command of the plugin tree `vibe install` materialized for `host`.
+fn plugin_session_start(home: &Home, host: &str) -> String {
+    let plugins = home.path(".local/share/vibe/plugins");
+    let version = fs::read_dir(&plugins)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let doc = match host {
+        "codex" => json::parse(
+            &fs::read_to_string(version.join("codex/.codex-plugin/plugin.json")).unwrap(),
+        )
+        .unwrap()
+        .path(&["hooks"])
+        .unwrap()
+        .clone(),
+        _ => json::parse(
+            &fs::read_to_string(version.join(format!("{host}/hooks/hooks.json"))).unwrap(),
+        )
+        .unwrap(),
+    };
+    doc.path(&["hooks", "SessionStart"])
         .unwrap()
         .as_array()
+        .unwrap()[0]
+        .path(&["hooks"])
         .unwrap()
-    {
-        for h in group.path(&["hooks"]).unwrap().as_array().unwrap() {
-            out.push(h.path(&["command"]).unwrap().as_str().unwrap().to_string());
-        }
-    }
-    out
+        .as_array()
+        .unwrap()[0]
+        .path(&["command"])
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// The plugin calls (`<host> plugin ...`) a fake host CLI logged, `plugin` dropped.
+fn plugin_calls(home: &Home, host: &str) -> Vec<Vec<String>> {
+    let calls = if host == "claude" {
+        home.claude_calls()
+    } else {
+        home.host_calls(host)
+    };
+    calls
+        .into_iter()
+        .filter(|c| c.first().is_some_and(|a| a == "plugin"))
+        .map(|c| c[1..].to_vec())
+        .collect()
 }
 
 #[test]
 fn install_fresh_home_wires_all_four() {
     let home = Home::with_store("install-fresh");
-    common::fake_claude(&home);
+    common::fake_all(&home);
     let kit = toolkit(&home);
     let out = install(&home, &kit, &ALL);
     assert_ok(&out);
@@ -59,28 +94,31 @@ fn install_fresh_home_wires_all_four() {
     let claude_md = home.read(".claude/CLAUDE.md");
     assert!(claude_md.contains("vibe:store"), "{claude_md}");
     assert!(claude_md.contains("@"), "{claude_md}");
-    assert!(
-        home.read(".claude/settings.json")
-            .contains("hook session-start --harness claude")
-    );
+    // The plugin replaces the old SessionStart entries: no hook file is written.
+    for rel in [
+        ".claude/settings.json",
+        ".codex/hooks.json",
+        ".factory/hooks.json",
+    ] {
+        assert!(!home.path(rel).exists(), "{rel}");
+    }
+    for host in ["claude", "codex", "droid"] {
+        assert!(
+            plugin_session_start(&home, host)
+                .ends_with(&format!("hook session-start --host {host}")),
+            "{host}"
+        );
+    }
     assert!(
         home.read(".codex/AGENTS.md")
             .contains("Use the shared tools.")
     );
     assert!(home.read(".codex/config.toml").contains("vibe:store"));
     assert!(
-        home.read(".codex/hooks.json")
-            .contains("hook session-start --harness codex")
-    );
-    assert!(
         home.read(".factory/AGENTS.md")
             .contains("Use the shared tools.")
     );
     assert!(home.read(".factory/mcp.json").contains("\"local\""));
-    assert!(
-        home.read(".factory/hooks.json")
-            .contains("hook session-start --harness droid")
-    );
     let plugin = home.read(".config/opencode/plugins/vibe-store.js");
     assert_eq!(plugin.lines().next(), Some("// vibe:store-plugin v1"));
     for rel in [
@@ -92,11 +130,18 @@ fn install_fresh_home_wires_all_four() {
     ] {
         assert!(is_link(&home, rel), "{rel}");
     }
-    let calls = home.claude_calls();
+    let calls: Vec<_> = home
+        .claude_calls()
+        .into_iter()
+        .filter(|c| c[0] == "mcp")
+        .collect();
     assert_eq!(calls.len(), 2, "{calls:?}");
     for call in &calls {
         assert_eq!(call[..3], ["mcp", "add-json", "--scope"]);
     }
+    assert_eq!(plugin_calls(&home, "claude").len(), 2);
+    assert_eq!(plugin_calls(&home, "codex").len(), 2);
+    assert_eq!(plugin_calls(&home, "droid").len(), 2);
     let st = state(&home);
     assert_eq!(st.path(&["store_hash"]).unwrap().as_str().unwrap(), "");
 }
@@ -105,6 +150,7 @@ fn install_fresh_home_wires_all_four() {
 fn install_wires_only_detected_harnesses_and_stamps() {
     let home = Home::with_store("install-detect");
     common::fake_claude(&home);
+    common::fake_host(&home, "codex");
     fs::create_dir_all(home.path(".codex")).unwrap();
     let kit = toolkit(&home);
     let out = install(&home, &kit, &[]);
@@ -113,8 +159,7 @@ fn install_wires_only_detected_harnesses_and_stamps() {
     for id in ["opencode", "droid"] {
         assert!(
             text.lines()
-                .any(|l| l
-                    == format!("note {id}: not detected \u{2014} pass --harness {id} to wire it")),
+                .any(|l| l == format!("note {id}: not detected \u{2014} pass --{id} to wire it")),
             "{text}"
         );
     }
@@ -126,7 +171,8 @@ fn install_wires_only_detected_harnesses_and_stamps() {
     assert!(!home.path(".config/opencode").exists());
     let st = state(&home);
     assert_ne!(st.path(&["store_hash"]).unwrap().as_str().unwrap(), "");
-    let forced = install(&home, &kit, &["--harness", "droid"]);
+    common::fake_host(&home, "droid");
+    let forced = install(&home, &kit, &["--droid"]);
     assert_ok(&forced);
     assert!(home.read(".factory/AGENTS.md").contains("vibe:store"));
     assert!(!forced.text().contains("not detected"), "{}", forced.text());
@@ -135,7 +181,7 @@ fn install_wires_only_detected_harnesses_and_stamps() {
 #[test]
 fn install_creates_store_skeleton_and_projects_its_instructions() {
     let home = Home::new("install-skeleton");
-    common::fake_claude(&home);
+    common::fake_all(&home);
     let kit = toolkit(&home);
     let out = install(&home, &kit, &ALL);
     assert_ok(&out);
@@ -172,7 +218,7 @@ fn install_second_run_changes_nothing() {
 #[test]
 fn install_real_shape_preserves_everything() {
     let home = Home::real_shaped("install-real");
-    common::fake_claude(&home);
+    common::fake_all(&home);
     let kit = toolkit(&home);
     let before = snapshot(&home);
     let out = install(&home, &kit, &[]);
@@ -198,30 +244,15 @@ fn install_real_shape_preserves_everything() {
         home.read(".claude/AGENTS.md"),
         home.read(".config/opencode/AGENTS.md")
     );
-    let claude = session_start_commands(&home, ".claude/settings.json");
-    assert!(
-        claude
-            .iter()
-            .any(|c| c == "/opt/thirdparty/bin/hook session-start")
-    );
-    assert_eq!(
-        claude
-            .iter()
-            .filter(|c| c.contains("hook session-start --harness claude"))
-            .count(),
-        1
-    );
+    // The plugin carries vibe's hooks: the user's own hook files are not rewritten at all.
+    for rel in [
+        ".claude/settings.json",
+        ".codex/hooks.json",
+        ".factory/hooks.json",
+    ] {
+        assert_eq!(before.get(rel), after.get(rel), "{rel}");
+    }
     assert!(home.read(".claude/settings.json").contains("\"Stop\""));
-    assert!(
-        session_start_commands(&home, ".codex/hooks.json")
-            .iter()
-            .any(|c| c == "orca-hook session-start")
-    );
-    assert!(
-        session_start_commands(&home, ".factory/hooks.json")
-            .iter()
-            .any(|c| c == "superset-hook notify")
-    );
     assert!(home.read(".factory/mcp.json").contains("\"mesh\""));
     let toml = home.read(".codex/config.toml");
     assert!(toml.starts_with("model = \"gpt-5\"\n"), "{toml}");
@@ -230,7 +261,8 @@ fn install_real_shape_preserves_everything() {
         home.read(".codex/AGENTS.md")
             .starts_with("# Global rules\n\nA drifted copy of the rules.\n")
     );
-    assert!(home.claude_calls().is_empty());
+    assert!(home.claude_calls().iter().all(|c| c[0] != "mcp"));
+    assert_eq!(plugin_calls(&home, "claude").len(), 2);
 }
 
 #[test]
@@ -261,7 +293,7 @@ fn install_dry_run_writes_nothing() {
 #[test]
 fn install_refused_target_does_not_block_others() {
     let home = Home::with_store("install-refused");
-    common::fake_claude(&home);
+    common::fake_all(&home);
     home.write(".factory/mcp.json", "{ nope");
     let kit = toolkit(&home);
     let out = install(&home, &kit, &ALL);
@@ -277,10 +309,7 @@ fn install_refused_target_does_not_block_others() {
         home.read(".codex/AGENTS.md")
             .contains("Use the shared tools.")
     );
-    assert!(
-        home.read(".claude/settings.json")
-            .contains("hook session-start --harness claude")
-    );
+    assert_eq!(plugin_calls(&home, "claude").len(), 2);
     assert!(
         home.path(".config/opencode/plugins/vibe-store.js")
             .is_file()
@@ -290,7 +319,7 @@ fn install_refused_target_does_not_block_others() {
 #[test]
 fn install_finds_toolkit_via_flag_and_env() {
     let home = Home::with_store("install-toolkit");
-    common::fake_claude(&home);
+    common::fake_all(&home);
     let kit = toolkit(&home);
     assert_ok(&install(&home, &kit, &["--harness", "codex"]));
     let sources = |home: &Home| -> Vec<String> {
@@ -312,7 +341,7 @@ fn install_finds_toolkit_via_flag_and_env() {
     assert_eq!(sources(&home), [kit.display().to_string()]);
 
     let other = Home::with_store("install-toolkit-env");
-    common::fake_claude(&other);
+    common::fake_all(&other);
     other.write_json(
         ".config/vibe/store.json",
         r#"{"v":1,"skills":{"sources":["/elsewhere"]}}"#,
@@ -366,7 +395,7 @@ fn install_toolkit_not_found_is_a_note_and_never_walks_ancestors() {
 #[test]
 fn install_no_literal_secrets_written() {
     let home = Home::with_store("install-secrets");
-    common::fake_claude(&home);
+    common::fake_all(&home);
     let kit = toolkit(&home);
     let args = [
         "install",
@@ -411,12 +440,11 @@ fn install_no_literal_secrets_written() {
 #[test]
 fn hook_binary_moved_install_replaces_entry() {
     let home = Home::with_store("install-moved");
-    common::fake_claude(&home);
+    common::fake_all(&home);
     let kit = toolkit(&home);
     assert_ok(&install(&home, &kit, &[]));
     mirror_claude_json(&home);
-    let old = session_start_commands(&home, ".claude/settings.json");
-    assert_eq!(old.len(), 1, "{old:?}");
+    assert_eq!(plugin_calls(&home, "claude").len(), 2);
 
     let moved_dir = home.path("moved");
     fs::create_dir_all(&moved_dir).unwrap();
@@ -446,53 +474,93 @@ fn hook_binary_moved_install_replaces_entry() {
         String::from_utf8_lossy(&o.stderr)
     );
     let moved_canon = fs::canonicalize(&moved).unwrap();
-    for (rel, id) in [
-        (".claude/settings.json", "claude"),
-        (".codex/hooks.json", "codex"),
-        (".factory/hooks.json", "droid"),
-    ] {
-        let cmds = session_start_commands(&home, rel);
-        assert_eq!(cmds.len(), 1, "{rel}: {cmds:?}");
+    for id in ["claude", "codex", "droid"] {
         assert_eq!(
-            cmds[0],
+            plugin_session_start(&home, id),
             format!(
-                "\"{}\" hook session-start --harness {id}",
+                "\"{}\" hook session-start --host {id}",
                 moved_canon.display()
             )
         );
     }
+    // A moved binary is an upgrade: the old plugin and marketplace go, the new ones come.
+    let claude: Vec<String> = plugin_calls(&home, "claude")
+        .iter()
+        .skip(2)
+        .map(|c| c[..2].join(" "))
+        .collect();
+    assert_eq!(
+        claude,
+        [
+            "uninstall vibe@vibe",
+            "marketplace remove",
+            "marketplace add",
+            "install vibe@vibe"
+        ]
+    );
     let plugin = home.read(".config/opencode/plugins/vibe-store.js");
     assert!(
         plugin.contains(&moved_canon.display().to_string()),
         "{plugin}"
     );
     let st = state(&home);
-    let hook = st.path(&["owned", "hooks", "claude"]).unwrap();
+    let bin = st
+        .path(&["owned", "plugin_actions", "claude", "vibe_bin"])
+        .unwrap();
     assert!(
-        matches!(hook, Value::String(s) if s.contains("/moved/vibe")),
-        "{hook:?}"
+        matches!(bin, Value::String(s) if s.contains("/moved/vibe")),
+        "{bin:?}"
     );
 }
 
 #[test]
-fn install_without_claude_cli_skips_mcp_and_wires_the_rest() {
-    let home = Home::with_store("install-noclaude");
+fn named_host_without_cli_errors_others_proceed() {
+    let home = Home::with_store("install-named-nocli");
+    common::fake_host(&home, "codex");
+    common::fake_host(&home, "droid");
     let kit = toolkit(&home);
     let out = install(&home, &kit, &ALL);
-    assert_ok(&out);
-    let text = out.text();
+    assert_eq!(out.code, 1, "{}\n{}", out.text(), out.stderr);
     assert!(
-        text.lines()
-            .any(|l| l == "skip claude: CLI not found \u{2014} MCP not projected"),
-        "{text}"
+        out.stderr
+            .contains("vibe: claude: `claude` CLI not found on PATH"),
+        "{}",
+        out.stderr
     );
+    // Claude is skipped whole; the others are wired.
+    assert!(!home.path(".claude").exists());
+    assert!(home.claude_calls().is_empty());
     assert!(home.read(".codex/config.toml").contains("vibe:store"));
     assert!(home.read(".factory/mcp.json").contains("\"local\""));
-    assert!(home.read(".claude/CLAUDE.md").contains("vibe:store"));
+    assert_eq!(plugin_calls(&home, "codex").len(), 2);
+    assert_eq!(plugin_calls(&home, "droid").len(), 2);
     assert!(
-        home.read(".claude/settings.json")
-            .contains("hook session-start --harness claude")
+        home.path(".config/opencode/plugins/vibe-store.js")
+            .is_file()
     );
+}
+
+#[test]
+fn auto_detected_without_cli_is_a_note() {
+    let home = Home::with_store("install-auto-nocli");
+    common::fake_host(&home, "droid");
+    for dir in [".claude", ".codex"] {
+        fs::create_dir_all(home.path(dir)).unwrap();
+    }
+    let kit = toolkit(&home);
+    let out = install(&home, &kit, &[]);
+    assert_ok(&out);
+    let text = out.text();
+    for id in ["claude", "codex"] {
+        assert!(
+            text.lines()
+                .any(|l| l == format!("skip {id}: `{id}` CLI not found on PATH")),
+            "{text}"
+        );
+        assert!(!home.path(&format!(".{id}/settings.json")).exists());
+    }
+    assert!(!home.path(".claude/CLAUDE.md").exists());
+    assert_eq!(plugin_calls(&home, "droid").len(), 2);
 }
 
 #[test]
@@ -501,13 +569,15 @@ fn install_without_claude_cli_leaves_claude_mcp_out_of_date() {
     for dir in [".claude", ".codex", ".factory", ".config/opencode"] {
         fs::create_dir_all(home.path(dir)).unwrap();
     }
+    common::fake_host(&home, "codex");
+    common::fake_host(&home, "droid");
     let kit = toolkit(&home);
     let out = install(&home, &kit, &[]);
     assert_ok(&out);
     assert!(
         out.text()
             .lines()
-            .any(|l| l == "skip claude: CLI not found \u{2014} MCP not projected"),
+            .any(|l| l == "skip claude: `claude` CLI not found on PATH"),
         "{}",
         out.text()
     );
@@ -535,7 +605,7 @@ fn install_without_claude_cli_leaves_claude_mcp_out_of_date() {
 #[test]
 fn install_proceeds_with_symlinked_store_files() {
     let home = Home::new("install-symlinked-store");
-    common::fake_claude(&home);
+    common::fake_all(&home);
     home.write(
         "dotfiles/store.json",
         "{\"v\":1,\"skills\":{\"sources\":[]}}\n",
@@ -571,7 +641,7 @@ fn install_proceeds_with_symlinked_store_files() {
 #[test]
 fn install_notes_a_hook_binary_inside_a_build_directory() {
     let home = Home::with_store("install-build-note");
-    common::fake_claude(&home);
+    common::fake_all(&home);
     let kit = toolkit(&home);
     // global-store Task 10: the fixture owns the build path, independent of Cargo's target dir.
     let bin = home.path("build/target/debug/vibe");
@@ -590,7 +660,11 @@ fn install_notes_a_hook_binary_inside_a_build_directory() {
         .env("HOME", &home.dir)
         .env(
             "PATH",
-            format!("{}:/usr/bin:/bin", bin.parent().unwrap().display()),
+            format!(
+                "{}:{}:/usr/bin:/bin",
+                home.path("bin").display(),
+                bin.parent().unwrap().display()
+            ),
         )
         .output()
         .unwrap();
@@ -600,11 +674,9 @@ fn install_notes_a_hook_binary_inside_a_build_directory() {
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
     };
     assert_ok(&out);
-    let commands = session_start_commands(&home, ".codex/hooks.json");
     assert!(
-        commands.iter().any(
-            |command| command.starts_with(&format!("\"{}\" hook session-start", bin.display()))
-        )
+        plugin_session_start(&home, "codex")
+            .starts_with(&format!("\"{}\" hook session-start", bin.display()))
     );
     assert!(
         out.text().lines().any(|l| l.starts_with("note hook binary ")
@@ -620,7 +692,7 @@ fn install_notes_a_hook_binary_inside_a_build_directory() {
 fn hook_binary_prefers_the_path_spelling_of_the_running_binary() {
     use std::os::unix::fs::symlink;
     let home = Home::with_store("install-path-spelling");
-    common::fake_claude(&home);
+    common::fake_all(&home);
     let kit = toolkit(&home);
     let real_dir = home.path("pkg/real");
     fs::create_dir_all(&real_dir).unwrap();
@@ -650,7 +722,7 @@ fn hook_binary_prefers_the_path_spelling_of_the_running_binary() {
             "{}",
             String::from_utf8_lossy(&o.stderr)
         );
-        session_start_commands(&home, ".codex/hooks.json")
+        plugin_session_start(&home, "codex")
     };
     let on_path = run(
         &real,
@@ -662,18 +734,21 @@ fn hook_binary_prefers_the_path_spelling_of_the_running_binary() {
     );
     assert_eq!(
         on_path,
-        [format!(
-            "\"{}\" hook session-start --harness codex",
+        format!(
+            "\"{}\" hook session-start --host codex",
             shim_dir.join("vibe").display()
-        )]
+        )
     );
-    let off_path = run(&real, "/usr/bin:/bin".to_string());
+    let off_path = run(
+        &real,
+        format!("{}:/usr/bin:/bin", home.path("bin").display()),
+    );
     assert_eq!(
         off_path,
-        [format!(
-            "\"{}\" hook session-start --harness codex",
+        format!(
+            "\"{}\" hook session-start --host codex",
             fs::canonicalize(&real).unwrap().display()
-        )]
+        )
     );
 }
 
@@ -891,7 +966,7 @@ mod hosts {
 #[test]
 fn harness_flag_alias_still_parses() {
     let home = Home::with_store("install-alias");
-    common::fake_claude(&home);
+    common::fake_all(&home);
     for dir in [".claude", ".codex", ".factory", ".config/opencode"] {
         fs::create_dir_all(home.path(dir)).unwrap();
     }
@@ -909,7 +984,7 @@ fn harness_flag_alias_still_parses() {
 #[test]
 fn install_all_flag_wires_every_host_dir() {
     let home = Home::with_store("install-all-flag");
-    common::fake_claude(&home);
+    common::fake_all(&home);
     let kit = toolkit(&home);
     let out = install(&home, &kit, &["--all", "--dry-run"]);
     assert_ok(&out);
@@ -929,13 +1004,12 @@ fn install_all_flag_wires_every_host_dir() {
 }
 
 #[test]
-fn install_local_scope_is_refused_until_provisioned() {
-    let home = Home::with_store("install-local");
+fn install_local_dir_must_exist() {
+    let home = Home::with_store("install-local-missing");
     let kit = toolkit(&home);
-    fs::create_dir_all(home.path(".git")).unwrap();
-    let out = install(&home, &kit, &["--local", "--dry-run"]);
+    let out = install(&home, &kit, &["--local", "no-such-dir", "--dry-run"]);
     assert_eq!(out.code, 2, "{}\n{}", out.text(), out.stderr);
-    assert!(out.stderr.contains("--local"), "{}", out.stderr);
+    assert!(out.stderr.contains("not a directory"), "{}", out.stderr);
 }
 
 #[test]
@@ -945,4 +1019,416 @@ fn uninstall_and_doctor_refuse_host_and_scope_flags_for_now() {
         let out = home.vibe(&args, &[]);
         assert_eq!(out.code, 2, "{args:?}: {}", out.stderr);
     }
+}
+
+// --- plugin install through the host CLIs (Task 6) ---------------------------------------
+
+/// The object at `keys` inside `v`.
+fn obj_at<'a>(v: &'a mut Value, keys: &[&str]) -> &'a mut json::Object {
+    let mut cur = v;
+    for k in keys {
+        cur = cur.as_object_mut().unwrap().get_mut(k).unwrap();
+    }
+    cur.as_object_mut().unwrap()
+}
+
+fn s(parts: &[&str]) -> Vec<String> {
+    parts.iter().map(|p| p.to_string()).collect()
+}
+
+/// `<data>/plugins/<version>` as `vibe install` lays it down in `home`.
+fn marketplace_dir(home: &Home) -> String {
+    home.path(&format!(
+        ".local/share/vibe/plugins/{}",
+        env!("CARGO_PKG_VERSION")
+    ))
+    .display()
+    .to_string()
+}
+
+/// A repository directory (a `.git` entry is all `--local` needs) under the home.
+fn repo(home: &Home) -> std::path::PathBuf {
+    let dir = home.path("repo");
+    fs::create_dir_all(dir.join(".git")).unwrap();
+    dir
+}
+
+#[test]
+fn claude_global_runs_marketplace_add_then_install_user_scope() {
+    let home = Home::with_store("plugin-claude-global");
+    common::fake_claude(&home);
+    let kit = toolkit(&home);
+    assert_ok(&install(&home, &kit, &["--claude"]));
+    assert_eq!(
+        plugin_calls(&home, "claude"),
+        [
+            s(&[
+                "marketplace",
+                "add",
+                &marketplace_dir(&home),
+                "--scope",
+                "user"
+            ]),
+            s(&["install", "vibe@vibe", "-s", "user", "-y"]),
+        ]
+    );
+    let st = state(&home);
+    let action = st
+        .path(&["owned", "plugin_actions", "claude"])
+        .expect("recorded");
+    assert_eq!(
+        action.path(&["marketplace_dir"]).and_then(Value::as_str),
+        Some(marketplace_dir(&home).as_str())
+    );
+    assert_eq!(
+        action.path(&["scope"]).and_then(Value::as_str),
+        Some("user")
+    );
+    // The materialized tree is what the host was pointed at.
+    assert!(home.path(".local/share/vibe/plugins").is_dir());
+    assert!(
+        fs::metadata(format!(
+            "{}/.claude-plugin/marketplace.json",
+            marketplace_dir(&home)
+        ))
+        .is_ok()
+    );
+}
+
+#[test]
+fn claude_local_uses_project_scope() {
+    let home = Home::with_store("plugin-claude-local");
+    common::fake_claude(&home);
+    let kit = toolkit(&home);
+    let repo = repo(&home);
+    assert_ok(&install(
+        &home,
+        &kit,
+        &["--claude", "--local", repo.to_str().unwrap()],
+    ));
+    assert_eq!(
+        plugin_calls(&home, "claude"),
+        [
+            s(&[
+                "marketplace",
+                "add",
+                &marketplace_dir(&home),
+                "--scope",
+                "project"
+            ]),
+            s(&["install", "vibe@vibe", "-s", "project", "-y"]),
+        ]
+    );
+    // Project scope is resolved from the repository: both calls run there.
+    let plugin_cwds: Vec<_> = home
+        .claude_calls()
+        .iter()
+        .zip(home.host_cwds("claude"))
+        .filter(|(c, _)| c[0] == "plugin")
+        .map(|(_, d)| d)
+        .collect();
+    assert_eq!(plugin_cwds, [repo.clone(), repo.clone()]);
+    let st = state(&home);
+    let key = format!("claude@{}", repo.display());
+    assert!(
+        st.path(&["owned", "plugin_actions", key.as_str()])
+            .is_some()
+    );
+}
+
+#[test]
+fn codex_local_enables_in_project_config() {
+    let home = Home::with_store("plugin-codex-local");
+    common::fake_host(&home, "codex");
+    let kit = toolkit(&home);
+    let repo = repo(&home);
+    fs::create_dir_all(repo.join(".codex")).unwrap();
+    fs::write(
+        repo.join(".codex/config.toml"),
+        "model = \"gpt-5\"\n\n[projects.\"/x\"]\ntrust_level = \"trusted\"\n",
+    )
+    .unwrap();
+    let out = install(&home, &kit, &["--codex", "--local", repo.to_str().unwrap()]);
+    assert_ok(&out);
+    // Codex has no scope flag: the install is the user's, the project config enables it.
+    assert_eq!(
+        plugin_calls(&home, "codex"),
+        [
+            s(&["marketplace", "add", &marketplace_dir(&home)]),
+            s(&["add", "vibe@vibe"]),
+        ]
+    );
+    let toml = fs::read_to_string(repo.join(".codex/config.toml")).unwrap();
+    assert!(toml.starts_with("model = \"gpt-5\"\n"), "{toml}");
+    assert!(
+        toml.contains("[plugins.\"vibe@vibe\"]\nenabled = true\n"),
+        "{toml}"
+    );
+    // Re-running changes nothing.
+    let before = toml.clone();
+    let again = install(&home, &kit, &["--codex", "--local", repo.to_str().unwrap()]);
+    assert_ok(&again);
+    assert_eq!(
+        fs::read_to_string(repo.join(".codex/config.toml")).unwrap(),
+        before
+    );
+    assert_eq!(plugin_calls(&home, "codex").len(), 2);
+}
+
+#[test]
+fn droid_install_scope_flag() {
+    let home = Home::with_store("plugin-droid-scope");
+    common::fake_host(&home, "droid");
+    let kit = toolkit(&home);
+    assert_ok(&install(&home, &kit, &["--droid"]));
+    // Droid names a local marketplace after its directory: the version.
+    let id = format!("vibe@{}", env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        plugin_calls(&home, "droid"),
+        [
+            s(&["marketplace", "add", &marketplace_dir(&home)]),
+            s(&["install", &id, "--scope", "user"]),
+        ]
+    );
+    let repo = repo(&home);
+    assert_ok(&install(
+        &home,
+        &kit,
+        &["--droid", "--local", repo.to_str().unwrap()],
+    ));
+    // The marketplace is registered once; the project scope only installs.
+    assert_eq!(
+        plugin_calls(&home, "droid")[2..],
+        [s(&["install", &id, "--scope", "project"])]
+    );
+    assert_eq!(home.host_cwds("droid").last(), Some(&repo));
+}
+
+#[test]
+fn reinstall_runs_no_new_cli_calls_when_current() {
+    let home = Home::with_store("plugin-reinstall");
+    common::fake_all(&home);
+    let kit = toolkit(&home);
+    assert_ok(&install(&home, &kit, &["--claude", "--codex", "--droid"]));
+    mirror_claude_json(&home);
+    clear_claude_log(&home);
+    let _ = fs::remove_file(home.path("codex-argv.log"));
+    let _ = fs::remove_file(home.path("droid-argv.log"));
+    let out = install(&home, &kit, &["--claude", "--codex", "--droid"]);
+    assert_ok(&out);
+    assert!(home.claude_calls().is_empty(), "{:?}", home.claude_calls());
+    assert!(home.host_calls("codex").is_empty());
+    assert!(home.host_calls("droid").is_empty());
+    assert!(out.text().contains("nothing to do"), "{}", out.text());
+}
+
+#[test]
+fn existing_settings_json_preserved_bytes() {
+    let home = Home::with_store("plugin-settings-bytes");
+    common::fake_claude(&home);
+    // Deliberately not canonical JSON: any rewrite would change the bytes.
+    let settings = "{\"model\":   \"opus\",\n\n  \"hooks\": {\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"/opt/x/stop\"}]}]}}";
+    home.write(".claude/settings.json", settings);
+    let kit = toolkit(&home);
+    assert_ok(&install(&home, &kit, &["--claude"]));
+    assert_eq!(home.read(".claude/settings.json"), settings);
+    // A project install leaves the global file alone too.
+    let repo = repo(&home);
+    assert_ok(&install(
+        &home,
+        &kit,
+        &["--claude", "--local", repo.to_str().unwrap()],
+    ));
+    assert_eq!(home.read(".claude/settings.json"), settings);
+}
+
+#[test]
+fn old_session_start_entry_is_replaced_by_the_plugin_and_user_entries_stay() {
+    let home = Home::with_store("plugin-legacy-hook");
+    common::fake_claude(&home);
+    let kit = toolkit(&home);
+    // A previous vibe wrote its own entry next to the user's and recorded it.
+    let bin = env!("CARGO_BIN_EXE_vibe");
+    let own = format!("\"{bin}\" hook session-start --harness claude");
+    home.write_json(
+        ".claude/settings.json",
+        &format!(
+            "{{\"hooks\":{{\"SessionStart\":[\
+             {{\"matcher\":\"startup\",\"hooks\":[{{\"type\":\"command\",\"command\":\"/opt/thirdparty/hook\"}}]}},\
+             {{\"matcher\":\"startup|resume|clear\",\"hooks\":[{{\"type\":\"command\",\"command\":{cmd},\"timeout\":10}}]}}]}}}}",
+            cmd = json::to_compact(&Value::str(&own))
+        ),
+    );
+    home.write_json(
+        ".local/state/vibe/state.json",
+        &format!(
+            "{{\"v\":1,\"store_hash\":\"\",\"mcp_hash\":\"\",\"targets\":{{}},\"owned\":{{\"hooks\":{{\"claude\":{}}}}}}}",
+            json::to_compact(&Value::str(&own))
+        ),
+    );
+    assert_ok(&install(&home, &kit, &["--claude"]));
+    let text = home.read(".claude/settings.json");
+    assert!(text.contains("/opt/thirdparty/hook"), "{text}");
+    assert!(
+        !text.contains("hook session-start --harness claude"),
+        "{text}"
+    );
+    assert!(state(&home).path(&["owned", "hooks", "claude"]).is_none());
+}
+
+#[test]
+fn failing_host_does_not_block_others() {
+    let home = Home::with_store("plugin-failing-host");
+    common::fake_all(&home);
+    let kit = toolkit(&home);
+    let out = home.vibe(
+        &[
+            "install",
+            "--toolkit",
+            kit.to_str().unwrap(),
+            "--claude",
+            "--codex",
+            "--droid",
+        ],
+        &[("FAKE_FAIL_HOSTS", "codex")],
+    );
+    assert_eq!(out.code, 1, "{}\n{}", out.text(), out.stderr);
+    assert!(
+        out.stderr.contains("vibe: codex plugin marketplace add"),
+        "{}",
+        out.stderr
+    );
+    assert!(out.stderr.contains("codex exploded"), "{}", out.stderr);
+    // The failed host's chain stops after its first failure; the others complete.
+    assert_eq!(plugin_calls(&home, "codex").len(), 1);
+    assert_eq!(plugin_calls(&home, "claude").len(), 2);
+    assert_eq!(plugin_calls(&home, "droid").len(), 2);
+    let st = state(&home);
+    assert!(st.path(&["owned", "plugin_actions", "claude"]).is_some());
+    assert!(st.path(&["owned", "plugin_actions", "droid"]).is_some());
+    assert!(st.path(&["owned", "plugin_actions", "codex"]).is_none());
+    // The next run retries only the failed host.
+    let _ = fs::remove_file(home.path("droid-argv.log"));
+    let retry = install(&home, &kit, &["--claude", "--codex", "--droid"]);
+    assert_ok(&retry);
+    assert_eq!(plugin_calls(&home, "codex").len(), 3);
+    assert!(home.host_calls("droid").is_empty());
+}
+
+#[test]
+fn upgrade_removes_old_marketplace_then_adds_new() {
+    let home = Home::with_store("plugin-upgrade");
+    common::fake_all(&home);
+    let kit = toolkit(&home);
+    assert_ok(&install(&home, &kit, &["--claude", "--droid"]));
+    // Pretend the recorded install came from the previous release.
+    let mut st = state(&home);
+    for host in ["claude", "droid"] {
+        let old = format!("{}/../0.3.9", marketplace_dir(&home));
+        let name = if host == "droid" { "0.3.9" } else { "vibe" };
+        let mut action = json::Object::new();
+        for (k, v) in [
+            ("marketplace_dir", old.as_str()),
+            ("marketplace", name),
+            ("plugin", &format!("vibe@{name}")),
+            ("version", "0.3.9"),
+            ("vibe_bin", "/old/vibe"),
+            ("scope", "user"),
+        ] {
+            action.insert(k, Value::str(v));
+        }
+        obj_at(&mut st, &["owned", "plugin_actions"]).insert(host, Value::Object(action));
+    }
+    home.write(".local/state/vibe/state.json", &json::to_pretty(&st));
+    clear_claude_log(&home);
+    let _ = fs::remove_file(home.path("droid-argv.log"));
+    assert_ok(&install(&home, &kit, &["--claude", "--droid"]));
+    assert_eq!(
+        plugin_calls(&home, "claude"),
+        [
+            s(&["uninstall", "vibe@vibe", "-s", "user"]),
+            s(&["marketplace", "remove", "vibe"]),
+            s(&[
+                "marketplace",
+                "add",
+                &marketplace_dir(&home),
+                "--scope",
+                "user"
+            ]),
+            s(&["install", "vibe@vibe", "-s", "user", "-y"]),
+        ]
+    );
+    // Droid left a marketplace per version: the old one goes by its own name.
+    let id = format!("vibe@{}", env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        plugin_calls(&home, "droid"),
+        [
+            s(&["uninstall", "vibe@0.3.9", "--scope", "user"]),
+            s(&["marketplace", "remove", "0.3.9"]),
+            s(&["marketplace", "add", &marketplace_dir(&home)]),
+            s(&["install", &id, "--scope", "user"]),
+        ]
+    );
+    let action = state(&home);
+    let version = action
+        .path(&["owned", "plugin_actions", "droid", "version"])
+        .and_then(Value::as_str);
+    assert_eq!(version, Some(env!("CARGO_PKG_VERSION")));
+}
+
+#[test]
+fn a_failing_removal_does_not_block_the_upgrade() {
+    let home = Home::with_store("plugin-upgrade-gone");
+    common::fake_host(&home, "claude");
+    let kit = toolkit(&home);
+    assert_ok(&install(&home, &kit, &["--claude"]));
+    let mut st = state(&home);
+    obj_at(&mut st, &["owned", "plugin_actions", "claude"]).insert("version", Value::str("0.3.9"));
+    home.write(".local/state/vibe/state.json", &json::to_pretty(&st));
+    let _ = fs::remove_file(home.path("claude-argv.log"));
+    // The old plugin is already gone: its uninstall exits 1. The upgrade carries on.
+    let out = home.vibe(
+        &["install", "--toolkit", kit.to_str().unwrap(), "--claude"],
+        &[("FAKE_FAIL_MATCH", "uninstall")],
+    );
+    assert_ok(&out);
+    let text = out.text();
+    assert!(
+        text.lines().any(
+            |l| l.starts_with("note claude plugin uninstall vibe@vibe -s user: ")
+                && l.ends_with(" \u{2014} continuing")
+        ),
+        "{text}"
+    );
+    let verbs: Vec<String> = plugin_calls(&home, "claude")
+        .iter()
+        .map(|c| c[0].clone())
+        .collect();
+    assert_eq!(
+        verbs,
+        ["uninstall", "marketplace", "marketplace", "install"]
+    );
+    let version = state(&home)
+        .path(&["owned", "plugin_actions", "claude", "version"])
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    assert_eq!(version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
+}
+
+#[test]
+fn all_flag_skips_hosts_without_cli_with_a_note() {
+    let home = Home::with_store("plugin-all-nocli");
+    common::fake_host(&home, "droid");
+    let kit = toolkit(&home);
+    let out = install(&home, &kit, &["--all"]);
+    assert_ok(&out);
+    let text = out.text();
+    for id in ["claude", "codex"] {
+        assert!(
+            text.lines()
+                .any(|l| l == format!("skip {id}: `{id}` CLI not found on PATH")),
+            "{text}"
+        );
+    }
+    assert_eq!(plugin_calls(&home, "droid").len(), 2);
 }

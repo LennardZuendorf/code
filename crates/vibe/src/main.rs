@@ -372,6 +372,7 @@ fn install_command(
     });
     let opts = cmd::install::InstallOpts {
         harnesses: (!named.is_empty() || hosts.all).then_some(sel.hosts),
+        explicit: sel.explicit,
         toolkit,
         dry_run,
         scope,

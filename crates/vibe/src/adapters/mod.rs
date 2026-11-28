@@ -3,6 +3,7 @@ pub mod claude;
 pub mod codex;
 pub mod factory;
 pub mod opencode;
+pub mod plugin;
 pub(crate) mod shared;
 pub mod skills;
 

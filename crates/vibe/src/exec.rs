@@ -9,7 +9,7 @@ use vibe_core::fs::{Write, commit, restore};
 use vibe_core::lock::{Acquired, Lock, STALE, refresh_path, verify_path};
 
 use crate::links;
-use crate::paths::Paths;
+use crate::paths::{Harness, Paths};
 use crate::plan::{CliOp, Note, OwnedEdit, PlanItem, Projection, Stamp};
 use crate::state::{self, State};
 
@@ -124,50 +124,69 @@ fn first_line(bytes: &[u8]) -> String {
         .to_string()
 }
 
-/// What one `claude` call came to.
+/// What one host CLI call came to.
 enum CliResult {
     Done,
-    /// The `claude` executable does not exist.
+    /// The executable does not exist.
     Missing,
 }
 
+/// The first non-empty line of the call's stderr, else of its stdout, else its status.
+fn why(out: &std::process::Output) -> String {
+    let mut why = first_line(&out.stderr);
+    if why.is_empty() {
+        why = first_line(&out.stdout);
+    }
+    if why.is_empty() {
+        why = out.status.to_string();
+    }
+    why
+}
+
 fn run_cli(paths: &Paths, claude_bin: &str, op: &CliOp) -> Result<CliResult, String> {
-    let mut cmd = Command::new(claude_bin);
+    let program = match op {
+        CliOp::PluginCli { host, .. } if *host != Harness::Claude => host.id(),
+        _ => claude_bin,
+    };
+    let mut cmd = Command::new(program);
     cmd.env("HOME", &paths.home);
     #[cfg(windows)]
     cmd.env("USERPROFILE", &paths.home);
+    if let CliOp::PluginCli { host, cwd, .. } = op {
+        if *host == Harness::Codex && paths.codex_dir != paths.home.join(".codex") {
+            cmd.env("CODEX_HOME", &paths.codex_dir);
+        }
+        if let Some(dir) = cwd {
+            cmd.current_dir(dir);
+        }
+    }
     match &paths.claude_config_env {
         Some(dir) => cmd.env("CLAUDE_CONFIG_DIR", dir),
         None => cmd.env_remove("CLAUDE_CONFIG_DIR"),
     };
-    let name = match op {
+    let label = match op {
         CliOp::Add { name, json } => {
             cmd.args(["mcp", "add-json", "--scope", "user", name, json]);
-            name
+            format!("claude mcp add {name}")
         }
         CliOp::Remove { name } => {
             cmd.args(["mcp", "remove", "--scope", "user", name]);
-            name
+            format!("claude mcp remove {name}")
         }
-    };
-    let verb = if matches!(op, CliOp::Add { .. }) {
-        "add"
-    } else {
-        "remove"
+        CliOp::PluginCli { host, args, .. } => {
+            cmd.arg("plugin").args(args);
+            format!("{} plugin {}", host.id(), args.join(" "))
+        }
     };
     let out = match cmd.stdin(Stdio::null()).output() {
         Ok(o) => o,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(CliResult::Missing),
-        Err(e) => return Err(format!("claude mcp {verb} {name}: {e}")),
+        Err(e) => return Err(format!("{label}: {e}")),
     };
     if out.status.success() {
         return Ok(CliResult::Done);
     }
-    let mut why = first_line(&out.stderr);
-    if why.is_empty() {
-        why = out.status.to_string();
-    }
-    Err(format!("claude mcp {verb} {name}: {why}"))
+    Err(format!("{label}: {}", why(&out)))
 }
 
 /// Applies a plan: all file writes in one commit, then removals, then links, then `claude`
@@ -234,10 +253,24 @@ pub fn apply(
     }
 
     let mut missing_noted = false;
+    let mut broken: BTreeSet<Harness> = BTreeSet::new();
     for (i, item) in proj.items.iter().enumerate() {
         let PlanItem::ClaudeCli { op } = item else {
             continue;
         };
+        let plugin = match op {
+            CliOp::PluginCli {
+                host, best_effort, ..
+            } => Some((*host, *best_effort)),
+            _ => None,
+        };
+        // A plugin install is a chain: once one call fails, the rest for that host would fail
+        // for the same reason.
+        if let Some((host, false)) = plugin
+            && broken.contains(&host)
+        {
+            continue;
+        }
         if let Err(e) = verify_path(&lock) {
             out.failed.push(e);
             return (out, state);
@@ -248,16 +281,34 @@ pub fn apply(
                 ok.insert(i);
                 out.applied.push(item.describe());
             }
-            Ok(CliResult::Missing) => {
-                if !missing_noted {
+            Ok(CliResult::Missing) => match plugin {
+                Some((host, _)) => out.failed.push(format!(
+                    "{id}: `{id}` CLI not found on PATH \u{2014} plugin not changed",
+                    id = host.id()
+                )),
+                None if !missing_noted => {
                     missing_noted = true;
                     out.cli_missing = true;
                     out.notes.push(Note::Skipped(
                         "claude: CLI not found \u{2014} MCP not projected".to_string(),
                     ));
                 }
-            }
-            Err(line) => out.failed.push(line),
+                None => {}
+            },
+            Err(line) => match plugin {
+                Some((_, true)) => {
+                    // Whatever the call removes may already be gone: carry on, and treat the
+                    // item as done so its record is dropped.
+                    ok.insert(i);
+                    out.notes
+                        .push(Note::Info(format!("{line} \u{2014} continuing")));
+                }
+                Some((host, false)) => {
+                    broken.insert(host);
+                    out.failed.push(line);
+                }
+                None => out.failed.push(line),
+            },
         }
     }
 

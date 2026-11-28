@@ -113,7 +113,15 @@ fn doctor_lists_found_and_missing_clis() {
             .any(|l| l == format!("found claude {}", claude.display())),
         "{text}"
     );
-    for name in ["codex", "opencode", "droid", "vibe-spec"] {
+    for name in ["codex", "droid"] {
+        let bin = home.path(&format!("bin/{name}"));
+        assert!(
+            text.lines()
+                .any(|l| l == format!("found {name} {}", bin.display())),
+            "{text}"
+        );
+    }
+    for name in ["opencode", "vibe-spec"] {
         assert!(
             text.lines().any(|l| l == format!("missing {name}")),
             "{text}"

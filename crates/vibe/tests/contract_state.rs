@@ -55,18 +55,38 @@ fn installed_state_matches_contract() {
     }
 
     let owned = state.path(&["owned"]).unwrap();
-    let allowed = ["mcp", "hooks", "plugins", "links", "created"];
+    let allowed = [
+        "mcp",
+        "hooks",
+        "plugins",
+        "links",
+        "created",
+        "plugin_actions",
+    ];
     for key in keys(owned) {
         assert!(allowed.contains(&key.as_str()), "unexpected owned.{key}");
     }
-    let claude_hook = owned
-        .path(&["hooks", "claude"])
-        .and_then(Value::as_str)
-        .expect("owned.hooks.claude");
-    assert!(claude_hook.starts_with('"'), "{claude_hook}");
-    assert!(
-        claude_hook.contains("hook session-start --harness claude"),
-        "{claude_hook}"
+    // The plugin carries the hooks: no hook command is recorded, the plugin install is.
+    assert!(owned.path(&["hooks", "claude"]).is_none());
+    let action = owned
+        .path(&["plugin_actions", "claude"])
+        .expect("owned.plugin_actions.claude");
+    for key in [
+        "marketplace_dir",
+        "marketplace",
+        "plugin",
+        "version",
+        "vibe_bin",
+        "scope",
+    ] {
+        assert!(
+            action.path(&[key]).and_then(Value::as_str).is_some(),
+            "plugin_actions.claude.{key}"
+        );
+    }
+    assert_eq!(
+        action.path(&["plugin"]).and_then(Value::as_str),
+        Some("vibe@vibe")
     );
     for link in owned.path(&["links"]).unwrap().as_array().unwrap() {
         assert!(link.path(&["path"]).and_then(Value::as_str).is_some());

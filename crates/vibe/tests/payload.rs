@@ -154,6 +154,22 @@ fn hooks_json_commands_use_absolute_vibe_path() {
         claude["hooks"]["PostToolUse"][0]["matcher"],
         "Edit|Write|MultiEdit"
     );
+    // Droid reports `Execute`/`Create` and does not alias `ApplyPatch`: its own names.
+    let droid = json(&dir.join("droid/hooks/hooks.json"));
+    assert_eq!(
+        droid["hooks"]["PreToolUse"][0]["matcher"],
+        "Edit|Create|ApplyPatch|Execute"
+    );
+    assert_eq!(
+        droid["hooks"]["PostToolUse"][0]["matcher"],
+        "Edit|Create|ApplyPatch"
+    );
+    // Codex matches `apply_patch` through its `Edit`/`Write` aliases: Claude's vocabulary.
+    let codex = json(&dir.join("codex/.codex-plugin/plugin.json"));
+    assert_eq!(
+        codex["hooks"]["hooks"]["PreToolUse"][0]["matcher"],
+        "Edit|Write|MultiEdit|NotebookEdit|Bash"
+    );
     assert!(claude["hooks"]["Stop"][0].get("matcher").is_none());
     assert!(claude["hooks"]["SessionStart"][0].get("matcher").is_none());
     assert!(

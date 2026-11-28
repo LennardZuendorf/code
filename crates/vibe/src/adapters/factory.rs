@@ -233,5 +233,6 @@ pub fn plan_uninstall(ctx: &Ctx, h: Harness) -> Projection {
     });
     p.merge(uninstall_mcp(ctx, h));
     p.merge(shared::hook_uninstall(ctx, h, &dir.join("hooks.json")));
+    p.merge(super::plugin::plan_uninstall(ctx, h));
     p
 }

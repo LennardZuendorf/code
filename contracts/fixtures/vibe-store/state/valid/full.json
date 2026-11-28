@@ -6,6 +6,7 @@
   "owned": {
     "mcp": { "claude": { "docs": { "type": "http", "url": "https://example.com/mcp" } }, "droid": ["docs"] },
     "hooks": { "claude": "\"/usr/local/bin/vibe\" hook session-start --harness claude" },
+    "plugin_actions": { "claude": { "marketplace_dir": "/home/u/.local/share/vibe/plugins/0.4.0", "marketplace": "vibe", "plugin": "vibe@vibe", "version": "0.4.0", "vibe_bin": "/usr/local/bin/vibe", "scope": "user" } },
     "plugins": { "opencode": "/home/u/.config/opencode/plugins/vibe-store.js" },
     "links": [ { "path": "/home/u/.claude/skills/a", "target": "/home/u/.config/vibe/skills/a" } ],
     "created": ["/home/u/.claude/skills"]

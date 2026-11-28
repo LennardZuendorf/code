@@ -320,6 +320,29 @@ impl Home {
             .collect()
     }
 
+    /// The calls the fake `codex` or `droid` (see [`fake_host`]) logged, one argv vector per call.
+    pub fn host_calls(&self, id: &str) -> Vec<Vec<String>> {
+        let Ok(log) = fs::read_to_string(self.path(&format!("{id}-argv.log"))) else {
+            return Vec::new();
+        };
+        log.lines()
+            .map(|line| {
+                line.split_terminator('\u{1f}')
+                    .map(str::to_string)
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// The directory each call of the fake `claude`, `codex` or `droid` ran in, in call order.
+    pub fn host_cwds(&self, id: &str) -> Vec<PathBuf> {
+        fs::read_to_string(self.path(&format!("{id}-cwd.log")))
+            .unwrap_or_default()
+            .lines()
+            .map(PathBuf::from)
+            .collect()
+    }
+
     /// A home holding a valid store: stdio and http servers, a disabled one, a
     /// codex-only one, root instructions and one skill.
     pub fn with_store(name: &str) -> Home {
@@ -441,6 +464,7 @@ pub fn fake_claude(home: &Home) -> PathBuf {
         "#!/bin/sh\n\
          printf '%s\\037' \"$@\" >> '{log}'\n\
          printf '\\n' >> '{log}'\n\
+         pwd >> '{cwd}'\n\
          if [ \"$1\" = mcp ]; then\n\
          \x20 case \"$2\" in\n\
          \x20   add-json|remove)\n\
@@ -452,9 +476,42 @@ pub fn fake_claude(home: &Home) -> PathBuf {
          \x20 esac\n\
          fi\n\
          exit 0\n",
-        log = log.display()
+        log = log.display(),
+        cwd = home.path("claude-cwd.log").display(),
     );
     let bin = dir.join("claude");
     write_exec(&bin, &script);
     dir
+}
+
+/// Installs a fake host CLI named `id` (`codex`, `droid`; also `claude` for plugin calls only,
+/// use [`fake_claude`] for the MCP-aware one) in `<home>/bin`. Each call appends one line to
+/// `<home>/<id>-argv.log` (read it with [`Home::host_calls`]). The fake exits 1 with a message
+/// on stderr when `$FAKE_FAIL_HOSTS` (comma separated ids) names it, or when `$FAKE_FAIL_MATCH`
+/// is one of its arguments.
+#[cfg(unix)]
+pub fn fake_host(home: &Home, id: &str) -> PathBuf {
+    let dir = home.bin_dir();
+    let log = home.path(&format!("{id}-argv.log"));
+    let script = format!(
+        "#!/bin/sh\n\
+         printf '%s\\037' \"$@\" >> '{log}'\n\
+         printf '\\n' >> '{log}'\n\
+         pwd >> '{cwd}'\n\
+         case \",$FAKE_FAIL_HOSTS,\" in *,{id},*) echo \"{id} exploded\" >&2; exit 1;; esac\n\
+         if [ -n \"$FAKE_FAIL_MATCH\" ]; then case \" $* \" in *\" $FAKE_FAIL_MATCH \"*) echo \"{id}: $FAKE_FAIL_MATCH failed\" >&2; exit 1;; esac; fi\n\
+         exit 0\n",
+        log = log.display(),
+        cwd = home.path(&format!("{id}-cwd.log")).display(),
+    );
+    write_exec(&dir.join(id), &script);
+    dir
+}
+
+/// The fake `claude` plus fake `codex` and `droid`: every host CLI a plugin install calls.
+#[cfg(unix)]
+pub fn fake_all(home: &Home) -> PathBuf {
+    fake_host(home, "codex");
+    fake_host(home, "droid");
+    fake_claude(home)
 }

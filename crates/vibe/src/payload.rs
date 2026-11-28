@@ -86,7 +86,26 @@ fn escape(s: &str) -> String {
     out
 }
 
-/// Substitutes `{{vibe}}`, `{{version}}` and `{{host}}`; any other `{{` left over is an error.
+/// The `(PreToolUse, PostToolUse)` matchers of `host`.
+///
+/// Claude and Codex share Claude's tool names: Codex matches `apply_patch` through its `Edit`
+/// and `Write` aliases and shell calls as `Bash` (checked with `codex app-server`
+/// `hooks/list`). Droid reports its own names, `Execute` and `Create`, and does not alias
+/// `ApplyPatch` to `Edit`, so its matchers name them (Droid accepts only names it knows, and
+/// has no `MultiEdit` or `NotebookEdit`).
+fn matchers(host: &str) -> (&'static str, &'static str) {
+    if host == "droid" {
+        ("Edit|Create|ApplyPatch|Execute", "Edit|Create|ApplyPatch")
+    } else {
+        (
+            "Edit|Write|MultiEdit|NotebookEdit|Bash",
+            "Edit|Write|MultiEdit",
+        )
+    }
+}
+
+/// Substitutes `{{vibe}}`, `{{version}}`, `{{host}}` and the host's tool matchers
+/// (`{{pre_matcher}}`, `{{post_matcher}}`); any other `{{` left over is an error.
 fn render(
     path: &str,
     template: &str,
@@ -94,7 +113,10 @@ fn render(
     version: &str,
     host: &str,
 ) -> Result<String, String> {
+    let (pre, post) = matchers(host);
     let text = template
+        .replace("{{pre_matcher}}", pre)
+        .replace("{{post_matcher}}", post)
         .replace("{{vibe}}", &escape(vibe))
         .replace("{{version}}", &escape(version))
         .replace("{{host}}", &escape(host));

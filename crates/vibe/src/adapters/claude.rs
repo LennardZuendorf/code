@@ -210,5 +210,6 @@ pub fn plan_uninstall(ctx: &Ctx, h: Harness) -> Projection {
     let mut p = shared::drop_empty_created(ctx, removal, text_is_empty);
     p.merge(shared::hook_uninstall(ctx, h, &dir.join("settings.json")));
     p.merge(plan_mcp(ctx, &[], Projection::default()));
+    p.merge(super::plugin::plan_uninstall(ctx, h));
     p
 }

@@ -22,6 +22,33 @@ pub struct Owned {
     pub links: Vec<(String, String)>,
     /// Paths vibe created, sorted.
     pub created: Vec<String>,
+    /// The plugin installs vibe ran through a host's own plugin CLI, by [`plugin_key`].
+    pub plugin_actions: BTreeMap<String, PluginAction>,
+}
+
+/// One plugin install vibe ran through a host's plugin CLI; uninstall and upgrade reverse it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginAction {
+    /// The marketplace directory the host was pointed at.
+    pub marketplace_dir: String,
+    /// The marketplace name the host registered (Droid names it after the directory).
+    pub marketplace: String,
+    /// The plugin id (`vibe@<marketplace>`).
+    pub plugin: String,
+    /// The vibe version that laid the marketplace down.
+    pub version: String,
+    /// The `vibe` binary the plugin's hooks run.
+    pub vibe_bin: String,
+    /// `user`, or `project:<repository>`.
+    pub scope: String,
+}
+
+/// The key of a plugin action: the host id, plus `@<repository>` for a project scope.
+pub fn plugin_key(host: Harness, project: Option<&std::path::Path>) -> String {
+    match project {
+        None => host.id().to_string(),
+        Some(dir) => format!("{}@{}", host.id(), dir.display()),
+    }
 }
 
 impl std::fmt::Debug for Owned {
@@ -34,6 +61,7 @@ impl std::fmt::Debug for Owned {
             .field("plugins", &self.plugins)
             .field("links", &self.links)
             .field("created", &self.created)
+            .field("plugin_actions", &self.plugin_actions)
             .finish()
     }
 }
@@ -89,6 +117,34 @@ fn text(obj: &Object, key: &str) -> Result<String, String> {
             .map(str::to_string)
             .ok_or_else(|| format!("\"{key}\" must be a string")),
     }
+}
+
+fn plugin_actions(v: &Value) -> Result<BTreeMap<String, PluginAction>, String> {
+    let obj = v
+        .as_object()
+        .ok_or("\"owned.plugin_actions\" must be an object")?;
+    let mut out = BTreeMap::new();
+    for (key, entry) in obj.iter() {
+        let get = |k: &str| {
+            entry
+                .path(&[k])
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .ok_or_else(|| format!("\"owned.plugin_actions\" entries need a \"{k}\" string"))
+        };
+        out.insert(
+            key.to_string(),
+            PluginAction {
+                marketplace_dir: get("marketplace_dir")?,
+                marketplace: get("marketplace")?,
+                plugin: get("plugin")?,
+                version: get("version")?,
+                vibe_bin: get("vibe_bin")?,
+                scope: get("scope")?,
+            },
+        );
+    }
+    Ok(out)
 }
 
 fn parse(root: &Value) -> Result<State, String> {
@@ -157,6 +213,9 @@ fn parse(root: &Value) -> Result<State, String> {
     if let Some(c) = owned.get("created") {
         state.owned.created = strings(c, "owned.created")?;
     }
+    if let Some(a) = owned.get("plugin_actions") {
+        state.owned.plugin_actions = plugin_actions(a)?;
+    }
     Ok(state)
 }
 
@@ -212,13 +271,35 @@ pub fn to_value(state: &State) -> Value {
         .iter()
         .map(|(k, h)| (k.as_str(), obj(vec![("hash", Value::str(h))])))
         .collect());
-    let owned = obj(vec![
+    let mut owned_fields = vec![
         ("mcp", Value::Object(mcp)),
         ("hooks", string_object(&state.owned.hooks)),
         ("plugins", string_object(&state.owned.plugins)),
         ("links", Value::Array(links)),
         ("created", string_array(&state.owned.created)),
-    ]);
+    ];
+    if !state.owned.plugin_actions.is_empty() {
+        let actions = obj(state
+            .owned
+            .plugin_actions
+            .iter()
+            .map(|(k, a)| {
+                (
+                    k.as_str(),
+                    obj(vec![
+                        ("marketplace_dir", Value::str(&a.marketplace_dir)),
+                        ("marketplace", Value::str(&a.marketplace)),
+                        ("plugin", Value::str(&a.plugin)),
+                        ("version", Value::str(&a.version)),
+                        ("vibe_bin", Value::str(&a.vibe_bin)),
+                        ("scope", Value::str(&a.scope)),
+                    ]),
+                )
+            })
+            .collect());
+        owned_fields.push(("plugin_actions", actions));
+    }
+    let owned = obj(owned_fields);
     obj(vec![
         ("v", json::parse("1").unwrap_or(Value::Null)),
         ("store_hash", Value::str(&state.store_hash)),
@@ -280,6 +361,14 @@ impl State {
                 }
             }
             OwnedEdit::Created { path } => insert_sorted(&mut self.owned.created, path),
+            OwnedEdit::PluginAction { key, action } => match action {
+                Some(a) => {
+                    self.owned.plugin_actions.insert(key, a);
+                }
+                None => {
+                    self.owned.plugin_actions.remove(&key);
+                }
+            },
             OwnedEdit::Target { key, hash } => match hash {
                 Some(h) => {
                     self.targets.insert(key, h);

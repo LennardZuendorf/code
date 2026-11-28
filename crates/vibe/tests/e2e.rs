@@ -358,3 +358,38 @@ fn e2e_opencode_loads_plugin() {
     eprintln!("[opencode debug config]\n{}", out.text());
     assert!(out.text().contains("user-oc"), "{}", show(&out));
 }
+
+/// After `vibe install`, the host's own `plugin list` shows the vibe plugin.
+fn assert_plugin_listed(host: &str, name: &str) {
+    if !ready(&[host]) {
+        return;
+    }
+    let home = installed(name);
+    let list = real_cli(&home, host, &["plugin", "list"]);
+    assert_ok(&list);
+    let text = format!("{}{}", list.text(), list.stderr);
+    assert!(text.contains("vibe"), "{}", show(&list));
+    // Re-running is a no-op: the recorded install is current.
+    let again = vibe(&home, &["install"]);
+    assert_ok(&again);
+    assert!(
+        !again.text().lines().any(|l| l.contains(" plugin ")),
+        "{}",
+        show(&again)
+    );
+}
+
+#[test]
+fn e2e_claude_plugin_list_contains_vibe() {
+    assert_plugin_listed("claude", "e2e-plugin-claude");
+}
+
+#[test]
+fn e2e_codex_plugin_list_contains_vibe() {
+    assert_plugin_listed("codex", "e2e-plugin-codex");
+}
+
+#[test]
+fn e2e_droid_plugin_list_contains_vibe() {
+    assert_plugin_listed("droid", "e2e-plugin-droid");
+}

@@ -9,6 +9,7 @@ use vibe_core::markers::{self, Style, hash_bytes};
 
 use crate::adapters::Ctx;
 use crate::paths::{Harness, Paths};
+use crate::state::PluginAction;
 
 /// Marker owner of every block vibe writes.
 const OWNER: &str = "store";
@@ -50,7 +51,7 @@ pub enum PlanItem {
         /// What vibe made it point at.
         target: PathBuf,
     },
-    /// Run one `claude mcp` call.
+    /// Run one host CLI call: a `claude mcp` call, or a plugin call (see [`CliOp::PluginCli`]).
     ClaudeCli {
         /// The call.
         op: CliOp,
@@ -110,6 +111,9 @@ impl PlanItem {
             PlanItem::ClaudeCli { op } => match op {
                 CliOp::Add { name, .. } => format!("claude mcp add {name}"),
                 CliOp::Remove { name } => format!("claude mcp remove {name}"),
+                CliOp::PluginCli { host, args, .. } => {
+                    format!("{} plugin {}", host.id(), args.join(" "))
+                }
             },
         }
     }
@@ -130,6 +134,18 @@ pub enum CliOp {
         /// The server name.
         name: String,
     },
+    /// `<host> plugin <args...>`: one call to a host's own plugin CLI (marketplace add or
+    /// remove, plugin install or uninstall).
+    PluginCli {
+        /// The host whose CLI runs.
+        host: Harness,
+        /// The arguments after `plugin`. Paths and plugin ids only, never secrets.
+        args: Vec<String>,
+        /// The directory the call runs in; a project scope is the repository.
+        cwd: Option<PathBuf>,
+        /// A failure is a note, not a failure: removals of what may already be gone.
+        best_effort: bool,
+    },
 }
 
 impl fmt::Debug for CliOp {
@@ -141,6 +157,18 @@ impl fmt::Debug for CliOp {
                 .field("json", &"<redacted>")
                 .finish(),
             CliOp::Remove { name } => f.debug_struct("Remove").field("name", name).finish(),
+            CliOp::PluginCli {
+                host,
+                args,
+                cwd,
+                best_effort,
+            } => f
+                .debug_struct("PluginCli")
+                .field("host", host)
+                .field("args", args)
+                .field("cwd", cwd)
+                .field("best_effort", best_effort)
+                .finish(),
         }
     }
 }
@@ -188,6 +216,14 @@ pub enum OwnedEdit {
         harness: Harness,
         /// The plugin path.
         path: Option<String>,
+    },
+    /// The plugin install vibe ran for `key` (see [`crate::state::plugin_key`]); `None`
+    /// means it is no longer installed.
+    PluginAction {
+        /// The key.
+        key: String,
+        /// What was installed.
+        action: Option<PluginAction>,
     },
     /// A link vibe owns (`present`) or no longer owns.
     Link {
@@ -244,6 +280,11 @@ impl fmt::Debug for OwnedEdit {
                 .field("path", path)
                 .field("target", target)
                 .field("present", present)
+                .finish(),
+            OwnedEdit::PluginAction { key, action } => f
+                .debug_struct("PluginAction")
+                .field("key", key)
+                .field("action", action)
                 .finish(),
             OwnedEdit::Created { path } => f.debug_struct("Created").field("path", path).finish(),
             OwnedEdit::Target { key, hash } => f

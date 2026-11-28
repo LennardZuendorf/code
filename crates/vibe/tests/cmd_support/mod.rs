@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use super::common::{Home, fake_claude};
+use super::common::{Home, fake_claude, fake_host};
 use vibe_core::json::{self, Value};
 
 /// A home with a valid store, one configuration directory per harness and a fake `claude`.
@@ -14,6 +14,8 @@ pub fn ready_home(name: &str) -> Home {
         fs::create_dir_all(home.path(dir)).unwrap();
     }
     fake_claude(&home);
+    fake_host(&home, "codex");
+    fake_host(&home, "droid");
     home
 }
 
@@ -84,7 +86,7 @@ pub fn snapshot(home: &Home) -> std::collections::BTreeMap<String, Entry> {
         names.sort();
         for path in names {
             let rel = path.strip_prefix(root).unwrap().display().to_string();
-            if rel == "claude-argv.log" || rel == "bin" {
+            if rel.ends_with("-argv.log") || rel.ends_with("-cwd.log") || rel == "bin" {
                 continue;
             }
             let meta = fs::symlink_metadata(&path).unwrap();

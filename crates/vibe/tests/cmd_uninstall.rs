@@ -99,11 +99,14 @@ fn uninstall_keeps_edited_claude_mcp() {
     );
     assert!(text.contains("claude mcp remove remote"), "{text}");
     let calls = home.claude_calls();
-    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls.len(), 3, "{calls:?}");
     assert_eq!(
         calls[0][..5],
         ["mcp", "remove", "--scope", "user", "remote"]
     );
+    // The plugin goes through the host's own CLI, then its marketplace.
+    assert_eq!(calls[1], ["plugin", "uninstall", "vibe@vibe", "-s", "user"]);
+    assert_eq!(calls[2], ["plugin", "marketplace", "remove", "vibe"]);
 }
 
 #[test]
@@ -166,7 +169,7 @@ fn uninstall_dry_run_changes_nothing() {
 #[test]
 fn uninstall_refused_target_keeps_state_and_rerun_finishes() {
     let home = Home::with_store("uninstall-refused");
-    common::fake_claude(&home);
+    common::fake_all(&home);
     let kit = toolkit(&home);
     assert_ok(&install(
         &home,
@@ -224,4 +227,50 @@ fn uninstall_refuses_plugin_parent_escape() {
     assert_eq!(out.code, 1, "{} {}", out.text(), out.stderr);
     assert_eq!(home.read("outside/vibe-store.js"), before);
     assert!(state_path(&home).exists());
+}
+
+#[test]
+fn uninstall_removes_recorded_plugins_through_the_host_clis() {
+    let home = Home::with_store("uninstall-plugins");
+    common::fake_all(&home);
+    let kit = toolkit(&home);
+    assert_ok(&install(&home, &kit, &["--codex", "--droid"]));
+    let _ = fs::remove_file(home.path("codex-argv.log"));
+    let _ = fs::remove_file(home.path("droid-argv.log"));
+    assert_ok(&home.vibe(&["uninstall"], &[]));
+    let verbs =
+        |id: &str| -> Vec<String> { home.host_calls(id).iter().map(|c| c.join(" ")).collect() };
+    assert_eq!(
+        verbs("codex"),
+        ["plugin remove vibe@vibe", "plugin marketplace remove vibe"]
+    );
+    let droid = format!(
+        "plugin uninstall vibe@{} --scope user",
+        env!("CARGO_PKG_VERSION")
+    );
+    assert_eq!(verbs("droid")[0], droid);
+    assert!(!state_path(&home).exists());
+}
+
+#[test]
+fn uninstall_keeps_state_when_a_plugin_cli_is_missing() {
+    let home = Home::with_store("uninstall-plugin-nocli");
+    common::fake_all(&home);
+    let kit = toolkit(&home);
+    assert_ok(&install(&home, &kit, &["--codex"]));
+    fs::remove_file(home.path("bin/codex")).unwrap();
+    let out = home.vibe(&["uninstall"], &[]);
+    assert_eq!(out.code, 1, "{}\n{}", out.text(), out.stderr);
+    assert!(
+        out.stderr.contains("codex: `codex` CLI not found on PATH"),
+        "{}",
+        out.stderr
+    );
+    // The record survives, so a re-run with the CLI back finishes the job.
+    assert!(state_path(&home).exists());
+    assert!(
+        state(&home)
+            .path(&["owned", "plugin_actions", "codex"])
+            .is_some()
+    );
 }

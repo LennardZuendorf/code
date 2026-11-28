@@ -104,6 +104,24 @@ fn tool_names_and_paths_are_normalized_to_the_claude_vocabulary() {
 }
 
 #[test]
+fn droid_reports_its_own_tool_names_and_they_map_to_claudes() {
+    // Droid's hook input always carries `Execute` and `Create` (see its hooks reference).
+    let tool = |name: &str| {
+        let raw = format!(
+            r#"{{"hook_event_name":"PreToolUse","cwd":"/w","tool_name":"{name}","tool_input":{{"file_path":"/w/a.rs"}}}}"#
+        );
+        parse(Harness::Droid, Kind::PreTool, raw.as_bytes())
+            .unwrap()
+            .tool
+    };
+    assert_eq!(tool("Execute").as_deref(), Some("Bash"));
+    assert_eq!(tool("Create").as_deref(), Some("Write"));
+    // Names Droid shares with Claude, and ones with no Claude equivalent, pass through.
+    assert_eq!(tool("Edit").as_deref(), Some("Edit"));
+    assert_eq!(tool("ApplyPatch").as_deref(), Some("ApplyPatch"));
+}
+
+#[test]
 fn stop_active_reads_a_bool_or_the_string_true() {
     for raw in [
         r#"{"hook_event_name":"Stop","cwd":"/w","stop_hook_active":true}"#,
