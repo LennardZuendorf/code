@@ -6,6 +6,7 @@ pub mod hookengine;
 pub mod hooks_json;
 pub mod links;
 pub mod paths;
+pub mod payload;
 pub mod plan;
 pub mod state;
 pub mod store;

@@ -68,6 +68,8 @@ pub struct Paths {
     pub store: PathBuf,
     /// The state directory.
     pub state_dir: PathBuf,
+    /// The data directory: `VIBE_DATA`, else `$XDG_DATA_HOME/vibe`, else `~/.local/share/vibe`.
+    pub data_dir: PathBuf,
     /// The Claude config directory.
     pub claude_dir: PathBuf,
     /// The value of `CLAUDE_CONFIG_DIR` when the environment set it; `None` when it was unset.
@@ -94,6 +96,15 @@ impl Paths {
         let home = env.home()?;
         let store = env.app_dir("VIBE_STORE", Kind::Config, "vibe")?;
         let state_dir = env.app_dir("VIBE_STATE", Kind::State, "vibe")?;
+        let data_dir = match env.var("VIBE_DATA") {
+            Some(dir) => PathBuf::from(dir),
+            None => env
+                .var("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .unwrap_or_else(|| home.join(".local").join("share"))
+                .join("vibe"),
+        };
         let claude_override = env.var("CLAUDE_CONFIG_DIR").map(PathBuf::from);
         let claude_json = match &claude_override {
             Some(dir) => dir.join(".claude.json"),
@@ -128,6 +139,7 @@ impl Paths {
             home,
             store,
             state_dir,
+            data_dir,
             claude_dir,
             claude_config_env: claude_override,
             claude_json,
@@ -197,6 +209,11 @@ impl Paths {
         self.state_dir.join("state.json")
     }
 
+    /// The directory that holds one materialized plugin marketplace per version.
+    pub fn plugins_dir(&self) -> PathBuf {
+        self.data_dir.join("plugins")
+    }
+
     /// The projection lock file.
     pub fn lock_file(&self) -> PathBuf {
         self.state_dir.join("lock")
@@ -251,6 +268,11 @@ mod tests {
         assert_eq!(p.home, PathBuf::from("/h"));
         assert_eq!(p.store, PathBuf::from("/h/.config/vibe"));
         assert_eq!(p.state_dir, PathBuf::from("/h/.local/state/vibe"));
+        assert_eq!(p.data_dir, PathBuf::from("/h/.local/share/vibe"));
+        assert_eq!(
+            p.plugins_dir(),
+            PathBuf::from("/h/.local/share/vibe/plugins")
+        );
         assert_eq!(p.claude_dir, PathBuf::from("/h/.claude"));
         assert_eq!(p.claude_config_env, None);
         assert_eq!(p.claude_json, PathBuf::from("/h/.claude.json"));
@@ -278,6 +300,7 @@ mod tests {
             ("HOME", "/h"),
             ("VIBE_STORE", "/s"),
             ("VIBE_STATE", "/t"),
+            ("VIBE_DATA", "/d"),
             ("CODEX_HOME", "/cx"),
             ("HERMES_HOME", "/hm"),
             ("CLAUDE_CONFIG_DIR", "/c"),
@@ -286,6 +309,7 @@ mod tests {
         .unwrap();
         assert_eq!(p.store, PathBuf::from("/s"));
         assert_eq!(p.state_dir, PathBuf::from("/t"));
+        assert_eq!(p.data_dir, PathBuf::from("/d"));
         assert_eq!(p.codex_dir, PathBuf::from("/cx"));
         assert_eq!(p.hermes_dir, PathBuf::from("/hm"));
         assert_eq!(p.claude_dir, PathBuf::from("/c"));
@@ -349,6 +373,19 @@ mod tests {
             p.state_dir,
             PathBuf::from("C:\\U\\AppData\\Local").join("vibe")
         );
+    }
+
+    #[test]
+    fn data_dir_follows_xdg_data_home_when_absolute() {
+        let xdg = abs("xdg");
+        let p = Paths::from_env(&env(&[
+            ("HOME", "/h"),
+            ("XDG_DATA_HOME", &xdg.to_string_lossy()),
+        ]))
+        .unwrap();
+        assert_eq!(p.data_dir, xdg.join("vibe"));
+        let p = Paths::from_env(&env(&[("HOME", "/h"), ("XDG_DATA_HOME", "rel")])).unwrap();
+        assert_eq!(p.data_dir, PathBuf::from("/h/.local/share/vibe"));
     }
 
     #[test]
