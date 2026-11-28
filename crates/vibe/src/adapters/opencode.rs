@@ -71,7 +71,7 @@ fn place(ctx: &Ctx, key: &str, path: PathBuf) -> Projection {
         && text.lines().next() != Some(PLUGIN_MARKER)
     {
         return Projection::refused(Note::Refused(format!(
-            "opencode plugin: {} exists and is not vibe's \u{2014} not overwritten",
+            "opencode plugin: {} is not vibe-owned (not overwritten); remove or rename it to let vibe install its hooks, or keep it if it already supplies them",
             path.display()
         )));
     }

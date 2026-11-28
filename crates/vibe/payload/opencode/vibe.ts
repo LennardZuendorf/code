@@ -15,7 +15,8 @@
 //                                  for the model; {"systemMessage":"..."} is a notice for the
 //                                  user (OpenCode has no channel for it, so it is dropped).
 //   exit 2 + stdout JSON           {"decision":"block","reason":"..."} is a proven block (a guard).
-//   anything else (other exit code, spawn error, timeout, unparsable output) fails open.
+//   anything else (other exit code, exit 2 without the block JSON, spawn error, timeout,
+//                                  unparsable output) fails open.
 //
 // Event mapping (verified against opencode 2.4.1):
 //   ctx.session.hook("prompt")          remembers the prompt text for the next model call.
@@ -75,8 +76,11 @@ function interpret(code, out) {
   try {
     doc = JSON.parse(out);
   } catch {}
+  // A block is the engine's pair: exit 2 AND `{"decision":"block"}` on stdout. Exit 2 with
+  // anything else (empty, garbage, another decision) fails open.
   if (code === 2) {
-    const reason = typeof doc?.reason === "string" && doc.reason ? doc.reason : "blocked by vibe";
+    if (doc?.decision !== "block") return {};
+    const reason = typeof doc.reason === "string" && doc.reason ? doc.reason : "blocked by vibe";
     return { block: reason };
   }
   if (code !== 0) return {};
@@ -113,6 +117,7 @@ function filePaths(input) {
 function storeDir() {
   const env = process.env;
   if (env.VIBE_STORE) return env.VIBE_STORE;
+  if (process.platform === "win32") return env.APPDATA ? `${env.APPDATA}/vibe` : null;
   if (env.XDG_CONFIG_HOME && env.XDG_CONFIG_HOME.startsWith("/")) return `${env.XDG_CONFIG_HOME}/vibe`;
   return env.HOME ? `${env.HOME}/.config/vibe` : null;
 }

@@ -17,7 +17,8 @@
 //                                  for the model; {"systemMessage":"..."} is a notice for the user.
 //   exit 2 + stdout JSON           {"decision":"block","reason":"..."} is a proven block (a guard,
 //                                  or a stop gate that is not already continuing).
-//   anything else (other exit code, spawn error, timeout, unparsable output) fails open.
+//   anything else (other exit code, exit 2 without the block JSON, spawn error, timeout,
+//                                  unparsable output) fails open.
 //
 // Event mapping (omp 19.2.1, docs/extensions.md and types.ts of can1357/oh-my-pi):
 //   session_start        `session-start`; its context is delivered with the first prompt.
@@ -76,8 +77,11 @@ function interpret(code, out) {
   try {
     doc = JSON.parse(out);
   } catch {}
+  // A block is the engine's pair: exit 2 AND `{"decision":"block"}` on stdout. Exit 2 with
+  // anything else (empty, garbage, another decision) fails open.
   if (code === 2) {
-    const reason = typeof doc?.reason === "string" && doc.reason ? doc.reason : "blocked by vibe";
+    if (doc?.decision !== "block") return {};
+    const reason = typeof doc.reason === "string" && doc.reason ? doc.reason : "blocked by vibe";
     return { block: reason };
   }
   if (code !== 0) return {};
