@@ -731,14 +731,9 @@ fn skill_dirs_follow_the_effective_harness_set() {
 fn project_all_plans_with_the_set_only() {
     let home = Home::new("project-all");
     let p = ctx_run(&home, project_all);
-    assert!(
-        p.items.len() == 1
-            && matches!(
-                &p.items[0],
-                PlanItem::FileWrite { path, .. } if path.ends_with("plugins/vibe-store.js")
-            ),
-        "{p:?}"
-    );
+    // The projection writes nothing from scratch: the OpenCode plugin is `vibe install`'s,
+    // and the projection only keeps an installed one current.
+    assert!(p.items.is_empty(), "{p:?}");
 }
 
 fn block(home: &Home, path: &Path, body: Option<&str>) -> Projection {

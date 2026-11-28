@@ -222,10 +222,11 @@ pub enum OwnedEdit {
         /// The command string.
         command: Option<String>,
     },
-    /// The plugin file vibe installed; `None` removes it.
-    Plugin {
-        /// The harness.
-        harness: Harness,
+    /// The plugin file vibe installed under `key` (the host id, plus `@<repository>` for a
+    /// repository's file, see [`crate::state::plugin_key`]); `None` removes the record.
+    PluginFile {
+        /// The key.
+        key: String,
         /// The plugin path.
         path: Option<String>,
     },
@@ -278,9 +279,9 @@ impl fmt::Debug for OwnedEdit {
                 .field("harness", harness)
                 .field("command", command)
                 .finish(),
-            OwnedEdit::Plugin { harness, path } => f
-                .debug_struct("Plugin")
-                .field("harness", harness)
+            OwnedEdit::PluginFile { key, path } => f
+                .debug_struct("PluginFile")
+                .field("key", key)
                 .field("path", path)
                 .finish(),
             OwnedEdit::Link {

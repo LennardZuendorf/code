@@ -222,10 +222,10 @@ fn uninstall_refuses_plugin_parent_escape() {
     assert_ok(&install(&home, &kit, &["--harness", "opencode"]));
     fs::rename(home.path(".config/opencode/plugins"), home.path("outside")).unwrap();
     symlink(home.path("outside"), home.path(".config/opencode/plugins")).unwrap();
-    let before = home.read("outside/vibe-store.js");
+    let before = home.read("outside/vibe.ts");
     let out = home.vibe(&["uninstall"], &[]);
     assert_eq!(out.code, 1, "{} {}", out.text(), out.stderr);
-    assert_eq!(home.read("outside/vibe-store.js"), before);
+    assert_eq!(home.read("outside/vibe.ts"), before);
     assert!(state_path(&home).exists());
 }
 

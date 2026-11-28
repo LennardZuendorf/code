@@ -418,9 +418,12 @@ fn plan(
             mode: Mode::Sync,
             harnesses,
         };
-        for h in harnesses.iter().filter(|h| **h != Harness::Opencode) {
+        for h in harnesses {
             if plugin::has_plugin_cli(*h) {
                 proj.merge(plugin::plan_install(&ctx, *h, target));
+            } else if *h == Harness::Opencode {
+                // No plugin CLI takes a local directory: vibe lays the plugin file down.
+                proj.merge(adapters::opencode::plan_install(&ctx, &target.scope));
             } else {
                 proj.merge(adapters::plan_hook_install(&ctx, *h));
             }

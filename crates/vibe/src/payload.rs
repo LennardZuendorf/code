@@ -7,7 +7,9 @@
 //! claude/  .claude-plugin/plugin.json   skills/ commands/ agents/ hooks/hooks.json
 //! codex/   .codex-plugin/plugin.json    skills/                      (hooks inline in the manifest)
 //! droid/   .factory-plugin/plugin.json  skills/ commands/ hooks/hooks.json
-//! opencode/vibe.ts   omp/vibe.ts
+//! .omp-plugin/marketplace.json
+//! omp/     package.json  vibe.ts  skills/                (an OMP extension package)
+//! opencode/vibe.ts
 //! ```
 //!
 //! Each agent installs its own tree. The trees differ because the hook command carries
@@ -183,6 +185,15 @@ fn skill_files(host: &str, out: &mut Vec<Out>) {
     }
 }
 
+/// The TS shim of `host` (`opencode` or `omp`) with the binary path, version and host id
+/// rendered in. The OpenCode plugin file is this text laid down at its plugin path.
+pub fn shim_text(host: &str, vibe_bin: &Path, version: &str) -> Result<String, String> {
+    check_version(version)?;
+    let bin = check_bin(vibe_bin)?;
+    let src = format!("payload/{host}/vibe.ts");
+    render(&src, asset_text(&src)?, bin, version, host)
+}
+
 fn build(vibe_bin: &Path, version: &str) -> Result<Vec<Out>, String> {
     check_version(version)?;
     let bin = check_bin(vibe_bin)?;
@@ -244,10 +255,27 @@ fn build(vibe_bin: &Path, version: &str) -> Result<Vec<Out>, String> {
         );
     }
     for shim in ["opencode", "omp"] {
-        let src = format!("payload/{shim}/vibe.ts");
-        let body = render(&src, asset_text(&src)?, bin, version, shim)?;
-        text(&mut out, &format!("{shim}/vibe.ts"), body);
+        text(
+            &mut out,
+            &format!("{shim}/vibe.ts"),
+            shim_text(shim, vibe_bin, version)?,
+        );
     }
+    // OMP prefers `.omp-plugin/marketplace.json` over the Claude-format catalog, and loads
+    // the extension a plugin declares in `package.json` (`omp.extensions`).
+    let omp_catalog = "payload/marketplace/omp.json";
+    text(
+        &mut out,
+        ".omp-plugin/marketplace.json",
+        render(omp_catalog, asset_text(omp_catalog)?, bin, version, "")?,
+    );
+    let omp_package = "payload/omp/package.json";
+    text(
+        &mut out,
+        "omp/package.json",
+        render(omp_package, asset_text(omp_package)?, bin, version, "omp")?,
+    );
+    skill_files("omp", &mut out);
 
     out.sort_by(|a, b| a.0.cmp(&b.0));
     if let Some(pair) = out.windows(2).find(|w| w[0].0 == w[1].0) {

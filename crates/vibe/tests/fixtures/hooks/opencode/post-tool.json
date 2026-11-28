@@ -4,7 +4,7 @@
   "cwd": "/work/proj",
   "tool_name": "edit",
   "tool_input": {
-    "filePath": "/work/proj/src/a.rs",
+    "path": "/work/proj/src/a.rs",
     "oldString": "a",
     "newString": "b"
   },

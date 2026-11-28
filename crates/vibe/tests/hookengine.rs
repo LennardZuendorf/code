@@ -103,6 +103,85 @@ fn tool_names_and_paths_are_normalized_to_the_claude_vocabulary() {
     );
 }
 
+fn ts_event(host: Harness, tool: &str, input: &str) -> Event {
+    let raw = format!(
+        r#"{{"hook_event_name":"PreToolUse","cwd":"/w","tool_name":"{tool}","tool_input":{input}}}"#
+    );
+    parse(host, Kind::PreTool, raw.as_bytes()).unwrap()
+}
+
+fn file_of(e: &Event) -> Option<&str> {
+    e.tool_input.get("file_path").and_then(Value::as_str)
+}
+
+#[test]
+fn opencode_v2_tools_map_to_claudes_names_and_file_path() {
+    // Verified against opencode 2.4.1: `shell {command}`, `write {path,content}`,
+    // `edit {path,oldString,newString}`.
+    let shell = ts_event(Harness::Opencode, "shell", r#"{"command":"ls"}"#);
+    assert_eq!(shell.tool.as_deref(), Some("Bash"));
+    assert_eq!(shell.tool_input["command"], "ls");
+    let write = ts_event(
+        Harness::Opencode,
+        "write",
+        r#"{"path":"/w/a.rs","content":"x"}"#,
+    );
+    assert_eq!(write.tool.as_deref(), Some("Write"));
+    assert_eq!(file_of(&write), Some("/w/a.rs"));
+    let edit = ts_event(
+        Harness::Opencode,
+        "edit",
+        r#"{"path":"/w/a.rs","oldString":"a","newString":"b"}"#,
+    );
+    assert_eq!(edit.tool.as_deref(), Some("Edit"));
+    assert_eq!(file_of(&edit), Some("/w/a.rs"));
+}
+
+#[test]
+fn patch_tools_without_a_file_path_expose_the_first_patched_file() {
+    let patch = "*** Begin Patch\n*** Update File: docs/spec/lessons.md\n@@\n-a\n+b\n*** Add File: other.md\n*** End Patch";
+    for (host, tool, key) in [
+        (Harness::Opencode, "apply_patch", "patchText"),
+        (Harness::Omp, "apply_patch", "input"),
+        (Harness::Omp, "edit", "input"),
+    ] {
+        let input = serde_json::json!({ key: patch }).to_string();
+        let e = ts_event(host, tool, &input);
+        assert_eq!(e.tool.as_deref(), Some("Edit"), "{tool}");
+        assert_eq!(
+            file_of(&e),
+            Some("docs/spec/lessons.md"),
+            "{} {tool}",
+            host.id()
+        );
+    }
+    // OMP hashline sections: `[PATH#TAG]`.
+    let e = ts_event(
+        Harness::Omp,
+        "edit",
+        &serde_json::json!({"input": "[src/x.rs#1A2B]\nPUT 4.=4:\n+x"}).to_string(),
+    );
+    assert_eq!(file_of(&e), Some("src/x.rs"));
+    // OMP also hands a derived `paths` list (policy view); a plain `path` wins.
+    let e = ts_event(
+        Harness::Omp,
+        "edit",
+        r#"{"paths":["/w/a.rs","/w/b.rs"],"input":"x"}"#,
+    );
+    assert_eq!(file_of(&e), Some("/w/a.rs"));
+    let e = ts_event(
+        Harness::Omp,
+        "edit",
+        r#"{"path":"/w/p.rs","input":"[q.rs#AAAA]"}"#,
+    );
+    assert_eq!(file_of(&e), Some("/w/p.rs"));
+    // Text with no recognizable header stays without a path.
+    assert_eq!(
+        file_of(&ts_event(Harness::Omp, "edit", r#"{"input":"nothing"}"#)),
+        None
+    );
+}
+
 #[test]
 fn droid_reports_its_own_tool_names_and_they_map_to_claudes() {
     // Droid's hook input always carries `Execute` and `Create` (see its hooks reference).

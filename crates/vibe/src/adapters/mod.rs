@@ -2,6 +2,7 @@
 pub mod claude;
 pub mod codex;
 pub mod factory;
+pub mod omp;
 pub mod opencode;
 pub mod plugin;
 pub(crate) mod shared;
@@ -52,8 +53,7 @@ pub fn config_dir(paths: &Paths, h: Harness) -> &Path {
     }
 }
 
-/// Hermes and OMP have no adapter yet: planning is empty, and a `vibe sync` or `vibe install`
-/// says so.
+/// Hermes has no adapter yet: planning is empty, and a `vibe sync` or `vibe install` says so.
 fn unprovisioned(ctx: &Ctx, h: Harness) -> Projection {
     let mut p = Projection::default();
     if ctx.mode == Mode::Sync {
@@ -86,16 +86,17 @@ pub fn project(ctx: &Ctx, h: Harness) -> Projection {
         Harness::Codex => codex::project(ctx, h),
         Harness::Opencode => opencode::project(ctx, h),
         Harness::Droid => factory::project(ctx, h),
-        Harness::Hermes | Harness::Omp => unprovisioned(ctx, h),
+        Harness::Omp => omp::project(ctx, h),
+        Harness::Hermes => unprovisioned(ctx, h),
     }
 }
 
 /// The skills directories the effective set needs: the shared hub when any of Codex,
-/// OpenCode or Factory is in the set, Claude's own directory when Claude is.
+/// OpenCode, Factory or OMP is in the set, Claude's own directory when Claude is.
 pub fn skill_dirs(ctx: &Ctx) -> Vec<PathBuf> {
     let has = |h: Harness| ctx.harnesses.contains(&h);
     let mut dirs = Vec::new();
-    if has(Harness::Codex) || has(Harness::Opencode) || has(Harness::Droid) {
+    if has(Harness::Codex) || has(Harness::Opencode) || has(Harness::Droid) || has(Harness::Omp) {
         dirs.push(ctx.paths.agents_skills.clone());
     }
     if has(Harness::Claude) {
@@ -124,7 +125,9 @@ pub fn plan_hook_install(ctx: &Ctx, h: Harness) -> Projection {
         Harness::Codex => codex::plan_hook_install(ctx, h),
         Harness::Opencode => opencode::plan_hook_install(ctx, h),
         Harness::Droid => factory::plan_hook_install(ctx, h),
-        Harness::Hermes | Harness::Omp => unprovisioned(ctx, h),
+        // OMP installs through its plugin CLI (`plugin::plan_install`), not a hook entry.
+        Harness::Omp => Projection::default(),
+        Harness::Hermes => unprovisioned(ctx, h),
     }
 }
 
@@ -135,6 +138,7 @@ pub fn plan_uninstall(ctx: &Ctx, h: Harness) -> Projection {
         Harness::Codex => codex::plan_uninstall(ctx, h),
         Harness::Opencode => opencode::plan_uninstall(ctx, h),
         Harness::Droid => factory::plan_uninstall(ctx, h),
-        Harness::Hermes | Harness::Omp => Projection::default(),
+        Harness::Omp => omp::plan_uninstall(ctx, h),
+        Harness::Hermes => Projection::default(),
     }
 }

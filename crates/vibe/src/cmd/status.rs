@@ -138,7 +138,7 @@ fn hook_state(paths: &Paths, state: &State, h: Harness) -> &'static str {
 }
 
 fn plugin_text(paths: &Paths) -> Option<String> {
-    fs::read_to_string(paths.opencode_dir.join("plugins").join("vibe-store.js")).ok()
+    fs::read_to_string(opencode::global_plugin(paths)).ok()
 }
 
 fn opencode_drift(paths: &Paths, bin: Option<&Path>) -> &'static str {

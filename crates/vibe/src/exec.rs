@@ -215,13 +215,14 @@ fn run_cli(paths: &Paths, claude_bin: &str, op: &CliOp) -> Result<CliResult, Cli
 }
 
 /// True when the CLI's own words say the plugin or marketplace is not there: the word
-/// `plugin` or `marketplace` comes before a "not found" or "not installed" phrase. Anything
+/// `plugin` or `marketplace`, or a plugin id (`name@marketplace`, as OMP words it), comes
+/// before a "not found" or "not installed" phrase. Anything
 /// else (`node: command not found`, `settings file not found`) leaves the record in place.
 fn says_absent(why: &str) -> bool {
     let text = why.to_lowercase();
     let subject = |end: usize| {
         let head = &text[..end];
-        head.contains("plugin") || head.contains("marketplace")
+        head.contains("plugin") || head.contains("marketplace") || head.contains('@')
     };
     [
         "not found",
@@ -642,13 +643,15 @@ mod tests {
 
     #[test]
     fn absent_means_the_plugin_or_marketplace_is_not_there() {
-        // The real answers of claude, codex and droid.
+        // The real answers of claude, codex, droid and omp.
         for why in [
             "✘ Failed to uninstall plugin \"vibe@vibe\": Plugin \"vibe@vibe\" not found in installed plugins",
             "✘ Failed to remove marketplace: Marketplace 'nosuch' not found",
             "Error: marketplace `nosuch` is not configured or installed",
             "Error: Failed to uninstall plugin \"vibe@d1\". It may not be installed.",
             "Error: Marketplace \"nosuch\" not found",
+            "\u{2718} vibe@vibe is not installed",
+            "\u{2718} Failed to uninstall vibe@vibe: Error: Plugin \"vibe@vibe\" is not installed in project scope",
         ] {
             assert!(says_absent(why), "{why}");
         }

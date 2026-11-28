@@ -354,7 +354,7 @@ fn e2e_opencode_loads_plugin() {
     eprintln!("[opencode service set port]\n{}", show(&port));
     let out = real_cli(&home, "opencode", &["debug", "config"]);
     assert_ok(&out);
-    // `debug config` prints file config only; plugin-injected servers are covered by the node test.
+    // `debug config` prints file config only; plugin-injected servers are covered by shim.test.mjs and by a real opencode run in a temp HOME.
     eprintln!("[opencode debug config]\n{}", out.text());
     assert!(out.text().contains("user-oc"), "{}", show(&out));
 }
@@ -392,6 +392,38 @@ fn e2e_codex_plugin_list_contains_vibe() {
 #[test]
 fn e2e_droid_plugin_list_contains_vibe() {
     assert_plugin_listed("droid", "e2e-plugin-droid");
+}
+
+#[test]
+fn e2e_omp_plugin_list_contains_vibe() {
+    assert_plugin_listed("omp", "e2e-plugin-omp");
+}
+
+/// Real `omp`: install at user and project scope, uninstall leaves nothing behind.
+#[test]
+fn e2e_omp_install_both_scopes_and_uninstall() {
+    if !ready(&["omp"]) {
+        return;
+    }
+    let home = Home::new("e2e-omp-scopes");
+    let repo = home.path("repo");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    assert_ok(&vibe(&home, &["install", "--omp"]));
+    assert_ok(&vibe(
+        &home,
+        &["install", "--omp", "--local", repo.to_str().unwrap()],
+    ));
+    let list = real_cli(&home, "omp", &["plugin", "list"]);
+    assert_ok(&list);
+    assert!(list.text().contains("vibe@vibe"), "{}", show(&list));
+    let market = real_cli(&home, "omp", &["plugin", "marketplace", "list"]);
+    assert_ok(&market);
+    assert!(market.text().contains("vibe"), "{}", show(&market));
+    assert_ok(&vibe(&home, &["uninstall"]));
+    let list = real_cli(&home, "omp", &["plugin", "list"]);
+    assert!(!list.text().contains("vibe@vibe"), "{}", show(&list));
+    let market = real_cli(&home, "omp", &["plugin", "marketplace", "list"]);
+    assert!(!market.text().contains("vibe  "), "{}", show(&market));
 }
 
 #[test]

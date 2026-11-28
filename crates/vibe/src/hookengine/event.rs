@@ -60,7 +60,8 @@ impl Kind {
     /// The event names a host's payload may carry for this kind, lowercase.
     fn host_names(self, host: Harness) -> &'static [&'static str] {
         match host {
-            // The OpenCode and OMP shims speak Claude's vocabulary back to the binary.
+            // The OpenCode and OMP shims speak Claude's vocabulary back to the binary (the shim
+            // contract is documented in payload/{opencode,omp}/vibe.ts).
             Harness::Claude
             | Harness::Codex
             | Harness::Droid
@@ -108,6 +109,10 @@ fn text(v: &Value, key: &str) -> Option<String> {
 }
 
 /// Claude's tool name for a host's spelling; unknown names pass through unchanged.
+///
+/// Verified spellings: OpenCode 2.4.1 `shell`, `edit`, `write` (and a model-dependent
+/// `apply_patch`, unverified); OMP 19.2.1 `bash`, `edit`, `write` (its `edit` is a patch tool
+/// in the `hashline`, `apply_patch`, `patch` and `sloppy` modes).
 fn canonical_tool(host: Harness, name: &str) -> String {
     // Droid names its shell and file-creation tools `Execute` and `Create` (its own spelling,
     // which hook input always reports); every other Droid tool already has Claude's name.
@@ -124,9 +129,13 @@ fn canonical_tool(host: Harness, name: &str) -> String {
     }
     let canon = match name.to_ascii_lowercase().as_str() {
         "bash" | "shell" | "terminal" | "exec" | "run_shell_command" => "Bash",
-        "edit" | "patch" | "str_replace" | "str_replace_editor" | "str_replace_based_edit_tool" => {
-            "Edit"
-        }
+        "edit"
+        | "patch"
+        | "apply_patch"
+        | "applypatch"
+        | "str_replace"
+        | "str_replace_editor"
+        | "str_replace_based_edit_tool" => "Edit",
         "multiedit" | "multi_edit" => "MultiEdit",
         "write" | "write_file" | "create_file" => "Write",
         "notebookedit" | "notebook_edit" => "NotebookEdit",
@@ -135,7 +144,9 @@ fn canonical_tool(host: Harness, name: &str) -> String {
     canon.to_string()
 }
 
-/// The tool arguments with the file target spelled `file_path`, as the owners read it.
+/// The tool arguments with the file target spelled `file_path`, as the owners read it: a
+/// `path`/`filePath` (OpenCode V2 and OMP file tools), OMP's derived `paths`, or the first file a
+/// patch's own headers name. The shims send one event per file of a multi-file patch.
 fn canonical_input(host: Harness, input: Value) -> Value {
     if matches!(host, Harness::Claude | Harness::Codex | Harness::Droid) {
         return input;
@@ -146,13 +157,65 @@ fn canonical_input(host: Harness, input: Value) -> Value {
     if !map.contains_key("file_path") {
         let alias = ["filePath", "path", "file"]
             .into_iter()
-            .find_map(|k| map.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()));
+            .find_map(|k| map.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()))
+            .map(str::to_string)
+            .or_else(|| first_listed_path(&map))
+            .or_else(|| first_patched_path(&map));
         if let Some(path) = alias {
-            let path = path.to_string();
             map.insert("file_path".to_string(), Value::String(path));
         }
     }
     Value::Object(map)
+}
+
+/// OMP's `edit` input carries a derived `paths` list for policy inspection.
+fn first_listed_path(map: &Map<String, Value>) -> Option<String> {
+    map.get("paths")?
+        .as_array()?
+        .iter()
+        .find_map(|p| p.as_str().filter(|s| !s.is_empty()))
+        .map(str::to_string)
+}
+
+/// The text fields a patch tool carries its patch in: OpenCode `patchText`, OMP `input`.
+const PATCH_FIELDS: [&str; 4] = ["patchText", "input", "patch", "diff"];
+
+/// The file a patch edits, read from its own headers: Codex-style `*** Add|Update|Delete File:`,
+/// OMP's `*** Edit File:` and hashline `[PATH#TAG]` sections. Only the first file is exposed
+/// (the event carries one target); the shims send one event per file when they see several.
+fn first_patched_path(map: &Map<String, Value>) -> Option<String> {
+    PATCH_FIELDS
+        .iter()
+        .filter_map(|k| map.get(*k).and_then(Value::as_str))
+        .find_map(|text| patched_paths(text).into_iter().next())
+}
+
+/// Every file named by the headers of a patch, in order.
+pub(crate) fn patched_paths(text: &str) -> Vec<String> {
+    const PREFIXES: [&str; 4] = [
+        "*** Add File:",
+        "*** Update File:",
+        "*** Delete File:",
+        "*** Edit File:",
+    ];
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let line = line.trim_end();
+        let found = PREFIXES
+            .iter()
+            .find_map(|p| line.strip_prefix(p))
+            .map(|rest| rest.trim().trim_end_matches(" all").to_string())
+            .or_else(|| {
+                let inner = line.strip_prefix('[')?.strip_suffix(']')?;
+                let (path, tag) = inner.rsplit_once('#')?;
+                (tag.len() == 4 && tag.chars().all(|c| c.is_ascii_hexdigit()))
+                    .then(|| path.to_string())
+            });
+        if let Some(path) = found.filter(|p| !p.is_empty()) {
+            out.push(path);
+        }
+    }
+    out
 }
 
 fn truthy(v: Option<&Value>) -> bool {

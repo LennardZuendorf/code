@@ -265,9 +265,11 @@ fn every_host_manifest_present() {
         assert_eq!(source, format!("./{tree}"), "{file}");
         assert!(dir.join(tree).is_dir(), "{file} names a missing tree");
     }
-    // The TS shims are placeholders until Task 7 but are laid down for the installers.
+    // The TS shims, and OMP's catalog and extension package (it prefers `.omp-plugin/`).
     assert!(dir.join("opencode/vibe.ts").is_file());
     assert!(dir.join("omp/vibe.ts").is_file());
+    assert!(dir.join("omp/package.json").is_file());
+    assert!(dir.join(".omp-plugin/marketplace.json").is_file());
     assert!(dir.join("claude/commands/flow.md").is_file());
     assert!(dir.join("claude/agents/spec-promoter.md").is_file());
 }
@@ -398,4 +400,49 @@ fn no_tests_or_source_only_artifacts_are_embedded() {
             "{rel} was materialized"
         );
     }
+}
+
+#[test]
+fn shims_render_their_binary_host_and_document_the_contract() {
+    for (host, marker) in [
+        ("opencode", "// vibe:opencode-shim v1"),
+        ("omp", "// vibe:omp-shim v1"),
+    ] {
+        let text =
+            vibe::payload::shim_text(host, Path::new("/opt/vibe/bin/vibe"), "1.2.3").unwrap();
+        assert_eq!(text.lines().next(), Some(marker), "{host}");
+        assert!(!text.contains("{{"), "{host}");
+        assert!(
+            text.contains("const VIBE = \"/opt/vibe/bin/vibe\";"),
+            "{host}"
+        );
+        assert!(
+            text.contains(&format!("const HOST = \"{host}\";")),
+            "{host}"
+        );
+        assert!(text.contains("VERSION = \"1.2.3\""), "{host}");
+        // The header documents the JSON contract both ways.
+        for needle in [
+            "hook <session-start|prompt|pre-tool|post-tool|stop> --host",
+            "exit 2",
+            "fails open",
+        ] {
+            assert!(text.contains(needle), "{host}: header lacks `{needle}`");
+        }
+    }
+    // A binary path the payload cannot quote safely is refused.
+    assert!(vibe::payload::shim_text("omp", Path::new("/a\"b/vibe"), "1.2.3").is_err());
+}
+
+#[test]
+fn omp_catalog_names_the_marketplace_and_the_extension_package() {
+    let (_home, dir) = materialized("payload-omp");
+    let catalog = json(&dir.join(".omp-plugin/marketplace.json"));
+    assert_eq!(catalog["name"], "vibe");
+    assert_eq!(catalog["plugins"][0]["name"], "vibe");
+    assert_eq!(catalog["plugins"][0]["source"], "./omp");
+    assert_eq!(catalog["plugins"][0]["version"], env!("CARGO_PKG_VERSION"));
+    let package = json(&dir.join("omp/package.json"));
+    assert_eq!(package["omp"]["extensions"][0], "./vibe.ts");
+    assert_eq!(package["version"], env!("CARGO_PKG_VERSION"));
 }

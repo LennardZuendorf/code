@@ -1,4 +1,4 @@
-//! Installing the vibe plugin through a host's own plugin CLI (Claude, Codex, Droid).
+//! Installing the vibe plugin through a host's own plugin CLI (Claude, Codex, Droid, OMP).
 //!
 //! `vibe install` lays the local marketplace down (see [`crate::payload`]) and then runs, per
 //! host, the host's `plugin` commands against that directory. Each run is recorded in the state
@@ -33,7 +33,10 @@ pub struct PluginTarget {
 
 /// The hosts whose plugin vibe installs through the host's CLI.
 pub fn has_plugin_cli(h: Harness) -> bool {
-    matches!(h, Harness::Claude | Harness::Codex | Harness::Droid)
+    matches!(
+        h,
+        Harness::Claude | Harness::Codex | Harness::Droid | Harness::Omp
+    )
 }
 
 /// `user` or `project`, as the host CLIs spell a scope.
@@ -53,8 +56,9 @@ fn project_dir(h: Harness, scope: &Scope) -> Option<&Path> {
     }
 }
 
-/// Droid registers a local marketplace under its directory's name; the others use the name in
-/// the marketplace manifest.
+/// Droid registers a local marketplace under its directory's name; the others (OMP included,
+/// verified with omp 19.2.1: it uses the `name` of `.omp-plugin/marketplace.json`) use the name
+/// in the marketplace manifest. The one place that names a host's marketplace.
 fn marketplace_name(h: Harness, dir: &Path) -> String {
     match h {
         Harness::Droid => dir.file_name().map_or_else(
@@ -280,11 +284,13 @@ fn codex_project_config(ctx: &Ctx, h: Harness, repo: &Path) -> Projection {
     )
 }
 
-fn legacy_hook_path(ctx: &Ctx, h: Harness) -> PathBuf {
+/// The hooks file an earlier vibe wired a `session-start` entry into; OMP never had one.
+fn legacy_hook_path(ctx: &Ctx, h: Harness) -> Option<PathBuf> {
     match h {
-        Harness::Claude => ctx.paths.claude_dir.join("settings.json"),
-        Harness::Codex => ctx.paths.codex_dir.join("hooks.json"),
-        _ => ctx.paths.factory_dir.join("hooks.json"),
+        Harness::Claude => Some(ctx.paths.claude_dir.join("settings.json")),
+        Harness::Codex => Some(ctx.paths.codex_dir.join("hooks.json")),
+        Harness::Droid => Some(ctx.paths.factory_dir.join("hooks.json")),
+        _ => None,
     }
 }
 
@@ -366,7 +372,9 @@ pub fn plan_install(ctx: &Ctx, h: Harness, t: &PluginTarget) -> Projection {
     }
     match &t.scope {
         Scope::Global => {
-            p.merge(shared::hook_uninstall(ctx, h, &legacy_hook_path(ctx, h)));
+            if let Some(path) = legacy_hook_path(ctx, h) {
+                p.merge(shared::hook_uninstall(ctx, h, &path));
+            }
         }
         Scope::Local(repo) if h == Harness::Codex => {
             p.merge(codex_project_config(ctx, h, repo));

@@ -351,9 +351,14 @@ impl State {
             OwnedEdit::Hook { harness, command } => {
                 set_or_clear(&mut self.owned.hooks, harness, command)
             }
-            OwnedEdit::Plugin { harness, path } => {
-                set_or_clear(&mut self.owned.plugins, harness, path)
-            }
+            OwnedEdit::PluginFile { key, path } => match path {
+                Some(p) => {
+                    self.owned.plugins.insert(key, p);
+                }
+                None => {
+                    self.owned.plugins.remove(&key);
+                }
+            },
             OwnedEdit::Link {
                 path,
                 target,

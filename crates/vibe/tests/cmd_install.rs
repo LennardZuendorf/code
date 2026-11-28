@@ -119,8 +119,8 @@ fn install_fresh_home_wires_all_four() {
             .contains("Use the shared tools.")
     );
     assert!(home.read(".factory/mcp.json").contains("\"local\""));
-    let plugin = home.read(".config/opencode/plugins/vibe-store.js");
-    assert_eq!(plugin.lines().next(), Some("// vibe:store-plugin v1"));
+    let plugin = home.read(".config/opencode/plugins/vibe.ts");
+    assert_eq!(plugin.lines().next(), Some("// vibe:opencode-shim v1"));
     for rel in [
         ".claude/skills/spec",
         ".claude/skills/a",
@@ -310,10 +310,7 @@ fn install_refused_target_does_not_block_others() {
             .contains("Use the shared tools.")
     );
     assert_eq!(plugin_calls(&home, "claude").len(), 2);
-    assert!(
-        home.path(".config/opencode/plugins/vibe-store.js")
-            .is_file()
-    );
+    assert!(home.path(".config/opencode/plugins/vibe.ts").is_file());
 }
 
 #[test]
@@ -498,7 +495,7 @@ fn hook_binary_moved_install_replaces_entry() {
             "install vibe@vibe"
         ]
     );
-    let plugin = home.read(".config/opencode/plugins/vibe-store.js");
+    let plugin = home.read(".config/opencode/plugins/vibe.ts");
     assert!(
         plugin.contains(&moved_canon.display().to_string()),
         "{plugin}"
@@ -534,10 +531,7 @@ fn named_host_without_cli_errors_others_proceed() {
     assert!(home.read(".factory/mcp.json").contains("\"local\""));
     assert_eq!(plugin_calls(&home, "codex").len(), 2);
     assert_eq!(plugin_calls(&home, "droid").len(), 2);
-    assert!(
-        home.path(".config/opencode/plugins/vibe-store.js")
-            .is_file()
-    );
+    assert!(home.path(".config/opencode/plugins/vibe.ts").is_file());
 }
 
 #[test]
@@ -770,7 +764,7 @@ fn install_refuses_plugin_parent_escape_and_dangling_parent() {
         symlink(home.path("outside"), home.path(".config/opencode/plugins")).unwrap();
         let out = install(&home, &kit, &["--harness", "opencode"]);
         assert_eq!(out.code, 1, "{} {}", out.text(), out.stderr);
-        assert!(!home.path("outside/vibe-store.js").exists());
+        assert!(!home.path("outside/vibe.ts").exists());
     }
 }
 
@@ -793,15 +787,11 @@ fn install_preserves_linked_harness_root_and_internal_parent_links() {
     .unwrap();
     assert_ok(&install(&home, &kit, &["--harness", "opencode"]));
     assert!(
-        home.path("dotfiles/opencode/real-plugins/vibe-store.js")
+        home.path("dotfiles/opencode/real-plugins/vibe.ts")
             .is_file()
     );
     assert_ok(&home.vibe(&["uninstall"], &[]));
-    assert!(
-        !home
-            .path("dotfiles/opencode/real-plugins/vibe-store.js")
-            .exists()
-    );
+    assert!(!home.path("dotfiles/opencode/real-plugins/vibe.ts").exists());
     assert!(is_link(&home, ".config/opencode"));
 }
 
@@ -996,8 +986,14 @@ fn install_all_flag_wires_every_host_dir() {
         "{}",
         out.text()
     );
+    // OMP is provisioned now: its plugin goes in through the `omp` CLI.
     assert!(
-        out.text().contains("omp: not yet provisioned"),
+        !out.text().contains("omp: not yet provisioned"),
+        "{}",
+        out.text()
+    );
+    assert!(
+        out.text().contains("omp plugin marketplace add"),
         "{}",
         out.text()
     );
@@ -1202,6 +1198,128 @@ fn droid_install_scope_flag() {
         [s(&["install", &id, "--scope", "project"])]
     );
     assert_eq!(home.host_cwds("droid").last(), Some(&repo));
+}
+
+#[test]
+fn omp_scope_flag() {
+    let home = Home::with_store("plugin-omp-scope");
+    common::fake_host(&home, "omp");
+    let kit = toolkit(&home);
+    assert_ok(&install(&home, &kit, &["--omp"]));
+    // OMP names a marketplace after the `name` in its catalog (`vibe`), not its directory.
+    assert_eq!(
+        plugin_calls(&home, "omp"),
+        [
+            s(&["marketplace", "add", &marketplace_dir(&home)]),
+            s(&["install", "vibe@vibe", "--scope", "user"]),
+        ]
+    );
+    let repo = repo(&home);
+    assert_ok(&install(
+        &home,
+        &kit,
+        &["--omp", "--local", repo.to_str().unwrap()],
+    ));
+    // The marketplace is registered once; the project scope only installs, from the repository.
+    assert_eq!(
+        plugin_calls(&home, "omp")[2..],
+        [s(&["install", "vibe@vibe", "--scope", "project"])]
+    );
+    assert_eq!(home.host_cwds("omp").last(), Some(&repo));
+    // The materialized marketplace is one OMP reads: its own catalog and an extension package.
+    let dir = std::path::PathBuf::from(marketplace_dir(&home));
+    let catalog: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(dir.join(".omp-plugin/marketplace.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(catalog["name"], "vibe");
+    assert_eq!(catalog["plugins"][0]["source"], "./omp");
+    let package: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("omp/package.json")).unwrap()).unwrap();
+    assert_eq!(package["omp"]["extensions"][0], "./vibe.ts");
+    let shim = fs::read_to_string(dir.join("omp/vibe.ts")).unwrap();
+    assert!(shim.contains("const HOST = \"omp\";"), "{shim}");
+    assert!(dir.join("omp/skills/spec/SKILL.md").is_file());
+}
+
+#[test]
+fn omp_uninstall_runs_its_own_plugin_cli() {
+    let home = Home::with_store("plugin-omp-uninstall");
+    common::fake_host(&home, "omp");
+    let kit = toolkit(&home);
+    assert_ok(&install(&home, &kit, &["--omp"]));
+    let _ = fs::remove_file(home.path("omp-argv.log"));
+    let out = home.vibe(&["uninstall"], &[]);
+    assert_eq!(out.code, 0, "{} {}", out.text(), out.stderr);
+    assert_eq!(
+        plugin_calls(&home, "omp"),
+        [
+            s(&["uninstall", "vibe@vibe", "--scope", "user"]),
+            s(&["marketplace", "remove", "vibe"]),
+        ]
+    );
+}
+
+#[test]
+fn omp_store_projection_writes_instructions_and_mcp() {
+    let home = Home::with_store("plugin-omp-store");
+    common::fake_host(&home, "omp");
+    fs::create_dir_all(home.path(".omp/agent")).unwrap();
+    let kit = toolkit(&home);
+    assert_ok(&install(&home, &kit, &["--omp"]));
+    assert!(home.path(".omp/agent/AGENTS.md").is_file());
+    // No "not yet provisioned" note for OMP any more.
+    let out = home.vibe(&["sync"], &[]);
+    assert!(
+        !out.text().contains("omp: not yet provisioned"),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn opencode_install_local_and_global_and_migration() {
+    let home = Home::with_store("plugin-opencode-scopes");
+    let kit = toolkit(&home);
+    // A legacy store plugin from an earlier vibe.
+    home.write(
+        ".config/opencode/plugins/vibe-store.js",
+        "// vibe:store-plugin v1\nold\n",
+    );
+    let proj = repo(&home);
+    let local = install(
+        &home,
+        &kit,
+        &["--opencode", "--local", proj.to_str().unwrap()],
+    );
+    assert_ok(&local);
+    let text = fs::read_to_string(proj.join(".opencode/plugins/vibe.ts")).unwrap();
+    assert_eq!(text.lines().next(), Some("// vibe:opencode-shim v1"));
+    // An installed global plugin is kept current by every install, so the legacy store plugin
+    // (which no vibe writes any more) is migrated here too; a local install creates no global
+    // plugin from scratch.
+    assert!(!home.path(".config/opencode/plugins/vibe-store.js").exists());
+    assert_eq!(
+        home.read(".config/opencode/plugins/vibe.ts").lines().next(),
+        Some("// vibe:opencode-shim v1")
+    );
+    let fresh = Home::with_store("plugin-opencode-local-only");
+    let fresh_kit = toolkit(&fresh);
+    let fresh_repo = repo(&fresh);
+    assert_ok(&install(
+        &fresh,
+        &fresh_kit,
+        &["--opencode", "--local", fresh_repo.to_str().unwrap()],
+    ));
+    assert!(fresh_repo.join(".opencode/plugins/vibe.ts").is_file());
+    assert!(!fresh.path(".config/opencode/plugins/vibe.ts").exists());
+    // A repeat global install changes nothing.
+    assert_ok(&install(&home, &kit, &["--opencode"]));
+    // Uninstall removes both files.
+    let out = home.vibe(&["uninstall"], &[]);
+    assert_eq!(out.code, 0, "{} {}", out.text(), out.stderr);
+    assert!(!home.path(".config/opencode/plugins/vibe.ts").exists());
+    assert!(!proj.join(".opencode/plugins/vibe.ts").exists());
 }
 
 #[test]
