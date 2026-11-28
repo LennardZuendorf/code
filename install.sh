@@ -18,8 +18,8 @@ die() { printf 'vibe-install: %s\n' "$*" >&2; exit 1; }
 cleanup() { [ -z "$tmpf" ] || rm -f "$tmpf"; [ -z "$T" ] || rm -rf "$T"; }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-usage() { printf 'usage: install.sh [--version X.Y.Z] [--bin-dir DIR] [--from-source] [--help]\n'; }
-okver() { printf '%s\n' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$'; }
+usage() { printf 'usage: install.sh [--version X.Y.Z] [--bin-dir DIR] [--from-source] [--help]\n  --from-source builds the repo default branch (or tag v<ver>), not the latest release\n'; }
+okver() { case $1 in ''|*[!0-9A-Za-z.+-]*) return 1 ;; esac; printf '%s\n' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$'; }
 
 while [ $# -gt 0 ]; do
   case $1 in
@@ -51,7 +51,7 @@ fetch() { # <url> <dest>
     *) if command -v curl >/dev/null 2>&1; then
          curl -fsSL --proto-redir '=https' --retry 2 --connect-timeout 15 --max-time 300 -o "$2" "$1"
        elif command -v wget >/dev/null 2>&1; then wget -q -T 60 -O "$2" "$1"
-       else die "need curl or wget to download vibe"; fi ;;
+       else return 1; fi ;;
   esac
 }
 sha256() {
@@ -59,7 +59,7 @@ sha256() {
   else shasum -a 256 "$1" | cut -d' ' -f1; fi
 }
 lookup() { # sets name and sum from SHA256SUMS: the `latest` tarball for $triple, or exactly vibe-$ver-$triple
-  while read -r h f; do f=${f#\*}
+  while read -r h f || [ -n "$h" ]; do f=${f#\*}
     case $f in vibe-*"-$triple.tar.gz") [ "$ver" = latest ] || [ "$f" = "vibe-$ver-$triple.tar.gz" ] || continue
       sum=$h name=$f; return 0 ;; esac
   done <"$T/SHA256SUMS"
@@ -72,7 +72,7 @@ elif [ "$ver" = latest ]; then base=$REPO/releases/latest/download
 else base=$REPO/releases/download/v$ver; fi
 if fetch "$base/SHA256SUMS" "$T/SHA256SUMS" 2>/dev/null; then
   why="no release artifact for $triple"; lookup && found=1
-else why="cannot fetch $base/SHA256SUMS"; fi
+else why="cannot fetch $base/SHA256SUMS (curl or wget is required for downloads)"; fi
 if [ "$found" = 1 ]; then
   v=${name#vibe-}; v=${v%"-$triple.tar.gz"}
   okver "$v" || die "release lists a malformed asset name"
@@ -96,7 +96,7 @@ else
 fi
 
 mkdir -p "$bindir" || die "cannot create $bindir"
-bindir=$(cd "$bindir" && pwd)
+bindir=$(CDPATH='' cd -- "$bindir" && pwd)
 [ ! -d "$bindir/vibe" ] || die "$bindir/vibe is a directory"
 tmpf=$(mktemp "$bindir/.vibe.XXXXXX") || die "cannot write to $bindir"
 cat "$bin" >"$tmpf" || die "cannot write $tmpf"

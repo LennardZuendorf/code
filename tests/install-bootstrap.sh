@@ -6,6 +6,9 @@
 #
 # Usage: bash tests/install-bootstrap.sh
 # Exit 0 = every check passed; 1 = at least one failed.
+# The `cond && pass || fail` reporting idiom is intentional: pass()/fail() always
+# return 0, so fail never runs spuriously after pass.
+# shellcheck disable=SC2015
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -37,6 +40,7 @@ mkfarm() { # <dir> <uname-s> <uname-m> [extra tool...]: PATH dir with a fake una
     [[ "$t" == uname ]] && continue
     p="$(command -v "$t" 2>/dev/null)" && ln -sf "$p" "$d/$t"
   done
+  # shellcheck disable=SC2016 # the fake uname must expand $1 when it runs, not now
   printf '#!/bin/sh\ncase "$1" in -s) echo %s;; -m) echo %s;; *) echo %s;; esac\n' "$s" "$m" "$s" >"$d/uname"
   chmod +x "$d/uname"
 }
@@ -87,7 +91,7 @@ for SH in sh dash; do
     && pass "$T" "writes only bin-dir under HOME" || fail "$T" "wrote outside bin-dir"
   [[ -z "$(find "$BIN" -name '.vibe.*')" ]] && pass "$T" "no staging file left" || fail "$T" "staging file left"
 done
-SH=sh
+SH="sh"
 fresh "$REL1" --version v0.0.0-test --bin-dir @BIN@
 [[ $RC -eq 0 && -x "$BIN/vibe" ]] && pass "installs[version]" "explicit --version (v prefix) installs" || fail "installs[version]" "exit $RC: $OUT"
 fresh "$REL1"
@@ -104,6 +108,7 @@ has "$OUT" "checksum" && pass "bad-sum" "says checksum" || fail "bad-sum" "no ch
 
 echo "--- bootstrap_unsupported_triple_one_line_error"
 for pair in "FreeBSD x86_64" "Linux riscv64" "Darwin ppc"; do
+  # shellcheck disable=SC2086 # deliberate split of "OS ARCH"
   set -- $pair
   mkfarm "$SCRATCH/farm.u" "$1" "$2"
   OLDFARM="$FARM"; FARM="$SCRATCH/farm.u"
@@ -139,7 +144,7 @@ run_in "$REL1" --bin-dir @BIN@
 has "$OUT" "vibe-spec" && has "$OUT" "vibe-flow" && pass "foreign" "notes both skipped links" || fail "foreign" "no note: $OUT"
 
 echo "--- bootstrap_rejects_malformed_version"
-for v in "1.2" "1.2.3;id" "../1.2.3" "1.2.3/../x" "v" "latest" '1.2.3$(id)' "1.2.3 4" "-1.2.3"; do
+for v in "1.2" "1.2.3;id" "../1.2.3" "1.2.3/../x" "v" "latest" "1.2.3\$(id)" "1.2.3 4" "-1.2.3" $'1.2.3\nx' $'x\n1.2.3'; do
   fresh "$REL1" --version "$v" --bin-dir @BIN@
   [[ $RC -ne 0 && ! -e "$BIN/vibe" ]] && has "$OUT" "version" && pass "bad-version" "rejects '$v'" || fail "bad-version" "'$v' rc=$RC: $OUT"
 done
@@ -178,6 +183,22 @@ fresh "$REL5" --from-source --bin-dir @BIN@; FARM="$OLDFARM"
 [[ $RC -eq 0 && "$("$BIN/vibe")" == "vibe from-source" ]] && pass "from-source" "cargo fallback installs" || fail "from-source" "rc=$RC: $OUT"
 fresh "$REL5" --from-source --bin-dir @BIN@
 [[ $RC -ne 0 ]] && has "$OUT" "cargo" && pass "from-source" "no cargo: clear error" || fail "from-source" "rc=$RC: $OUT"
+
+echo "--- bootstrap_hardening (fix round 1)"
+# SHA256SUMS whose last line has no trailing newline still resolves.
+REL6="$SCRATCH/rel6"; mkrelease "$REL6" 0.0.0-test nonl
+printf '%s' "$(cat "$REL6/SHA256SUMS")" >"$REL6/SHA256SUMS.new" && mv "$REL6/SHA256SUMS.new" "$REL6/SHA256SUMS"
+[[ "$(tail -c1 "$REL6/SHA256SUMS" | wc -l | tr -d ' ')" == 0 ]] && pass "no-newline" "precondition: no trailing newline" || fail "no-newline" "precondition"
+fresh "$REL6" --bin-dir @BIN@
+[[ $RC -eq 0 && "$("$BIN/vibe")" == "vibe 0.0.0-test-nonl" ]] && pass "no-newline" "one-line SHA256SUMS without newline installs" || fail "no-newline" "rc=$RC: $OUT"
+# No curl/wget and a non-file base: the reason reaches stderr, exit 1.
+H="$SCRATCH/home.nocurl"; TMPD="$SCRATCH/tmp.nocurl"; mkdir -p "$H" "$TMPD"
+OUT="$(env -i HOME="$H" TMPDIR="$TMPD" PATH="$FARM" sh "$INSTALL" --bin-dir "$H/bin" 2>&1)"; RC=$?
+[[ $RC -eq 1 && "$OUT" == *"curl or wget"* && ! -e "$H/bin/vibe" ]] && pass "no-curl" "no curl/wget: says so, exit 1, nothing installed" || fail "no-curl" "rc=$RC: $OUT"
+# A relative --bin-dir is not redirected by an ambient CDPATH.
+H="$SCRATCH/home.cdpath"; TMPD="$SCRATCH/tmp.cdpath"; mkdir -p "$H" "$TMPD" "$SCRATCH/cdp/rel"
+OUT="$(cd "$H" && env -i HOME="$H" TMPDIR="$TMPD" PATH="$FARM" CDPATH="$SCRATCH/cdp" VIBE_RELEASE_BASE="file://$REL1" sh "$INSTALL" --bin-dir rel 2>&1)"; RC=$?
+[[ $RC -eq 0 && -x "$H/rel/vibe" && ! -e "$SCRATCH/cdp/rel/vibe" ]] && pass "cdpath" "relative --bin-dir ignores CDPATH" || fail "cdpath" "rc=$RC: $OUT"
 
 echo "--- bootstrap_misc"
 fresh "$REL1" --help
