@@ -422,3 +422,29 @@ fn text_that_is_not_about_the_plugin_does_not_drop_a_record() {
         );
     }
 }
+
+#[test]
+fn a_project_only_claude_uninstall_removes_the_marketplace_from_the_repository() {
+    let home = Home::with_store("uninstall-project-only");
+    common::fake_host(&home, "claude");
+    let kit = toolkit(&home);
+    let repo = repo(&home);
+    assert_ok(&install(
+        &home,
+        &kit,
+        &["--claude", "--local", repo.to_str().unwrap()],
+    ));
+    let _ = fs::remove_file(home.path("claude-argv.log"));
+    let _ = fs::remove_file(home.path("claude-cwd.log"));
+    assert_ok(&home.vibe(&["uninstall"], &[]));
+    let calls: Vec<String> = home.claude_calls().iter().map(|c| c.join(" ")).collect();
+    assert_eq!(
+        calls,
+        [
+            "plugin uninstall vibe@vibe -s project",
+            "plugin marketplace remove vibe"
+        ]
+    );
+    // Both ran in the repository: that is where its declaration lives.
+    assert_eq!(home.host_cwds("claude"), [repo.clone(), repo]);
+}

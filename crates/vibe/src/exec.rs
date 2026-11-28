@@ -153,8 +153,11 @@ fn why(out: &std::process::Output) -> String {
 
 fn run_cli(paths: &Paths, claude_bin: &str, op: &CliOp) -> Result<CliResult, CliFail> {
     if let CliOp::PluginCli { cwd: Some(dir), .. } = op
-        && !dir.is_dir()
+        && let Err(e) = fs::metadata(dir)
+        && matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
     {
+        // Only a directory that is not there: an unreadable one fails the call and keeps
+        // the record.
         return Ok(CliResult::NoDir(dir.clone()));
     }
     let program = match op {

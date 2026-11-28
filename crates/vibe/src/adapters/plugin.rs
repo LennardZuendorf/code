@@ -177,18 +177,27 @@ fn push_uninstall(
         .then(|| push_cli(p, h, uninstall_args(h, &old.plugin, flag), repo, on_failure))
 }
 
+/// The repository of a Claude project record that still exists. Claude declares the
+/// marketplace in the repository's `.claude/settings.json`, and only a removal run there
+/// clears that declaration. A deleted repository has nothing to clear and no directory to
+/// run in, so it never carries a removal.
+fn live_project(h: Harness, a: &PluginAction) -> Option<PathBuf> {
+    let (_, repo) = parse_scope(&a.scope);
+    repo.filter(|d| h == Harness::Claude && d.is_dir())
+}
+
 fn push_market_remove(
     h: Harness,
     old: &PluginAction,
     on_failure: OnFailure,
+    cwd: Option<PathBuf>,
     p: &mut Projection,
 ) -> usize {
-    // The registration is the user's, whatever scope this record had: no project directory.
     push_cli(
         p,
         h,
         remove_marketplace_args(&old.marketplace),
-        None,
+        cwd,
         on_failure,
     )
 }
@@ -209,7 +218,13 @@ fn drop_record(key: &str, at: Option<usize>, p: &mut Projection) {
 fn plan_removal(h: Harness, key: &str, old: &PluginAction, market: bool, p: &mut Projection) {
     let mut last = push_uninstall(h, old, OnFailure::Continue, p);
     if market {
-        last = Some(push_market_remove(h, old, OnFailure::Continue, p));
+        last = Some(push_market_remove(
+            h,
+            old,
+            OnFailure::Continue,
+            live_project(h, old),
+            p,
+        ));
     }
     drop_record(key, last, p);
 }
@@ -382,10 +397,32 @@ pub fn plan_uninstall(ctx: &Ctx, h: Harness) -> Projection {
         }
     }
     for (i, (key, action)) in records.iter().enumerate() {
-        if owner(&action.marketplace) == Some(i) {
-            let at = push_market_remove(h, action, OnFailure::GoneIfAbsent, &mut p);
-            drop_record(key, Some(at), &mut p);
+        if owner(&action.marketplace) != Some(i) {
+            continue;
         }
+        // One removal per live project (the first clears the registry, the others find it
+        // empty and the host says so), or one without a directory when none is live.
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        for (_, a) in records
+            .iter()
+            .filter(|(_, a)| a.marketplace == action.marketplace)
+        {
+            if let Some(d) = live_project(h, a)
+                && !dirs.contains(&d)
+            {
+                dirs.push(d);
+            }
+        }
+        let cwds: Vec<Option<PathBuf>> = if dirs.is_empty() {
+            vec![None]
+        } else {
+            dirs.into_iter().map(Some).collect()
+        };
+        let mut at = 0;
+        for cwd in cwds {
+            at = push_market_remove(h, action, OnFailure::GoneIfAbsent, cwd, &mut p);
+        }
+        drop_record(key, Some(at), &mut p);
     }
     if h == Harness::Codex {
         for key in ctx

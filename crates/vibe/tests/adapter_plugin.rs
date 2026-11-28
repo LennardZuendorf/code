@@ -461,3 +461,115 @@ fn a_missing_project_directory_is_its_own_failure_not_a_missing_cli() {
         out.failed
     );
 }
+
+fn claude_records(home: &Home, projects: &[(&str, bool)]) -> State {
+    let mut state = recorded(Harness::Claude, "0.4.0", "user");
+    for (name, live) in projects {
+        let dir = home.path(name);
+        if *live {
+            std::fs::create_dir_all(&dir).unwrap();
+        }
+        state.apply(OwnedEdit::PluginAction {
+            key: format!("claude@{}", dir.display()),
+            action: Some(PluginAction {
+                marketplace_dir: "/data/vibe/plugins/0.4.0".to_string(),
+                marketplace: "vibe".to_string(),
+                plugin: "vibe@vibe".to_string(),
+                version: "0.4.0".to_string(),
+                vibe_bin: BIN.to_string(),
+                scope: format!("project:{}", dir.display()),
+                installed: true,
+            }),
+        });
+    }
+    state
+}
+
+/// `(call, cwd)` of every Claude plugin call in the uninstall plan.
+fn uninstall_calls(home: &Home, state: &State) -> Vec<(String, Option<PathBuf>)> {
+    let paths = paths(home);
+    let store = store::load(&paths).unwrap();
+    let ctx = Ctx {
+        paths: &paths,
+        store: &store,
+        state,
+        vibe_bin: Path::new(BIN),
+        mode: Mode::Sync,
+        harnesses: &[Harness::Claude],
+    };
+    plan_uninstall(&ctx, Harness::Claude)
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            PlanItem::ClaudeCli {
+                op: CliOp::PluginCli {
+                    host, args, cwd, ..
+                },
+            } => Some((format!("{} {}", host.id(), args.join(" ")), cwd.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn claude_marketplace_removal_reaches_every_live_project_declaration() {
+    let home = Home::with_store("plug-live-projects");
+    let removes = |state: &State| -> Vec<Option<PathBuf>> {
+        uninstall_calls(&home, state)
+            .into_iter()
+            .filter(|(c, _)| c.contains("marketplace remove"))
+            .map(|(_, cwd)| cwd)
+            .collect()
+    };
+    // User scope only: one removal, no directory.
+    assert_eq!(removes(&claude_records(&home, &[])), [None]);
+    // One live project: one removal, run in that repository.
+    assert_eq!(
+        removes(&claude_records(&home, &[("p1", true)])),
+        [Some(home.path("p1"))]
+    );
+    // Two live projects: one removal per repository (the second finds the registry empty
+    // and the host says so, which counts as gone).
+    assert_eq!(
+        removes(&claude_records(&home, &[("p1", true), ("p2", true)])),
+        [Some(home.path("p1")), Some(home.path("p2"))]
+    );
+    // The first project deleted: the live one carries the removal; a deleted one never does.
+    assert_eq!(
+        removes(&claude_records(&home, &[("gone1", false), ("p2", true)])),
+        [Some(home.path("p2"))]
+    );
+    // Only deleted projects: a removal without a directory.
+    assert_eq!(removes(&claude_records(&home, &[("gone2", false)])), [None]);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_project_directory_is_not_reported_as_gone() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::with_store("plug-eacces");
+    let outer = home.path("locked");
+    let repo = outer.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let p = plan(
+        &home,
+        &State::default(),
+        Harness::Claude,
+        &target("0.4.0", Scope::Local(repo)),
+    );
+    std::fs::set_permissions(&outer, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let (out, _) = vibe::exec::apply(
+        &paths(&home),
+        p,
+        State::default(),
+        false,
+        "/nonexistent/vibe-test/claude",
+    );
+    std::fs::set_permissions(&outer, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!out.failed.is_empty());
+    assert!(
+        out.failed.iter().all(|l| !l.contains("no longer exists")),
+        "{:?}",
+        out.failed
+    );
+}

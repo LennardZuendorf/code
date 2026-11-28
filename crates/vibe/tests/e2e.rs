@@ -393,3 +393,25 @@ fn e2e_codex_plugin_list_contains_vibe() {
 fn e2e_droid_plugin_list_contains_vibe() {
     assert_plugin_listed("droid", "e2e-plugin-droid");
 }
+
+#[test]
+fn e2e_claude_project_uninstall_clears_the_repository_declaration() {
+    if !ready(&["claude"]) {
+        return;
+    }
+    let home = Home::new("e2e-claude-project");
+    let repo = home.path("repo");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    let repo_arg = repo.to_str().unwrap();
+    assert_ok(&vibe(&home, &["install", "--claude", "--local", repo_arg]));
+    let settings = fs::read_to_string(repo.join(".claude/settings.json")).unwrap();
+    assert!(settings.contains("extraKnownMarketplaces"), "{settings}");
+    assert!(settings.contains("\"vibe\""), "{settings}");
+    assert_ok(&vibe(&home, &["uninstall"]));
+    let settings = fs::read_to_string(repo.join(".claude/settings.json")).unwrap();
+    let doc: serde_json::Value = serde_json::from_str(&settings).unwrap();
+    let declared = doc
+        .get("extraKnownMarketplaces")
+        .and_then(|m| m.get("vibe"));
+    assert!(declared.is_none(), "declaration left behind: {settings}");
+}
