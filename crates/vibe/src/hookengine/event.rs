@@ -73,12 +73,15 @@ impl Kind {
                 Kind::PostTool => &["posttooluse"],
                 Kind::Stop => &["stop"],
             },
+            // Verified against hermes 0.23.4 (`hermes hooks test`, agent/shell_hooks.py): only the
+            // events whose return value Hermes reads are wired. `on_session_start`,
+            // `on_session_end` and `post_llm_call` are observers; session start rides the first
+            // `pre_llm_call` (`extra.is_first_turn`), and Stop is `pre_verify`.
             Harness::Hermes => match self {
-                Kind::SessionStart => &["on_session_start", "session_start"],
-                Kind::Prompt => &["pre_llm_call", "user_prompt_submit"],
+                Kind::SessionStart | Kind::Prompt => &["pre_llm_call"],
                 Kind::PreTool => &["pre_tool_call"],
                 Kind::PostTool => &["post_tool_call"],
-                Kind::Stop => &["on_session_end", "post_llm_call"],
+                Kind::Stop => &["pre_verify"],
             },
         }
     }
@@ -99,6 +102,8 @@ pub struct Event {
     pub prompt: Option<String>,
     /// A Stop that already blocked once in this turn.
     pub stop_active: bool,
+    /// The first turn of a Hermes session (`extra.is_first_turn`); always false elsewhere.
+    pub first_turn: bool,
 }
 
 fn text(v: &Value, key: &str) -> Option<String> {
@@ -218,6 +223,19 @@ pub(crate) fn patched_paths(text: &str) -> Vec<String> {
     out
 }
 
+/// Every file the patch text of `input` names, in order (a V4A patch can touch several).
+pub(crate) fn all_patched_paths(input: &Value) -> Vec<String> {
+    let Some(map) = input.as_object() else {
+        return Vec::new();
+    };
+    PATCH_FIELDS
+        .iter()
+        .filter_map(|k| map.get(*k).and_then(Value::as_str))
+        .map(patched_paths)
+        .find(|paths| !paths.is_empty())
+        .unwrap_or_default()
+}
+
 fn truthy(v: Option<&Value>) -> bool {
     match v {
         Some(Value::Bool(b)) => *b,
@@ -253,16 +271,30 @@ pub fn parse(host: Harness, kind: Kind, stdin: &[u8]) -> Option<Event> {
         .find_map(|k| payload.get(k).filter(|v| v.is_object()))
         .cloned()
         .unwrap_or(Value::Null);
+    let extra = payload.get("extra");
+    // Hermes sends session start as the first `pre_llm_call` of a session, never again.
+    let first_turn = host == Harness::Hermes && truthy(extra.and_then(|e| e.get("is_first_turn")));
+    if host == Harness::Hermes && kind == Kind::SessionStart && !first_turn {
+        return None;
+    }
     let prompt = text(&payload, "prompt")
         .or_else(|| text(&payload, "user_message"))
-        .or_else(|| payload.get("extra").and_then(|e| text(e, "user_message")));
+        .or_else(|| extra.and_then(|e| text(e, "user_message")));
+    // `pre_verify` re-fires after each nudge with `extra.attempt` counting them: any attempt
+    // after the first is Claude's `stop_hook_active`.
+    let nudged = host == Harness::Hermes
+        && extra
+            .and_then(|e| e.get("attempt"))
+            .and_then(Value::as_u64)
+            .is_some_and(|n| n >= 1);
     Some(Event {
         kind,
         cwd,
         tool,
         tool_input: canonical_input(host, input),
         prompt,
-        stop_active: truthy(payload.get("stop_hook_active")),
+        stop_active: nudged || truthy(payload.get("stop_hook_active")),
+        first_turn,
     })
 }
 

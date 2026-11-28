@@ -58,18 +58,28 @@ fn claude_context(kind: Kind, text: &str) -> Value {
 /// hosts that have a channel for it.
 pub fn render_full(host: Harness, kind: Kind, verdict: &Verdict, notice: Option<&str>) -> Rendered {
     match host {
-        Harness::Hermes => match verdict {
-            Verdict::Pass => Rendered::silent(),
-            Verdict::Context(text) => Rendered {
-                code: 0,
-                stdout: line(&json!({ "context": text })),
-                stderr: Vec::new(),
+        // Hermes reads a different answer per event (agent/shell_hooks.py `_RESPONSE_PARSERS`):
+        // `pre_tool_call` blocks on `decision: block` or on exit 2; `pre_verify` treats
+        // `decision: block` as "keep going"; `pre_llm_call` takes `context`, and the same block
+        // there would veto the user's whole turn, so it is never rendered. `post_tool_call`
+        // output is ignored by Hermes.
+        Harness::Hermes => match (kind, verdict) {
+            (Kind::PreTool, Verdict::Block(reason)) => Rendered {
+                code: 2,
+                stdout: line(&json!({"decision": "block", "reason": reason})),
+                stderr: format!("{reason}\n").into_bytes(),
             },
-            Verdict::Block(reason) => Rendered {
+            (Kind::Stop, Verdict::Block(reason)) => Rendered {
                 code: 0,
                 stdout: line(&json!({"decision": "block", "reason": reason})),
                 stderr: Vec::new(),
             },
+            (Kind::Prompt | Kind::SessionStart, Verdict::Context(text)) => Rendered {
+                code: 0,
+                stdout: line(&json!({ "context": text })),
+                stderr: Vec::new(),
+            },
+            _ => Rendered::silent(),
         },
         Harness::Claude | Harness::Codex | Harness::Droid | Harness::Opencode | Harness::Omp => {
             match verdict {

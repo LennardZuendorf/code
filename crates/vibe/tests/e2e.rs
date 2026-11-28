@@ -13,6 +13,9 @@ use std::time::{Duration, Instant};
 use common::{Home, Out};
 
 const DEADLINE: Duration = Duration::from_secs(30);
+/// The first `hermes` run in a fresh home prepares its Python runtime, which takes minutes
+/// under load.
+const HERMES_DEADLINE: Duration = Duration::from_secs(300);
 
 fn enabled() -> bool {
     if std::env::var_os("VIBE_E2E").is_none() {
@@ -81,14 +84,19 @@ fn run_with_deadline(mut cmd: Command, home: &Home, label: &str) -> Out {
         .stderr(Stdio::from(fs::File::create(&err_path).unwrap()));
     let mut child = cmd.spawn().unwrap_or_else(|e| panic!("{label}: {e}"));
     let start = Instant::now();
+    let limit = if label.starts_with("hermes") {
+        HERMES_DEADLINE
+    } else {
+        DEADLINE
+    };
     let code = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break status.code().unwrap_or(-1);
         }
-        if start.elapsed() > DEADLINE {
+        if start.elapsed() > limit {
             let _ = child.kill();
             let _ = child.wait();
-            panic!("{label}: timed out after {DEADLINE:?}");
+            panic!("{label}: timed out after {limit:?}");
         }
         std::thread::sleep(Duration::from_millis(50));
     };
@@ -446,4 +454,142 @@ fn e2e_claude_project_uninstall_clears_the_repository_declaration() {
         .get("extraKnownMarketplaces")
         .and_then(|m| m.get("vibe"));
     assert!(declared.is_none(), "declaration left behind: {settings}");
+}
+
+/// A home with the three-server store and Hermes wired by `vibe install --hermes`.
+fn hermes_installed(name: &str) -> Home {
+    let home = Home::new(name);
+    home.write_json(
+        ".config/vibe/store.json",
+        r#"{"v":1,"skills":{"sources":[]}}"#,
+    );
+    home.write_json(
+        ".config/vibe/mcp.json",
+        r#"{"mcpServers":{
+          "echo-srv":{"type":"stdio","command":"node","args":["-e","0"]},
+          "off":{"type":"stdio","command":"node","enabled":false},
+          "http-srv":{"type":"http","url":"https://mcp.example.com/mcp","headers":{"Authorization":"Bearer ${VIBE_HTTP_TOKEN}"}}
+        }}"#,
+    );
+    home.write(
+        ".config/vibe/AGENTS.md",
+        "# Global rules\n\nUse the shared tools.\n",
+    );
+    // The user's own config, with a hooks section vibe has to merge into.
+    home.write(
+        ".hermes/config.yaml",
+        "# mine\nhooks:\n  pre_tool_call:\n    - matcher: \"terminal\"\n      command: \"/home/me/guard.sh\"\nskills:\n  creation_nudge_interval: 15\n",
+    );
+    let out = vibe(&home, &["install", "--hermes"]);
+    assert_ok(&out);
+    eprintln!("[vibe install --hermes]\n{}", out.text());
+    home
+}
+
+/// Real `hermes` (a first run in a fresh home prepares its runtime, which can be slow):
+/// it loads the merged config and lists the hooks, the hub's skills and the servers.
+#[test]
+fn e2e_hermes_loads_the_merged_config() {
+    if !ready(&["hermes"]) {
+        return;
+    }
+    let home = hermes_installed("e2e-hermes-load");
+    let hooks = real_cli(&home, "hermes", &["hooks", "list"]);
+    assert_ok(&hooks);
+    let text = hooks.text();
+    for kind in ["session-start", "prompt", "pre-tool", "post-tool", "stop"] {
+        assert!(
+            text.contains(&format!("hook {kind} --host hermes")),
+            "{kind}: {}",
+            show(&hooks)
+        );
+    }
+    // The user's own hook is still there, next to vibe's guard.
+    assert!(text.contains("/home/me/guard.sh"), "{}", show(&hooks));
+    // vibe never grants consent for the user.
+    assert!(text.contains("not allowlisted"), "{}", show(&hooks));
+    assert!(!home.path(".hermes/shell-hooks-allowlist.json").exists());
+    let skills = real_cli(&home, "hermes", &["skills", "list"]);
+    assert_ok(&skills);
+    assert!(skills.text().contains("using-spec"), "{}", show(&skills));
+    let mcp = real_cli(&home, "hermes", &["mcp", "list"]);
+    assert_ok(&mcp);
+    let text = mcp.text();
+    assert!(
+        text.contains("echo-srv") && text.contains("http-srv"),
+        "{}",
+        show(&mcp)
+    );
+    // `off` is a name YAML 1.1 reads as a boolean unless it is quoted.
+    assert!(
+        text.contains("off") && text.contains("disabled"),
+        "{}",
+        show(&mcp)
+    );
+    // Uninstall hands the user's file back.
+    assert_ok(&vibe(&home, &["uninstall"]));
+    assert!(
+        home.read(".hermes/config.yaml")
+            .starts_with("# mine\nhooks:\n  pre_tool_call:\n"),
+        "{}",
+        home.read(".hermes/config.yaml")
+    );
+    assert!(!home.read(".hermes/config.yaml").contains("vibe"));
+}
+
+/// The production shell-hook path of real `hermes` (`hooks test` runs hooks through the same
+/// payload serializer and answer parser as a session) against the vibe guard.
+#[test]
+fn e2e_hermes_hook_test_blocks_a_guarded_write_and_injects_the_instructions() {
+    if !ready(&["hermes"]) {
+        return;
+    }
+    let home = hermes_installed("e2e-hermes-hooktest");
+    let proj = home.path("proj");
+    let skill = proj.join(".agents/skills/vibe");
+    fs::create_dir_all(skill.join("scripts")).unwrap();
+    fs::create_dir_all(skill.join("content")).unwrap();
+    fs::create_dir_all(proj.join(".git")).unwrap();
+    fs::write(skill.join("scripts/detect-context.sh"), "#!/bin/sh\n").unwrap();
+    let policy =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/content/policy.json");
+    fs::copy(&policy, skill.join("content/policy.json")).unwrap();
+    let payload = home.path("payload.json");
+    fs::write(
+        &payload,
+        serde_json::json!({
+            "tool_name": "write_file",
+            "args": {"path": skill.join("state.json"), "content": "x"},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut cmd = Command::new(which("hermes").unwrap());
+    cmd.args([
+        "hooks",
+        "test",
+        "pre_tool_call",
+        "--for-tool",
+        "write_file",
+        "--payload-file",
+    ])
+    .arg(&payload);
+    isolate(&mut cmd, &home, ".claude", &[]);
+    cmd.current_dir(&proj);
+    let out = run_with_deadline(cmd, &home, "hermes hooks test pre_tool_call");
+    let text = out.text();
+    assert!(text.contains("exit=2"), "{}", show(&out));
+    assert!(text.contains("\"action\": \"block\""), "{}", show(&out));
+    assert!(text.contains("BLOCKED"), "{}", show(&out));
+    // The first turn: the store's instructions arrive as context, in their own hook.
+    let mut cmd = Command::new(which("hermes").unwrap());
+    cmd.args(["hooks", "test", "pre_llm_call"]);
+    isolate(&mut cmd, &home, ".claude", &[]);
+    cmd.current_dir(&proj);
+    let out = run_with_deadline(cmd, &home, "hermes hooks test pre_llm_call");
+    assert!(
+        out.text().contains("Use the shared tools."),
+        "{}",
+        show(&out)
+    );
 }

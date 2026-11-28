@@ -317,9 +317,10 @@ struct Selected {
 }
 
 /// Picks the hosts: the named ones, else the detected ones, minus those switched off in
-/// `store.json`. A host that installs through its own plugin CLI needs that CLI on `PATH`:
-/// named without it is an error for that host (the others still proceed), detected without
-/// it is skipped with a note. OpenCode, Hermes and OMP have no plugin CLI and are not gated.
+/// `store.json`. A host that installs through its own plugin CLI, and Hermes (an agent whose
+/// CLI is gone has no use for hooks in its config), needs its CLI on `PATH`: named without it
+/// is an error for that host (the others still proceed), detected without it is skipped with
+/// a note. OpenCode lays a file down itself and is not gated.
 fn select(paths: &Paths, opts: &InstallOpts, store: &Store, claude_bin: &str) -> Selected {
     let env = Env::from_process();
     let which = |name: &str| {
@@ -340,8 +341,9 @@ fn select(paths: &Paths, opts: &InstallOpts, store: &Store, claude_bin: &str) ->
             }
         }
     }
-    let (gated, free): (Vec<Harness>, Vec<Harness>) =
-        wanted.into_iter().partition(|h| plugin::has_plugin_cli(*h));
+    let (gated, free): (Vec<Harness>, Vec<Harness>) = wanted
+        .into_iter()
+        .partition(|h| plugin::has_plugin_cli(*h) || *h == Harness::Hermes);
     let gated_has_claude = gated.contains(&Harness::Claude);
     let check = check_cli(
         &HostSel {
@@ -415,12 +417,15 @@ fn plan(
             store: &loaded.store,
             state: &loaded.state,
             vibe_bin: bin,
-            mode: Mode::Sync,
+            mode: Mode::Install,
             harnesses,
         };
         for h in harnesses {
             if plugin::has_plugin_cli(*h) {
                 proj.merge(plugin::plan_install(&ctx, *h, target));
+            } else if *h == Harness::Hermes {
+                // One plan for the profile's config.yaml: hooks, hub and servers together.
+                proj.merge(adapters::hermes::plan_install(&ctx, &target.scope));
             } else if *h == Harness::Opencode {
                 // No plugin CLI takes a local directory: vibe lays the plugin file down.
                 proj.merge(adapters::opencode::plan_install(&ctx, &target.scope));
@@ -433,7 +438,7 @@ fn plan(
         paths,
         &loaded,
         bin,
-        Mode::Sync,
+        Mode::Install,
         harnesses,
     ));
     record_created_dirs(&mut proj);

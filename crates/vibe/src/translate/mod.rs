@@ -2,12 +2,14 @@
 pub mod claude;
 pub mod codex;
 pub mod factory;
+pub mod hermes;
 pub mod omp;
 pub mod toml;
 
 pub use claude::claude;
 pub use codex::{CodexBody, CodexServer, codex};
 pub use factory::factory;
+pub use hermes::hermes;
 pub use omp::omp;
 
 use vibe_core::json::{Object, Value};

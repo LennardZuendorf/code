@@ -326,29 +326,44 @@ fn pass_renders_nothing_for_every_host() {
 
 #[test]
 fn hermes_block_and_context_use_its_own_keys() {
-    let (code, out) = render(
-        Harness::Hermes,
-        Kind::PreTool,
-        &Verdict::Block("stop".into()),
-    );
-    assert_eq!(code, 0);
-    let doc = json(&out);
-    assert_eq!(doc["decision"], "block");
-    assert_eq!(doc["reason"], "stop");
-    let (code, out) = render(
-        Harness::Hermes,
-        Kind::Prompt,
-        &Verdict::Context("ctx".into()),
-    );
-    assert_eq!(code, 0);
-    assert_eq!(json(&out), serde_json::json!({"context": "ctx"}));
+    // pre_tool_call: stdout block JSON plus exit 2 (Hermes: exit 2 blocks pre_tool_call only).
     let full = render_full(
         Harness::Hermes,
         Kind::PreTool,
         &Verdict::Block("stop".into()),
         None,
     );
-    assert!(full.stderr.is_empty());
+    assert_eq!(full.code, 2);
+    let doc = json(&full.stdout);
+    assert_eq!(doc["decision"], "block");
+    assert_eq!(doc["reason"], "stop");
+    assert_eq!(String::from_utf8_lossy(&full.stderr), "stop\n");
+    // pre_verify: `decision: block` means "keep going"; every other exit stays 0.
+    let (code, out) = render(Harness::Hermes, Kind::Stop, &Verdict::Block("go on".into()));
+    assert_eq!(code, 0);
+    assert_eq!(
+        json(&out),
+        serde_json::json!({"decision": "block", "reason": "go on"})
+    );
+    // pre_llm_call: only context. A block there would veto the user's whole turn.
+    for kind in [Kind::Prompt, Kind::SessionStart] {
+        let (code, out) = render(Harness::Hermes, kind, &Verdict::Context("ctx".into()));
+        assert_eq!(code, 0);
+        assert_eq!(json(&out), serde_json::json!({"context": "ctx"}));
+        assert_eq!(
+            render(Harness::Hermes, kind, &Verdict::Block("no".into())),
+            (0, Vec::new()),
+            "a block must never veto a turn"
+        );
+    }
+    // Tool and stop events have no model-context channel in Hermes.
+    for kind in [Kind::PreTool, Kind::PostTool, Kind::Stop] {
+        assert_eq!(
+            render(Harness::Hermes, kind, &Verdict::Context("ctx".into())),
+            (0, Vec::new()),
+            "{kind:?}"
+        );
+    }
 }
 
 #[test]
@@ -405,6 +420,7 @@ fn event_is_a_plain_value() {
         tool_input: Value::Null,
         prompt: None,
         stop_active: true,
+        first_turn: false,
     };
     assert_eq!(e.clone(), e);
 }
@@ -448,7 +464,7 @@ fn flow_guard_block_reaches_the_host_output() {
     let (code, out) = run(Harness::Claude, Kind::PreTool, &payload);
     assert_eq!(code, 2);
     assert_eq!(json(&out)["decision"], "block");
-    // The same decision, spoken in Hermes.
+    // The same decision, spoken in Hermes (stdout JSON plus exit 2).
     let hermes = serde_json::json!({
         "hook_event_name": "pre_tool_call",
         "cwd": &proj,
@@ -457,7 +473,7 @@ fn flow_guard_block_reaches_the_host_output() {
     })
     .to_string();
     let (code, out) = run(Harness::Hermes, Kind::PreTool, hermes.as_bytes());
-    assert_eq!(code, 0);
+    assert_eq!(code, 2);
     assert_eq!(json(&out)["decision"], "block");
 }
 
@@ -515,12 +531,20 @@ fn stop_blocks_once_and_never_twice() {
     assert_eq!(json(&first.1)["decision"], "block");
     let again = run(Harness::Claude, Kind::Stop, &stop_payload(&proj, true));
     assert_eq!(again, (0, Vec::new()));
-    let hermes = serde_json::json!({
-        "hook_event_name": "on_session_end", "cwd": &proj, "stop_hook_active": true,
-    })
-    .to_string();
+    // Hermes: `pre_verify` carries the nudge count in `extra.attempt`; the first call (0)
+    // blocks, the re-fire after a nudge (1) never does.
+    let hermes = |attempt: u32| {
+        serde_json::json!({
+            "hook_event_name": "pre_verify", "cwd": &proj,
+            "extra": {"attempt": attempt, "coding": true, "changed_paths": ["src/a.rs"]},
+        })
+        .to_string()
+    };
+    let first = run(Harness::Hermes, Kind::Stop, hermes(0).as_bytes());
+    assert_eq!(first.0, 0, "{}", String::from_utf8_lossy(&first.1));
+    assert_eq!(json(&first.1)["decision"], "block");
     assert_eq!(
-        run(Harness::Hermes, Kind::Stop, hermes.as_bytes()),
+        run(Harness::Hermes, Kind::Stop, hermes(1).as_bytes()),
         (0, Vec::new())
     );
 }
@@ -638,7 +662,7 @@ fn cli_pre_tool_spec_guard_blocks_before_the_flow_guard_runs() {
     assert_eq!(code, 2, "{err}");
     assert!(err.contains("blocked: invoke Skill(spec)"), "{err}");
     assert_eq!(json(&out)["decision"], "block");
-    // The same decision for a host that blocks through stdout.
+    // The same decision for Hermes: stdout JSON plus exit 2.
     let hermes = serde_json::json!({
         "hook_event_name": "pre_tool_call",
         "cwd": &proj,
@@ -653,7 +677,7 @@ fn cli_pre_tool_spec_guard_blocks_before_the_flow_guard_runs() {
         &proj,
         &home.dir,
     );
-    assert_eq!(code, 0);
+    assert_eq!(code, 2);
     assert_eq!(json(&out)["decision"], "block");
 }
 
@@ -678,10 +702,15 @@ fn cli_session_start_injects_the_spec_router_in_a_spec_project() {
         .unwrap();
     assert!(text.contains("EXTREMELY_IMPORTANT"), "{text}");
     assert_eq!(doc["hookSpecificOutput"]["hookEventName"], "SessionStart");
-    let hermes =
-        serde_json::json!({"hook_event_name": "on_session_start", "cwd": &proj}).to_string();
+    // Hermes: the first turn's prompt hook carries the router (the session-start hook of
+    // Hermes carries the store's instructions, in its own hook so neither is spilled).
+    let hermes = serde_json::json!({
+        "hook_event_name": "pre_llm_call", "cwd": &proj,
+        "extra": {"is_first_turn": true, "user_message": "hi"},
+    })
+    .to_string();
     let (_, out, _) = vibe_hook(
-        &["hook", "session-start", "--host", "hermes"],
+        &["hook", "prompt", "--host", "hermes"],
         hermes.as_bytes(),
         &proj,
         &home.dir,
@@ -691,6 +720,18 @@ fn cli_session_start_injects_the_spec_router_in_a_spec_project() {
             .as_str()
             .unwrap()
             .contains("EXTREMELY_IMPORTANT")
+    );
+    let later = hermes.replace("true", "false");
+    let (_, out, _) = vibe_hook(
+        &["hook", "prompt", "--host", "hermes"],
+        later.as_bytes(),
+        &proj,
+        &home.dir,
+    );
+    assert!(
+        !String::from_utf8_lossy(&out).contains("EXTREMELY_IMPORTANT"),
+        "{}",
+        String::from_utf8_lossy(&out)
     );
 }
 
@@ -761,7 +802,11 @@ fn cli_prompt_injects_the_level_line_then_the_orders_once() {
     );
 
     // Hermes speaks the same content in its own shape.
-    let hermes = serde_json::json!({"hook_event_name": "pre_llm_call", "cwd": &proj}).to_string();
+    let hermes = serde_json::json!({
+        "hook_event_name": "pre_llm_call", "cwd": &proj,
+        "extra": {"user_message": "hi", "is_first_turn": false},
+    })
+    .to_string();
     let (code, out, _) = vibe_hook(
         &["hook", "prompt", "--host", "hermes"],
         hermes.as_bytes(),
@@ -826,4 +871,122 @@ fn cli_session_start_carries_the_doctrine_and_a_resume_only_a_staleness_line() {
     let text = additional_context(&out);
     assert!(text.starts_with("vibe flow: session resumed"), "{text}");
     assert!(!text.contains("working model"), "{text}");
+}
+
+// --- Hermes (payloads captured from `hermes hooks test`, hermes 0.23.4) ------------------------
+
+fn hermes_event(kind: Kind, raw: &str) -> Option<Event> {
+    parse(Harness::Hermes, kind, raw.as_bytes())
+}
+
+#[test]
+fn hermes_session_start_is_the_first_turn_of_pre_llm_call() {
+    let first = fixture(Harness::Hermes, "session-start");
+    let later = fixture(Harness::Hermes, "prompt");
+    let event = parse(Harness::Hermes, Kind::SessionStart, &first).unwrap();
+    assert_eq!(event.kind, Kind::SessionStart);
+    assert!(parse(Harness::Hermes, Kind::SessionStart, &later).is_none());
+    // The observers cannot inject context, so they are not wired.
+    let observer =
+        r#"{"hook_event_name":"on_session_start","cwd":"/w","extra":{"is_first_turn":true}}"#;
+    assert!(hermes_event(Kind::SessionStart, observer).is_none());
+    // The prompt hook fires on every turn, the first included.
+    assert!(parse(Harness::Hermes, Kind::Prompt, &first).is_some());
+    assert!(parse(Harness::Hermes, Kind::Prompt, &later).is_some());
+}
+
+#[test]
+fn hermes_stop_is_pre_verify_and_stays_active_after_the_first_nudge() {
+    let stop = fixture(Harness::Hermes, "stop");
+    let event = parse(Harness::Hermes, Kind::Stop, &stop).unwrap();
+    assert!(!event.stop_active);
+    let nudged = r#"{"hook_event_name":"pre_verify","cwd":"/w","extra":{"attempt":2}}"#;
+    assert!(hermes_event(Kind::Stop, nudged).unwrap().stop_active);
+    // `on_session_end` and `post_llm_call` are observers: their return value is ignored.
+    for name in ["on_session_end", "post_llm_call", "stop"] {
+        let raw = format!(r#"{{"hook_event_name":"{name}","cwd":"/w","extra":{{}}}}"#);
+        assert!(hermes_event(Kind::Stop, &raw).is_none(), "{name}");
+    }
+}
+
+#[test]
+fn hermes_tools_map_to_claudes_names_and_file_path() {
+    let pre = |tool: &str, input: &str| {
+        let raw = format!(
+            r#"{{"hook_event_name":"pre_tool_call","cwd":"/w","tool_name":"{tool}","tool_input":{input},"extra":{{}}}}"#
+        );
+        hermes_event(Kind::PreTool, &raw).unwrap()
+    };
+    let shell = pre("terminal", r#"{"command":"ls"}"#);
+    assert_eq!(shell.tool.as_deref(), Some("Bash"));
+    assert_eq!(shell.tool_input["command"], "ls");
+    let write = pre("write_file", r#"{"path":"/w/a.rs","content":"x"}"#);
+    assert_eq!(write.tool.as_deref(), Some("Write"));
+    assert_eq!(file_of(&write), Some("/w/a.rs"));
+    let replace = pre(
+        "patch",
+        r#"{"path":"/w/a.rs","old_string":"a","new_string":"b"}"#,
+    );
+    assert_eq!(replace.tool.as_deref(), Some("Edit"));
+    assert_eq!(file_of(&replace), Some("/w/a.rs"));
+    // The V4A mode has no `path`: the target is in the patch headers.
+    let v4a = pre(
+        "patch",
+        r#"{"mode":"patch","patch":"*** Begin Patch\n*** Update File: /w/b.rs\n@@\n-a\n+b\n*** End Patch"}"#,
+    );
+    assert_eq!(v4a.tool.as_deref(), Some("Edit"));
+    assert_eq!(file_of(&v4a), Some("/w/b.rs"));
+    assert_eq!(
+        pre("read_file", r#"{"path":"/w/a.rs"}"#).tool.as_deref(),
+        Some("read_file")
+    );
+}
+
+#[test]
+fn hermes_multi_file_patch_is_guarded_for_every_file() {
+    let (_home, proj) = project("engine-hermes-multipatch");
+    let state = proj.join(".agents/skills/vibe/state.json");
+    let patch = format!(
+        "*** Begin Patch\n*** Update File: {}\n@@\n-a\n+b\n*** Update File: {}\n@@\n-a\n+b\n*** End Patch",
+        proj.join("README.md").display(),
+        state.display()
+    );
+    let raw = serde_json::json!({
+        "hook_event_name": "pre_tool_call", "cwd": &proj, "tool_name": "patch",
+        "tool_input": {"mode": "patch", "patch": patch}, "extra": {},
+    })
+    .to_string();
+    let (code, out) = run(Harness::Hermes, Kind::PreTool, raw.as_bytes());
+    assert_eq!(code, 2, "{}", String::from_utf8_lossy(&out));
+    assert_eq!(json(&out)["decision"], "block");
+}
+
+#[test]
+fn hermes_first_turn_injects_the_store_instructions_once() {
+    let (home, proj) = project("engine-hermes-instructions");
+    home.write(
+        ".config/vibe/AGENTS.md",
+        "# Global rules\n\nUse the shared tools.\n",
+    );
+    let first = fixture(Harness::Hermes, "session-start");
+    let later = fixture(Harness::Hermes, "prompt");
+    let args = ["hook", "session-start", "--host", "hermes"];
+    let (code, out, err) = vibe_hook(&args, &first, &proj, &home.dir);
+    assert_eq!(code, 0, "{err}");
+    let context = json(&out)["context"].as_str().unwrap().to_string();
+    assert!(context.contains("Use the shared tools."), "{context}");
+    // Later turns send no session-start; the prompt hook never carries the instructions.
+    let (_, out, _) = vibe_hook(&args, &later, &proj, &home.dir);
+    assert!(out.is_empty(), "{}", String::from_utf8_lossy(&out));
+    let (_, out, _) = vibe_hook(
+        &["hook", "prompt", "--host", "hermes"],
+        &first,
+        &proj,
+        &home.dir,
+    );
+    assert!(
+        !String::from_utf8_lossy(&out).contains("Use the shared tools."),
+        "{}",
+        String::from_utf8_lossy(&out)
+    );
 }

@@ -981,11 +981,13 @@ fn install_all_flag_wires_every_host_dir() {
     for needle in [".claude", ".codex", ".factory", "opencode"] {
         assert!(out.text().contains(needle), "{needle}: {}", out.text());
     }
+    // Hermes is provisioned now: its hooks, hub and servers go into the profile's config.
     assert!(
-        out.text().contains("hermes: not yet provisioned"),
+        !out.text().contains("hermes: not yet provisioned"),
         "{}",
         out.text()
     );
+    assert!(out.text().contains(".hermes/config.yaml"), "{}", out.text());
     // OMP is provisioned now: its plugin goes in through the `omp` CLI.
     assert!(
         !out.text().contains("omp: not yet provisioned"),
@@ -1623,4 +1625,98 @@ fn add_succeeds_install_fails_leaves_a_record_and_retry_completes() {
         .filter(|c| c[..2] == ["marketplace", "remove"])
         .collect();
     assert_eq!(removes.len(), 1, "{removes:?}");
+}
+
+#[test]
+fn hermes_install_writes_every_section_once_and_uninstall_restores_the_file() {
+    let home = Home::with_store("hermes-cli");
+    common::fake_host(&home, "hermes");
+    let kit = toolkit(&home);
+    let original = "model: x\nskills:\n  creation_nudge_interval: 15\n";
+    home.write(".hermes/config.yaml", original);
+    let out = install(&home, &kit, &["--hermes"]);
+    assert_ok(&out);
+    let text = home.read(".hermes/config.yaml");
+    // The install and the store projection plan in one run: both sections, none lost.
+    for owner in ["hermes-hooks", "hermes-skills", "hermes-mcp"] {
+        assert_eq!(
+            text.matches(&format!("# vibe:{owner}:begin")).count(),
+            1,
+            "{owner}\n{text}"
+        );
+    }
+    assert!(text.contains("hook pre-tool --host hermes"), "{text}");
+    assert!(text.contains("\"off\":"), "{text}");
+    assert!(
+        out.text().lines().any(|l| l.contains("--accept-hooks")),
+        "{}",
+        out.text()
+    );
+    // Consent stays the user's.
+    assert!(!home.path(".hermes/shell-hooks-allowlist.json").exists());
+    // A second run changes nothing.
+    let again = install(&home, &kit, &["--hermes"]);
+    assert_ok(&again);
+    assert_eq!(home.read(".hermes/config.yaml"), text);
+    assert!(
+        !again.text().lines().any(|l| l.starts_with("wrote ")),
+        "{}",
+        again.text()
+    );
+    // Uninstall gives the user's file back byte for byte.
+    assert_ok(&home.vibe(&["uninstall"], &[]));
+    assert_eq!(home.read(".hermes/config.yaml"), original);
+}
+
+#[test]
+fn hermes_local_install_falls_back_to_the_global_config_with_a_note() {
+    let home = Home::with_store("hermes-cli-local");
+    common::fake_host(&home, "hermes");
+    let kit = toolkit(&home);
+    let repo = repo(&home);
+    let out = install(
+        &home,
+        &kit,
+        &["--hermes", "--local", repo.to_str().unwrap()],
+    );
+    assert_ok(&out);
+    assert!(
+        out.text()
+            .lines()
+            .any(|l| l.contains("hermes: no project scope")),
+        "{}",
+        out.text()
+    );
+    assert!(home.read(".hermes/config.yaml").contains("--host hermes"));
+    assert!(!repo.join(".hermes").exists());
+}
+
+#[test]
+fn hermes_needs_its_cli_like_the_other_hosts() {
+    let home = Home::with_store("hermes-cli-missing");
+    let kit = toolkit(&home);
+    // Named without the CLI: an error for that host, nothing written.
+    let named = install(&home, &kit, &["--hermes"]);
+    assert_eq!(named.code, 1, "{}\n{}", named.text(), named.stderr);
+    assert!(
+        named.text().contains("`hermes` CLI not found")
+            || named.stderr.contains("`hermes` CLI not found"),
+        "{}\n{}",
+        named.text(),
+        named.stderr
+    );
+    assert!(!home.path(".hermes/config.yaml").exists());
+    // Detected by its directory only: skipped with a note.
+    fs::create_dir_all(home.path(".hermes")).unwrap();
+    let auto = install(&home, &kit, &[]);
+    assert_ok(&auto);
+    assert!(
+        auto.text()
+            .lines()
+            .any(|l| l.starts_with("note skipped hermes")
+                || l.contains("hermes: `hermes` CLI not found")),
+        "{}",
+        auto.text()
+    );
+    assert!(!home.path(".hermes/config.yaml").exists());
 }

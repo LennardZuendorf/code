@@ -7,6 +7,10 @@
 //! - stop: the flow stop gate, then spec validation. A stop that already blocked once
 //!   (`stop_active`) never blocks again.
 //! - session-start: the store re-projection notice, the spec router, then the flow content.
+//!   Hermes has no global `AGENTS.md`: its session-start hook (the first `pre_llm_call` of a
+//!   session) carries the store's instructions alone, and the first turn's prompt hook
+//!   carries the spec router and the flow content. Hermes spills one hook's context above
+//!   10000 characters, so the two travel in separate hooks.
 //! - post-tool: spec validation.
 //! - prompt: the flow content.
 //!
@@ -24,7 +28,10 @@ use serde_json::Value;
 pub use event::{Event, Kind, parse};
 pub use render::{Rendered, Verdict, render, render_full};
 
-use crate::paths::Harness;
+use crate::paths::{Harness, Paths};
+
+/// The largest store `AGENTS.md` the hook injects; a bigger file is left out and named.
+const MAX_INSTRUCTIONS: u64 = 256 * 1024;
 
 /// An owner's answer: its verdict, plus the diagnostics it wrote to stderr.
 struct Owned {
@@ -151,6 +158,83 @@ fn flow_session_start(event: &Event, payload: &[u8]) -> Owned {
     flow_context(vibe_flow::hook::session_start(&flow_paths(event), payload))
 }
 
+/// The store's `AGENTS.md` as model-facing context: Hermes reads no global `AGENTS.md`, so the
+/// first turn of a session carries it. Read at hook time, so an edited store applies at once.
+/// Silent when the store has none, or when it cannot be read.
+fn store_instructions() -> Owned {
+    let pass = |diag: String| Owned {
+        verdict: Verdict::Pass,
+        diag,
+    };
+    let Ok(paths) = Paths::from_env(&vibe_core::dirs::Env::from_process()) else {
+        return pass(String::new());
+    };
+    let file = paths.store_agents();
+    let Ok(meta) = std::fs::metadata(&file) else {
+        return pass(String::new());
+    };
+    if !meta.is_file() {
+        return pass(String::new());
+    }
+    if meta.len() > MAX_INSTRUCTIONS {
+        return pass(format!(
+            "vibe hook: {} is larger than {MAX_INSTRUCTIONS} bytes \u{2014} not injected\n",
+            file.display()
+        ));
+    }
+    match std::fs::read_to_string(&file) {
+        Ok(text) if !text.trim().is_empty() => Owned {
+            verdict: Verdict::Context(format!(
+                "Global instructions (the vibe store's AGENTS.md):\n\n{}",
+                text.trim_end()
+            )),
+            diag: String::new(),
+        },
+        Ok(_) => pass(String::new()),
+        Err(e) => pass(format!(
+            "vibe hook: {}: {e} \u{2014} skipped\n",
+            file.display()
+        )),
+    }
+}
+
+/// The pre-tool owners for one event.
+fn pre_tool_owners(event: &Event, payload: &[u8]) -> (Verdict, String) {
+    chain(vec![
+        Box::new(|| spec(event, "guard", payload)),
+        Box::new(|| flow_owned(vibe_flow::hook::guard(&flow_paths(event), payload))),
+    ])
+}
+
+/// The pre-tool decision. A Hermes V4A `patch` can edit several files in one call, and the
+/// event carries one target: each file is judged on its own and any block wins.
+fn pre_tool(host: Harness, event: &Event, stdin: &[u8], payload: &[u8]) -> (Verdict, String) {
+    let files = if host == Harness::Hermes {
+        event::all_patched_paths(&event.tool_input)
+    } else {
+        Vec::new()
+    };
+    if files.len() < 2 {
+        return pre_tool_owners(event, payload);
+    }
+    let mut verdicts = Vec::new();
+    let mut diag = String::new();
+    for file in files {
+        let mut one = event.clone();
+        if let Value::Object(map) = &mut one.tool_input {
+            map.insert("file_path".into(), Value::String(file));
+        }
+        let (verdict, d) = pre_tool_owners(&one, &one.owner_payload(stdin));
+        diag.push_str(&d);
+        let blocked = matches!(verdict, Verdict::Block(_));
+        verdicts.push(verdict);
+        if blocked {
+            break;
+        }
+    }
+    (merge(verdicts), diag)
+}
+
 /// The store re-projection of `vibe hook session-start`: the notice line, when there is one.
 fn reprojection() -> (Option<String>, String) {
     match crate::cmd::hook::reprojection_notice() {
@@ -189,10 +273,7 @@ fn execute(host: Harness, kind: Kind, stdin: &[u8]) -> Rendered {
     let mut notice = None;
     let mut head = String::new();
     let (verdict, diag) = match kind {
-        Kind::PreTool => chain(vec![
-            Box::new(|| spec(&event, "guard", &payload)),
-            Box::new(|| flow_owned(vibe_flow::hook::guard(&flow_paths(&event), &payload))),
-        ]),
+        Kind::PreTool => pre_tool(host, &event, stdin, &payload),
         Kind::Stop if event.stop_active => {
             chain(vec![Box::new(|| spec(&event, "validate", &payload))])
         }
@@ -201,15 +282,24 @@ fn execute(host: Harness, kind: Kind, stdin: &[u8]) -> Rendered {
             Box::new(|| spec(&event, "validate", &payload)),
         ]),
         Kind::PostTool => chain(vec![Box::new(|| spec(&event, "validate", &payload))]),
+        Kind::Prompt if host == Harness::Hermes && event.first_turn => chain(vec![
+            Box::new(|| spec(&event, "session-start", &payload)),
+            Box::new(|| flow_session_start(&event, &payload)),
+            Box::new(|| flow_prompt(&event, &payload)),
+        ]),
         Kind::Prompt => chain(vec![Box::new(|| flow_prompt(&event, &payload))]),
         Kind::SessionStart => {
             let (line, diag) = reprojection();
             notice = line;
             head = diag;
-            chain(vec![
-                Box::new(|| spec(&event, "session-start", &payload)),
-                Box::new(|| flow_session_start(&event, &payload)),
-            ])
+            if host == Harness::Hermes {
+                chain(vec![Box::new(store_instructions)])
+            } else {
+                chain(vec![
+                    Box::new(|| spec(&event, "session-start", &payload)),
+                    Box::new(|| flow_session_start(&event, &payload)),
+                ])
+            }
         }
     };
     // A stop that already blocked once must not block again, or the turn never ends.

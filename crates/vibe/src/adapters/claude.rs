@@ -156,7 +156,7 @@ fn plan_mcp(ctx: &Ctx, desired: &[(String, Value)], mut p: Projection) -> Projec
 }
 
 fn mcp(ctx: &Ctx, h: Harness) -> Projection {
-    if ctx.mode != Mode::Sync {
+    if ctx.mode == Mode::Hook {
         return Projection::default();
     }
     let mut notes = Vec::new();

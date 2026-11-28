@@ -514,5 +514,6 @@ pub fn fake_all(home: &Home) -> PathBuf {
     fake_host(home, "codex");
     fake_host(home, "droid");
     fake_host(home, "omp");
+    fake_host(home, "hermes");
     fake_claude(home)
 }
