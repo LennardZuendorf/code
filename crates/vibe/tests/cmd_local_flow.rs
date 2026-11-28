@@ -346,3 +346,41 @@ fn flow_doctor_reads_the_embedded_data_in_a_bare_repo() {
     let (_, out, _) = vibe(&["flow", "doctor"], b"", &repo, &home.dir);
     assert!(out.contains("warn cursor "), "{out}");
 }
+
+#[test]
+fn doctor_local_warns_when_repo_side_flow_data_overrides_the_binarys() {
+    let (home, kit, repo) = bare("local-flow-override");
+    install_local(&home, &kit, &repo);
+    let (_, doc) = doctor_local(&home, &repo);
+    assert!(
+        !finding_names(&doc).contains(&"flow-data-overrides-embedded".to_string()),
+        "{doc}"
+    );
+    // A complete, working copy left behind by an older install: a warning, not a failure.
+    let flow = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    let data = repo.join(".agents/skills/vibe");
+    for rel in [
+        "state-machine.json",
+        "content/policy.json",
+        "scripts/detect-context.sh",
+    ] {
+        fs::create_dir_all(data.join(rel).parent().unwrap()).unwrap();
+        fs::copy(flow.join(rel), data.join(rel)).unwrap();
+    }
+    let (code, doc) = doctor_local(&home, &repo);
+    assert_eq!(code, 0, "{doc}");
+    let finding = doc["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == "flow-data-overrides-embedded")
+        .unwrap_or_else(|| panic!("no override finding: {doc}"));
+    assert_eq!(finding["severity"], "warning");
+    let message = finding["message"].as_str().unwrap();
+    assert!(
+        message.contains("repo-side flow data at")
+            && message.contains(".agents/skills/vibe")
+            && message.contains("overrides the binary's"),
+        "{message}"
+    );
+}

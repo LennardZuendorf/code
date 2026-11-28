@@ -91,7 +91,7 @@ What each host gets:
 | OpenCode, OMP | a `vibe.ts` hook shim that calls `vibe hook` |
 | Hermes | config-only: hooks and skills in `config.yaml` |
 
-Choose one scope per host: Droid refuses a project install of a plugin already installed at user scope, so run `vibe uninstall --droid` before `vibe install --droid --local` (or the reverse).
+Choose one scope per host: Droid refuses a project install of a plugin already installed at user scope, so run `vibe uninstall --droid` before `vibe install --droid --local` (or the reverse). Codex has no project scope: `vibe install --codex --local` installs the plugin at user scope and writes only the project config block, so `vibe uninstall --codex --local` removes the block and leaves the plugin; run `vibe uninstall --codex` to remove it.
 
 Every hook is `"<absolute vibe path>" hook <event> --host <id>`; rerun `vibe install`
 after moving the binary. `vibe doctor [hosts] [--local]` checks the wiring and names
@@ -113,6 +113,7 @@ repo with a legacy `.vibe/install-manifest.json` removes the wiring that manifes
 owns (the `.claude/hooks/*` scripts, their `settings.json` entries and the copied
 `.agents/skills/*`) and installs the new way. The flow cursor and `docs/spec/` are
 never touched. The old `./install.sh <repo> [--only|--platform|--uninstall]` flags are gone.
+Flow data left in the repo (`.agents/skills/vibe` or `.agents/flow`) overrides the data embedded in the binary, so a stale copy keeps old policy: `vibe doctor --local` warns about it; delete the directory to use the binary's data.
 
 From a clone, for development:
 

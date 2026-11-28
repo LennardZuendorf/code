@@ -457,6 +457,10 @@ pub fn plan_uninstall_project(ctx: &Ctx, h: Harness, repo: &Path, key: &str) -> 
         p.merge(shared::drop_empty_created(ctx, removal, |bytes| {
             String::from_utf8_lossy(bytes).trim().is_empty()
         }));
+        p.notes.push(Note::Info(format!(
+            "{}: the user-scope plugin stays installed (Codex has no project scope); remove it with `vibe uninstall --codex`",
+            h.id()
+        )));
         return p;
     }
     let Some(action) = ctx.state.owned.plugin_actions.get(key) else {

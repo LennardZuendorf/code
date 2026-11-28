@@ -202,6 +202,16 @@ pub fn doctor(paths: &Paths, opts: &DoctorOpts, out: &mut dyn Write, _err: &mut 
             &vibe_flow::paths::Process,
         )
         .with_embedded(crate::payload::flow_embedding());
+        if flow.data_dir().is_dir() {
+            findings.push(general(
+                "flow-data-overrides-embedded",
+                Severity::Warning,
+                format!(
+                    "repo-side flow data at {} overrides the binary's; delete it or re-run migration",
+                    flow.data_dir().display()
+                ),
+            ));
+        }
         if let Some(why) = vibe_flow::doctor::data_problem(&flow) {
             findings.push(general(
                 "flow-data-unresolved",

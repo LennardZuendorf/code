@@ -824,6 +824,26 @@ fn claude_and_codex_pointer_round_trips() {
 }
 
 #[test]
+fn codex_local_uninstall_names_the_user_scope_plugin_that_stays() {
+    let (home, kit, repo) = setup("codex-local-note");
+    assert_ok(&local(&home, &kit, &repo, &["--codex"]));
+    let out = uninstall_local(&home, &repo, &[]);
+    assert_ok(&out);
+    let note = out
+        .text()
+        .lines()
+        .find(|l| l.starts_with("note codex:") && l.contains("user-scope plugin"))
+        .unwrap_or_else(|| panic!("no codex user-scope note:\n{}", out.text()))
+        .to_string();
+    assert!(note.contains("`vibe uninstall --codex`"), "{note}");
+    // A claude local uninstall has no such note.
+    let (home, kit, repo) = setup("claude-local-nonote");
+    assert_ok(&local(&home, &kit, &repo, &["--claude"]));
+    let out = uninstall_local(&home, &repo, &[]);
+    assert!(!out.text().contains("user-scope plugin"), "{}", out.text());
+}
+
+#[test]
 fn gitignore_lines_match_whole_lines_only() {
     let (home, kit, repo) = setup("gitignore-exact");
     let user = "# .vibe/last-inject\n.vibe/run/cache\n  .vibe/spec-session\ntarget/\n";
