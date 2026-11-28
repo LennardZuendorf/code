@@ -29,7 +29,7 @@ fn instruction_file(paths: &Paths, h: Harness) -> Option<(PathBuf, &'static str)
         Harness::Claude => Some((paths.claude_dir.join("CLAUDE.md"), "claude:instructions")),
         Harness::Codex => Some((paths.codex_dir.join("AGENTS.md"), "codex:instructions")),
         Harness::Droid => Some((paths.factory_dir.join("AGENTS.md"), "droid:instructions")),
-        Harness::Opencode => None,
+        Harness::Opencode | Harness::Hermes | Harness::Omp => None,
     }
 }
 
@@ -38,7 +38,7 @@ fn hooks_file(paths: &Paths, h: Harness) -> Option<PathBuf> {
         Harness::Claude => Some(paths.claude_dir.join("settings.json")),
         Harness::Codex => Some(paths.codex_dir.join("hooks.json")),
         Harness::Droid => Some(paths.factory_dir.join("hooks.json")),
-        Harness::Opencode => None,
+        Harness::Opencode | Harness::Hermes | Harness::Omp => None,
     }
 }
 
@@ -75,7 +75,7 @@ fn mcp_state(paths: &Paths, state: &State, h: Harness) -> &'static str {
                 "ok"
             }
         }
-        Harness::Opencode => "n/a",
+        Harness::Opencode | Harness::Hermes | Harness::Omp => "n/a",
         Harness::Codex => {
             let recorded = state.targets.get("codex:mcp");
             let text = fs::read_to_string(paths.codex_dir.join("config.toml")).ok();

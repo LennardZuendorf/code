@@ -9,7 +9,7 @@ pub mod skills;
 use std::path::{Path, PathBuf};
 
 use crate::paths::{Harness, Paths};
-use crate::plan::Projection;
+use crate::plan::{Note, Projection};
 use crate::state::State;
 use crate::store::Store;
 
@@ -46,7 +46,20 @@ pub fn config_dir(paths: &Paths, h: Harness) -> &Path {
         Harness::Codex => &paths.codex_dir,
         Harness::Opencode => &paths.opencode_dir,
         Harness::Droid => &paths.factory_dir,
+        Harness::Hermes => &paths.hermes_dir,
+        Harness::Omp => &paths.omp_dir,
     }
+}
+
+/// Hermes and OMP have no adapter yet: planning is empty, and a `vibe sync` or `vibe install`
+/// says so.
+fn unprovisioned(ctx: &Ctx, h: Harness) -> Projection {
+    let mut p = Projection::default();
+    if ctx.mode == Mode::Sync {
+        p.notes
+            .push(Note::Info(format!("{}: not yet provisioned", h.id())));
+    }
+    p
 }
 
 /// The harnesses to project into: not switched off in `store.json`, in `filter` when given,
@@ -72,6 +85,7 @@ pub fn project(ctx: &Ctx, h: Harness) -> Projection {
         Harness::Codex => codex::project(ctx, h),
         Harness::Opencode => opencode::project(ctx, h),
         Harness::Droid => factory::project(ctx, h),
+        Harness::Hermes | Harness::Omp => unprovisioned(ctx, h),
     }
 }
 
@@ -109,6 +123,7 @@ pub fn plan_hook_install(ctx: &Ctx, h: Harness) -> Projection {
         Harness::Codex => codex::plan_hook_install(ctx, h),
         Harness::Opencode => opencode::plan_hook_install(ctx, h),
         Harness::Droid => factory::plan_hook_install(ctx, h),
+        Harness::Hermes | Harness::Omp => unprovisioned(ctx, h),
     }
 }
 
@@ -119,5 +134,6 @@ pub fn plan_uninstall(ctx: &Ctx, h: Harness) -> Projection {
         Harness::Codex => codex::plan_uninstall(ctx, h),
         Harness::Opencode => opencode::plan_uninstall(ctx, h),
         Harness::Droid => factory::plan_uninstall(ctx, h),
+        Harness::Hermes | Harness::Omp => Projection::default(),
     }
 }

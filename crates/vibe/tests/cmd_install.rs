@@ -729,3 +729,220 @@ fn install_preserves_linked_harness_root_and_internal_parent_links() {
     );
     assert!(is_link(&home, ".config/opencode"));
 }
+
+mod hosts {
+    use std::path::Path;
+
+    use vibe::cmd::install::{HostSel, Scope, check_cli, resolve_hosts, resolve_scope};
+    use vibe::paths::{Harness, Paths};
+    use vibe::plan::Note;
+    use vibe_core::dirs::Env;
+
+    use super::*;
+
+    fn paths(home: &Home) -> Paths {
+        let env = Env::new(
+            [("HOME".to_string(), home.dir.to_string_lossy().into_owned())],
+            false,
+        );
+        Paths::from_env(&env).unwrap()
+    }
+
+    fn cli(present: &'static [&'static str]) -> impl Fn(&str) -> bool {
+        move |name| present.contains(&name)
+    }
+
+    #[test]
+    fn resolve_hosts_autodetects_when_no_flag() {
+        let home = Home::new("hosts-auto");
+        fs::create_dir_all(home.path(".hermes")).unwrap();
+        let sel = resolve_hosts(&paths(&home), &[], false, &cli(&["claude"]));
+        assert_eq!(
+            sel,
+            HostSel {
+                hosts: vec![Harness::Claude, Harness::Hermes],
+                explicit: false
+            }
+        );
+        let none = resolve_hosts(&paths(&Home::new("hosts-none")), &[], false, &cli(&[]));
+        assert!(none.hosts.is_empty());
+        assert!(!none.explicit);
+    }
+
+    #[test]
+    fn resolve_hosts_honours_hermes_home_and_omp_dir() {
+        let home = Home::new("hosts-dirs");
+        let env = Env::new(
+            [
+                ("HOME".to_string(), home.dir.to_string_lossy().into_owned()),
+                (
+                    "HERMES_HOME".to_string(),
+                    home.path("custom-hermes").to_string_lossy().into_owned(),
+                ),
+            ],
+            false,
+        );
+        let p = Paths::from_env(&env).unwrap();
+        fs::create_dir_all(home.path("custom-hermes")).unwrap();
+        fs::create_dir_all(home.path(".omp/agent")).unwrap();
+        assert_eq!(p.hermes_dir, home.path("custom-hermes"));
+        assert_eq!(p.omp_dir, home.path(".omp/agent"));
+        let sel = resolve_hosts(&p, &[], false, &cli(&[]));
+        assert_eq!(sel.hosts, vec![Harness::Hermes, Harness::Omp]);
+    }
+
+    #[test]
+    fn resolve_hosts_flags_are_explicit_and_deduplicated_in_canonical_order() {
+        let home = Home::new("hosts-flags");
+        let sel = resolve_hosts(
+            &paths(&home),
+            &[Harness::Omp, Harness::Claude, Harness::Omp],
+            false,
+            &cli(&[]),
+        );
+        assert_eq!(sel.hosts, vec![Harness::Claude, Harness::Omp]);
+        assert!(sel.explicit);
+    }
+
+    #[test]
+    fn resolve_hosts_all_selects_every_host_without_forcing() {
+        let home = Home::new("hosts-all");
+        let sel = resolve_hosts(&paths(&home), &[], true, &cli(&[]));
+        assert_eq!(sel.hosts, Harness::ALL.to_vec());
+        assert!(!sel.explicit);
+    }
+
+    #[test]
+    fn resolve_hosts_named_host_without_cli_is_explicit_error() {
+        let home = Home::new("hosts-explicit");
+        let p = paths(&home);
+        let sel = resolve_hosts(
+            &p,
+            &[Harness::Omp, Harness::Claude],
+            false,
+            &cli(&["claude"]),
+        );
+        assert!(sel.explicit);
+        let check = check_cli(&sel, &cli(&["claude"]));
+        assert_eq!(check.ready, vec![Harness::Claude]);
+        assert_eq!(check.errors.len(), 1, "{:?}", check.errors);
+        assert!(check.errors[0].contains("omp"), "{:?}", check.errors);
+        assert!(check.notes.is_empty());
+    }
+
+    #[test]
+    fn auto_detected_host_without_cli_is_skipped_with_a_note() {
+        let home = Home::new("hosts-skip");
+        fs::create_dir_all(home.path(".hermes")).unwrap();
+        let p = paths(&home);
+        let sel = resolve_hosts(&p, &[], false, &cli(&[]));
+        assert_eq!(sel.hosts, vec![Harness::Hermes]);
+        let check = check_cli(&sel, &cli(&[]));
+        assert!(check.ready.is_empty());
+        assert!(check.errors.is_empty());
+        match check.notes.as_slice() {
+            [Note::Skipped(text)] => assert!(text.contains("hermes"), "{text}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn scope_local_defaults_to_the_git_root_of_cwd() {
+        let home = Home::new("scope-root");
+        fs::create_dir_all(home.path("repo/.git")).unwrap();
+        fs::create_dir_all(home.path("repo/a/b")).unwrap();
+        let cwd = home.path("repo/a/b");
+        assert_eq!(
+            resolve_scope(Some(None), &cwd).unwrap(),
+            Scope::Local(home.path("repo"))
+        );
+        assert_eq!(resolve_scope(None, &cwd).unwrap(), Scope::Global);
+    }
+
+    #[test]
+    fn scope_local_dir_is_taken_as_given_and_made_absolute() {
+        let home = Home::new("scope-dir");
+        let cwd = home.path("here");
+        fs::create_dir_all(&cwd).unwrap();
+        let abs = home.path("elsewhere");
+        assert_eq!(
+            resolve_scope(Some(Some(abs.as_path())), &cwd).unwrap(),
+            Scope::Local(abs)
+        );
+        assert_eq!(
+            resolve_scope(Some(Some(Path::new("rel"))), &cwd).unwrap(),
+            Scope::Local(cwd.join("rel"))
+        );
+    }
+
+    #[test]
+    fn scope_local_without_a_git_root_is_an_error() {
+        let home = Home::new("scope-nogit");
+        // The temp dir may itself sit inside a repository; only assert when it does not.
+        let cwd = home.path("plain");
+        fs::create_dir_all(&cwd).unwrap();
+        let inside_repo = cwd.ancestors().any(|a| a.join(".git").exists());
+        if !inside_repo {
+            assert!(resolve_scope(Some(None), &cwd).is_err());
+        }
+    }
+}
+
+#[test]
+fn harness_flag_alias_still_parses() {
+    let home = Home::with_store("install-alias");
+    common::fake_claude(&home);
+    for dir in [".claude", ".codex", ".factory", ".config/opencode"] {
+        fs::create_dir_all(home.path(dir)).unwrap();
+    }
+    let kit = toolkit(&home);
+    let alias = install(&home, &kit, &["--harness", "claude,codex", "--dry-run"]);
+    assert_ok(&alias);
+    let flags = install(&home, &kit, &["--claude", "--codex", "--dry-run"]);
+    assert_ok(&flags);
+    assert_eq!(alias.text(), flags.text());
+    assert!(alias.text().contains(".codex"), "{}", alias.text());
+    assert!(!alias.text().contains(".factory"), "{}", alias.text());
+    assert!(!alias.text().contains("opencode"), "{}", alias.text());
+}
+
+#[test]
+fn install_all_flag_wires_every_host_dir() {
+    let home = Home::with_store("install-all-flag");
+    common::fake_claude(&home);
+    let kit = toolkit(&home);
+    let out = install(&home, &kit, &["--all", "--dry-run"]);
+    assert_ok(&out);
+    for needle in [".claude", ".codex", ".factory", "opencode"] {
+        assert!(out.text().contains(needle), "{needle}: {}", out.text());
+    }
+    assert!(
+        out.text().contains("hermes: not yet provisioned"),
+        "{}",
+        out.text()
+    );
+    assert!(
+        out.text().contains("omp: not yet provisioned"),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn install_local_scope_is_refused_until_provisioned() {
+    let home = Home::with_store("install-local");
+    let kit = toolkit(&home);
+    fs::create_dir_all(home.path(".git")).unwrap();
+    let out = install(&home, &kit, &["--local", "--dry-run"]);
+    assert_eq!(out.code, 2, "{}\n{}", out.text(), out.stderr);
+    assert!(out.stderr.contains("--local"), "{}", out.stderr);
+}
+
+#[test]
+fn uninstall_and_doctor_refuse_host_and_scope_flags_for_now() {
+    let home = Home::new("host-flags-refused");
+    for args in [["uninstall", "--omp"], ["doctor", "--local"]] {
+        let out = home.vibe(&args, &[]);
+        assert_eq!(out.code, 2, "{args:?}: {}", out.stderr);
+    }
+}

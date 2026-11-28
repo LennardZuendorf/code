@@ -110,7 +110,7 @@ fn notice(line: &str, harness: Option<Harness>) -> String {
             o.insert("systemMessage", Value::str(line));
             json::to_compact(&Value::Object(o))
         }
-        Some(Harness::Opencode) | None => line.to_string(),
+        Some(Harness::Opencode | Harness::Hermes | Harness::Omp) | None => line.to_string(),
     }
 }
 

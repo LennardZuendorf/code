@@ -4,9 +4,10 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
-use vibe::cmd;
-use vibe::paths::{Harness, Paths};
+use clap::{Args, Parser, Subcommand};
+use vibe::cmd::doctor::find_on_path;
+use vibe::cmd::{self, install};
+use vibe::paths::{Harness, Paths, Scope};
 use vibe::store::{import, init};
 use vibe_core::dirs::Env;
 use vibe_core::exit;
@@ -45,9 +46,10 @@ enum Command {
     },
     /// Wire vibe into the harnesses.
     Install {
-        /// Harnesses to install into, comma separated; forces undetected ones too.
-        #[arg(long, value_delimiter = ',')]
-        harness: Vec<String>,
+        #[command(flatten)]
+        hosts: HostArgs,
+        #[command(flatten)]
+        scope: ScopeArgs,
         /// Directory holding vibe's own skills.
         #[arg(long, value_name = "DIR")]
         toolkit: Option<PathBuf>,
@@ -57,18 +59,94 @@ enum Command {
     },
     /// Remove everything vibe created.
     Uninstall {
+        #[command(flatten)]
+        hosts: HostArgs,
+        #[command(flatten)]
+        scope: ScopeArgs,
         /// Show the plan without writing.
         #[arg(long)]
         dry_run: bool,
     },
     /// Check the wiring.
-    Doctor,
+    Doctor {
+        #[command(flatten)]
+        hosts: HostArgs,
+        #[command(flatten)]
+        scope: ScopeArgs,
+    },
     /// The spec tool.
     Spec {
         /// Arguments passed to the spec tool.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+}
+
+/// The host selection flags shared by `install`, `uninstall` and `doctor`.
+#[derive(Args, Default)]
+struct HostArgs {
+    /// Claude Code.
+    #[arg(long)]
+    claude: bool,
+    /// Codex CLI.
+    #[arg(long)]
+    codex: bool,
+    /// Factory Droid.
+    #[arg(long)]
+    droid: bool,
+    /// OpenCode.
+    #[arg(long)]
+    opencode: bool,
+    /// Hermes Agent.
+    #[arg(long)]
+    hermes: bool,
+    /// OMP (oh-my-pi).
+    #[arg(long)]
+    omp: bool,
+    /// Every host; without a host flag, only the detected ones.
+    #[arg(
+        long,
+        conflicts_with_all = ["claude", "codex", "droid", "opencode", "hermes", "omp", "harness"]
+    )]
+    all: bool,
+    /// Alias for the host flags: ids, comma separated.
+    #[arg(long, value_delimiter = ',', hide = true)]
+    harness: Vec<String>,
+}
+
+impl HostArgs {
+    /// The hosts the flags name, in flag order; empty when none was named.
+    fn named(&self) -> Result<Vec<Harness>, String> {
+        let mut hosts = parse_harnesses(&self.harness)?.unwrap_or_default();
+        let flags = [
+            (self.claude, Harness::Claude),
+            (self.codex, Harness::Codex),
+            (self.droid, Harness::Droid),
+            (self.opencode, Harness::Opencode),
+            (self.hermes, Harness::Hermes),
+            (self.omp, Harness::Omp),
+        ];
+        hosts.extend(flags.into_iter().filter(|(on, _)| *on).map(|(_, h)| h));
+        Ok(hosts)
+    }
+}
+
+/// The scope flags shared by `install`, `uninstall` and `doctor`.
+#[derive(Args, Default)]
+struct ScopeArgs {
+    /// Act on the user's own configuration (the default).
+    #[arg(long, conflicts_with = "local")]
+    global: bool,
+    /// Act on one repository; DIR defaults to the git root of the current directory.
+    #[arg(long, value_name = "DIR", num_args = 0..=1)]
+    local: Option<Option<PathBuf>>,
+}
+
+impl ScopeArgs {
+    fn resolve(&self) -> Result<Scope, String> {
+        let cwd = std::env::current_dir().map_err(|e| format!("current directory: {e}"))?;
+        install::resolve_scope(self.local.as_ref().map(|d| d.as_deref()), &cwd)
+    }
 }
 
 #[derive(Subcommand)]
@@ -195,19 +273,33 @@ fn sync_command(harness: &[String], dry_run: bool, json: bool) -> ExitCode {
     ))
 }
 
-fn install_command(harness: &[String], toolkit: Option<PathBuf>, dry_run: bool) -> ExitCode {
-    let harnesses = match parse_harnesses(harness) {
+fn install_command(
+    hosts: &HostArgs,
+    scope: &ScopeArgs,
+    toolkit: Option<PathBuf>,
+    dry_run: bool,
+) -> ExitCode {
+    let named = match hosts.named() {
         Ok(h) => h,
         Err(e) => return usage(&e),
     };
-    let paths = match Paths::from_env(&Env::from_process()) {
+    let scope = match scope.resolve() {
+        Ok(s) => s,
+        Err(e) => return usage(&e),
+    };
+    let env = Env::from_process();
+    let paths = match Paths::from_env(&env) {
         Ok(p) => p,
         Err(e) => return refuse(&e.to_string()),
     };
+    let sel = install::resolve_hosts(&paths, &named, hosts.all, &|name| {
+        find_on_path(name, env.var("PATH")).is_some()
+    });
     let opts = cmd::install::InstallOpts {
-        harnesses,
+        harnesses: (!named.is_empty() || hosts.all).then_some(sel.hosts),
         toolkit,
         dry_run,
+        scope,
     };
     code(cmd::install::install(
         &paths,
@@ -218,7 +310,17 @@ fn install_command(harness: &[String], toolkit: Option<PathBuf>, dry_run: bool) 
     ))
 }
 
-fn uninstall_command(dry_run: bool) -> ExitCode {
+/// `uninstall` and `doctor` act on every host and the global scope only, for now.
+fn refuse_selection(hosts: &HostArgs, scope: &ScopeArgs) -> Option<ExitCode> {
+    let named = hosts.named().map_or(true, |h| !h.is_empty());
+    (named || hosts.all || scope.local.is_some())
+        .then(|| usage("host and --local flags are not supported here yet"))
+}
+
+fn uninstall_command(hosts: &HostArgs, scope: &ScopeArgs, dry_run: bool) -> ExitCode {
+    if let Some(refused) = refuse_selection(hosts, scope) {
+        return refused;
+    }
     let paths = match Paths::from_env(&Env::from_process()) {
         Ok(p) => p,
         Err(e) => return refuse(&e.to_string()),
@@ -232,7 +334,10 @@ fn uninstall_command(dry_run: bool) -> ExitCode {
     ))
 }
 
-fn doctor_command() -> ExitCode {
+fn doctor_command(hosts: &HostArgs, scope: &ScopeArgs) -> ExitCode {
+    if let Some(refused) = refuse_selection(hosts, scope) {
+        return refused;
+    }
     let paths = match Paths::from_env(&Env::from_process()) {
         Ok(p) => p,
         Err(e) => return refuse(&e.to_string()),
@@ -266,12 +371,17 @@ fn main() -> ExitCode {
             &mut io::stderr(),
         )),
         Command::Install {
-            harness,
+            hosts,
+            scope,
             toolkit,
             dry_run,
-        } => install_command(&harness, toolkit, dry_run),
-        Command::Uninstall { dry_run } => uninstall_command(dry_run),
-        Command::Doctor => doctor_command(),
+        } => install_command(&hosts, &scope, toolkit, dry_run),
+        Command::Uninstall {
+            hosts,
+            scope,
+            dry_run,
+        } => uninstall_command(&hosts, &scope, dry_run),
+        Command::Doctor { hosts, scope } => doctor_command(&hosts, &scope),
         Command::Spec { args } => {
             let args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
             code(cmd::spec::spec(&args))

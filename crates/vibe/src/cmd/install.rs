@@ -5,12 +5,14 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use vibe_core::dirs::Env;
+use vibe_core::exit;
 use vibe_core::json::{self, Object, Value};
 
 use super::common::{self, Loaded};
 use super::doctor::find_on_path;
 use crate::adapters::{self, Ctx, Mode, enabled_harnesses};
 use crate::exec::{self, Outcome};
+pub use crate::paths::Scope;
 use crate::paths::{Harness, Paths};
 use crate::plan::{Note, OwnedEdit, PlanItem, Projection, json_file_item};
 use crate::state::State;
@@ -27,6 +29,100 @@ pub struct InstallOpts {
     pub toolkit: Option<PathBuf>,
     /// Show the plan without writing.
     pub dry_run: bool,
+    /// Where the wiring goes; only [`Scope::Global`] is provisioned so far.
+    pub scope: Scope,
+}
+
+/// The hosts `vibe install` acts on, and whether the user named them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostSel {
+    /// The selected hosts, in canonical order, without duplicates.
+    pub hosts: Vec<Harness>,
+    /// True when host flags named them: a missing CLI is then an error, not a skip.
+    pub explicit: bool,
+}
+
+/// Picks the hosts: the named `flags`; else every host with `--all`; else the detected ones
+/// (CLI on `PATH` or configuration directory present). `--all` is not `explicit`, so a host
+/// without its CLI is skipped with a note, see [`check_cli`].
+pub fn resolve_hosts(
+    paths: &Paths,
+    flags: &[Harness],
+    all: bool,
+    which: &dyn Fn(&str) -> bool,
+) -> HostSel {
+    let pick = |keep: &dyn Fn(Harness) -> bool| -> Vec<Harness> {
+        Harness::ALL.into_iter().filter(|h| keep(*h)).collect()
+    };
+    if !flags.is_empty() {
+        return HostSel {
+            hosts: pick(&|h| flags.contains(&h)),
+            explicit: true,
+        };
+    }
+    if all {
+        return HostSel {
+            hosts: Harness::ALL.to_vec(),
+            explicit: false,
+        };
+    }
+    HostSel {
+        hosts: pick(&|h| which(h.id()) || adapters::config_dir(paths, h).is_dir()),
+        explicit: false,
+    }
+}
+
+/// The selected hosts split by whether their CLI is on `PATH`.
+#[derive(Debug, Default)]
+pub struct CliCheck {
+    /// Hosts whose CLI was found.
+    pub ready: Vec<Harness>,
+    /// One skip note per auto-selected host without its CLI.
+    pub notes: Vec<Note>,
+    /// One error per explicitly named host without its CLI.
+    pub errors: Vec<String>,
+}
+
+/// Checks the CLI of each selected host.
+pub fn check_cli(sel: &HostSel, which: &dyn Fn(&str) -> bool) -> CliCheck {
+    let mut check = CliCheck::default();
+    for h in &sel.hosts {
+        if which(h.id()) {
+            check.ready.push(*h);
+        } else if sel.explicit {
+            check
+                .errors
+                .push(format!("{id}: `{id}` CLI not found on PATH", id = h.id()));
+        } else {
+            check.notes.push(Note::Skipped(format!(
+                "{id}: `{id}` CLI not found on PATH",
+                id = h.id()
+            )));
+        }
+    }
+    check
+}
+
+/// The nearest ancestor of `from` (itself included) holding a `.git` entry.
+fn git_root(from: &Path) -> Option<PathBuf> {
+    from.ancestors()
+        .find(|a| a.join(".git").exists())
+        .map(Path::to_path_buf)
+}
+
+/// Resolves `--global` / `--local [DIR]`: `None` is global; `Some(None)` is the git root of
+/// `cwd`; `Some(Some(dir))` is `dir`, made absolute against `cwd`.
+pub fn resolve_scope(local: Option<Option<&Path>>, cwd: &Path) -> Result<Scope, String> {
+    match local {
+        None => Ok(Scope::Global),
+        Some(Some(dir)) => Ok(Scope::Local(cwd.join(dir))),
+        Some(None) => git_root(cwd).map(Scope::Local).ok_or_else(|| {
+            format!(
+                "--local: no git repository above {}; pass --local DIR",
+                cwd.display()
+            )
+        }),
+    }
 }
 
 const TOOLKIT_SKILLS: [&str; 3] = ["spec", "vibe", "using-spec"];
@@ -146,13 +242,10 @@ fn record_created_dirs(proj: &mut Projection) {
 /// The harnesses `install` wires by default: the configuration directory exists or the CLI
 /// (named like the harness id) is on `PATH`.
 fn detect(paths: &Paths, env: &Env) -> Vec<Harness> {
-    Harness::ALL
-        .into_iter()
-        .filter(|h| {
-            adapters::config_dir(paths, *h).is_dir()
-                || find_on_path(h.id(), env.var("PATH")).is_some()
-        })
-        .collect()
+    resolve_hosts(paths, &[], false, &|name| {
+        find_on_path(name, env.var("PATH")).is_some()
+    })
+    .hosts
 }
 
 struct Planned {
@@ -349,6 +442,14 @@ pub fn install(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
+    if let Scope::Local(dir) = &opts.scope {
+        let _ = writeln!(
+            err,
+            "vibe: --local {} is not provisioned yet; only --global works",
+            dir.display()
+        );
+        return exit::USAGE;
+    }
     let work = || run(paths, &opts, claude_bin);
     let result = if opts.dry_run {
         Ok(Some(work()))

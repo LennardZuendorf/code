@@ -142,3 +142,48 @@ fn default_path_reaches_the_fake_and_not_the_real_path() {
         .unwrap();
     assert!(!none.status.success(), "a real claude is on /usr/bin:/bin");
 }
+
+#[test]
+fn install_help_lists_host_flags_and_scope() {
+    let home = Home::new("install-help");
+    let out = home.vibe(&["install", "--help"], &[]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let text = out.text();
+    for flag in [
+        "--claude",
+        "--codex",
+        "--droid",
+        "--opencode",
+        "--hermes",
+        "--omp",
+        "--all",
+        "--global",
+        "--local",
+    ] {
+        assert!(text.contains(flag), "`{flag}` missing from help:\n{text}");
+    }
+    assert!(
+        !text.contains("--harness"),
+        "alias must stay hidden:\n{text}"
+    );
+}
+
+#[test]
+fn uninstall_and_doctor_help_list_host_and_scope_flags() {
+    let home = Home::new("host-help");
+    for cmd in ["uninstall", "doctor"] {
+        let out = home.vibe(&[cmd, "--help"], &[]);
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        let text = out.text();
+        for flag in ["--claude", "--omp", "--all", "--local"] {
+            assert!(text.contains(flag), "`{flag}` missing from {cmd}:\n{text}");
+        }
+    }
+}
+
+#[test]
+fn global_and_local_conflict_exit_2() {
+    let home = Home::new("scope-conflict");
+    let out = home.vibe(&["install", "--global", "--local", "--dry-run"], &[]);
+    assert_eq!(out.code, 2, "{}", out.stderr);
+}
