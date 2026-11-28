@@ -312,3 +312,37 @@ fn a_warn_only_verdict_reaches_the_next_prompt_in_embedded_mode() {
     );
     assert!(!out.contains("vibe-warn:"), "{out}");
 }
+
+#[test]
+fn flow_doctor_reads_the_embedded_data_in_a_bare_repo() {
+    let (home, kit, repo) = bare("local-flow-doctor");
+    install_local(&home, &kit, &repo);
+    fs::create_dir_all(repo.join(".vibe/run/flow")).unwrap();
+    fs::write(
+        repo.join(".vibe/run/flow/state.json"),
+        r#"{"flow":"feature","phase":"impl","feature":"demo"}"#,
+    )
+    .unwrap();
+    let (code, out, err) = vibe(&["flow", "doctor"], b"", &repo, &home.dir);
+    assert_eq!(code, 0, "{err}");
+    let version = env!("CARGO_PKG_VERSION");
+    assert!(
+        out.contains(&format!("flow data: embedded (vibe {version})")),
+        "{out}"
+    );
+    for id in ["core.spec", "core.vibe", "machine", "cursor"] {
+        assert!(
+            !out.lines()
+                .any(|l| l.starts_with("warn ") && l.contains(&format!(" {id} "))),
+            "{id} warned:\n{out}"
+        );
+    }
+    assert!(
+        out.contains("ok   cursor flow cursor valid (feature.impl feature=demo)"),
+        "{out}"
+    );
+    // A corrupt cursor is reported, not hidden.
+    fs::write(repo.join(".vibe/run/flow/state.json"), "{not json").unwrap();
+    let (_, out, _) = vibe(&["flow", "doctor"], b"", &repo, &home.dir);
+    assert!(out.contains("warn cursor "), "{out}");
+}
