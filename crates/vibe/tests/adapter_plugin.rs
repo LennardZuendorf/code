@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use vibe::adapters::plugin::{PluginTarget, plan_install, plan_uninstall};
 use vibe::adapters::{Ctx, Mode};
 use vibe::paths::{Harness, Paths, Scope};
-use vibe::plan::{CliOp, OwnedEdit, PlanItem, Projection};
+use vibe::plan::{CliOp, OnFailure, OwnedEdit, PlanItem, Projection};
 use vibe::state::{PluginAction, State};
 use vibe::store;
 use vibe_core::dirs::Env;
@@ -66,6 +66,7 @@ fn recorded(h: Harness, version: &str, scope: &str) -> State {
             version: version.to_string(),
             vibe_bin: BIN.to_string(),
             scope: scope.to_string(),
+            installed: true,
         }),
     });
     state
@@ -87,20 +88,18 @@ fn fresh_install_plans_add_then_install_and_records_it() {
             "claude install vibe@vibe -s user -y",
         ]
     );
-    let record = p
+    // A partial record follows the add (marketplace only); the full one follows the install.
+    let records: Vec<(usize, bool)> = p
         .edits
         .iter()
-        .find(|(_, e)| {
-            matches!(
-                e,
-                OwnedEdit::PluginAction {
-                    action: Some(_),
-                    ..
-                }
-            )
+        .filter_map(|(i, e)| match e {
+            OwnedEdit::PluginAction {
+                action: Some(a), ..
+            } => Some((*i, a.installed)),
+            _ => None,
         })
-        .expect("record");
-    assert_eq!(record.0, 1, "tied to the install call");
+        .collect();
+    assert_eq!(records, [(0, false), (1, true)]);
 }
 
 #[test]
@@ -132,18 +131,26 @@ fn upgrade_removes_old_marketplace_then_adds_new() {
             "claude install vibe@vibe -s user -y",
         ]
     );
-    // Removals are best-effort; the add and the install are not.
-    let best: Vec<bool> = p
+    // An upgrade's removals carry on after a failure; the add and the install do not.
+    let how: Vec<OnFailure> = p
         .items
         .iter()
         .map(|i| match i {
             PlanItem::ClaudeCli {
-                op: CliOp::PluginCli { best_effort, .. },
-            } => *best_effort,
-            _ => false,
+                op: CliOp::PluginCli { on_failure, .. },
+            } => *on_failure,
+            _ => OnFailure::Fail,
         })
         .collect();
-    assert_eq!(best, [true, true, false, false]);
+    assert_eq!(
+        how,
+        [
+            OnFailure::Continue,
+            OnFailure::Continue,
+            OnFailure::Fail,
+            OnFailure::Fail
+        ]
+    );
 
     // Droid names the marketplace after the directory, so the old one is another name.
     let state = recorded(Harness::Droid, "0.3.0", "user");
@@ -273,4 +280,159 @@ fn plugin_plan_debug_names_the_call() {
     let text = format!("{p:?}");
     assert!(text.contains("PluginCli"), "{text}");
     assert!(text.contains("marketplace"), "{text}");
+}
+
+fn two_scopes(h: Harness, version: &str) -> State {
+    let mut state = recorded(h, version, "user");
+    let dir = format!("/data/vibe/plugins/{version}");
+    let marketplace = if h == Harness::Droid { version } else { "vibe" };
+    state.apply(OwnedEdit::PluginAction {
+        key: format!("{}@/repo", h.id()),
+        action: Some(PluginAction {
+            marketplace_dir: dir,
+            marketplace: marketplace.to_string(),
+            plugin: format!("vibe@{marketplace}"),
+            version: version.to_string(),
+            vibe_bin: BIN.to_string(),
+            scope: "project:/repo".to_string(),
+            installed: true,
+        }),
+    });
+    state
+}
+
+#[test]
+fn two_scope_uninstall_plans_one_marketplace_removal() {
+    let home = Home::with_store("plug-two-uninstall");
+    let paths = paths(&home);
+    let store = store::load(&paths).unwrap();
+    for h in [Harness::Claude, Harness::Droid] {
+        let state = two_scopes(h, "0.4.0");
+        let ctx = Ctx {
+            paths: &paths,
+            store: &store,
+            state: &state,
+            vibe_bin: Path::new(BIN),
+            mode: Mode::Sync,
+            harnesses: &[h],
+        };
+        let p = plan_uninstall(&ctx, h);
+        let c = calls(&p);
+        let removes = c
+            .iter()
+            .filter(|l| l.contains("marketplace remove"))
+            .count();
+        assert_eq!(removes, 1, "{h:?}: {c:?}");
+        assert_eq!(c.len(), 3, "{h:?}: {c:?}");
+        // The shared marketplace goes last, after both plugins.
+        assert!(c[2].contains("marketplace remove"), "{h:?}: {c:?}");
+        // Both records are dropped.
+        let dropped = p
+            .edits
+            .iter()
+            .filter(|(_, e)| matches!(e, OwnedEdit::PluginAction { action: None, .. }))
+            .count();
+        assert_eq!(dropped, 2);
+    }
+}
+
+#[test]
+fn claude_upgrade_with_two_scopes_keeps_the_shared_registration() {
+    // Claude repoints a marketplace name added again with another directory (checked against
+    // claude 2.1.332), so the upgrade never removes a registration the other scope needs.
+    let home = Home::with_store("plug-two-upgrade");
+    let state = two_scopes(Harness::Claude, "0.3.0");
+    let p = plan(
+        &home,
+        &state,
+        Harness::Claude,
+        &target("0.4.0", Scope::Global),
+    );
+    assert_eq!(
+        calls(&p),
+        [
+            "claude uninstall vibe@vibe -s user",
+            "claude marketplace add /data/vibe/plugins/0.4.0 --scope user",
+            "claude install vibe@vibe -s user -y",
+        ]
+    );
+}
+
+#[test]
+fn codex_local_plan_carries_the_no_project_scope_note() {
+    let home = Home::with_store("plug-codex-note");
+    let p = plan(
+        &home,
+        &State::default(),
+        Harness::Codex,
+        &target("0.4.0", Scope::Local(home.path("repo"))),
+    );
+    assert!(p.notes.iter().any(|n| matches!(n, vibe::plan::Note::Info(t)
+        if t == "codex: no project scope; plugin installed for the user, project config enables it")));
+}
+
+#[test]
+fn a_missing_cli_mid_chain_is_one_failure_not_one_per_call() {
+    let home = Home::with_store("plug-missing-chain");
+    let p = plan(
+        &home,
+        &State::default(),
+        Harness::Claude,
+        &target("0.4.0", Scope::Global),
+    );
+    assert_eq!(calls(&p).len(), 2);
+    let (out, _) = vibe::exec::apply(
+        &paths(&home),
+        p,
+        State::default(),
+        false,
+        "/nonexistent/vibe-test/claude",
+    );
+    assert_eq!(out.failed.len(), 1, "{:?}", out.failed);
+    assert!(out.failed[0].contains("claude"), "{:?}", out.failed);
+}
+
+#[test]
+fn a_partial_record_plans_only_the_install() {
+    let home = Home::with_store("plug-partial");
+    for h in [Harness::Claude, Harness::Codex, Harness::Droid] {
+        let mut state = recorded(h, "0.4.0", "user");
+        state
+            .owned
+            .plugin_actions
+            .get_mut(h.id())
+            .unwrap()
+            .installed = false;
+        let p = plan(&home, &state, h, &target("0.4.0", Scope::Global));
+        let c = calls(&p);
+        assert_eq!(c.len(), 1, "{h:?}: {c:?}");
+        assert!(c[0].contains("install") || c[0].contains(" add "), "{c:?}");
+        assert!(!c[0].contains("marketplace"), "{c:?}");
+    }
+}
+
+#[test]
+fn uninstalling_a_partial_record_removes_only_the_marketplace() {
+    let home = Home::with_store("plug-partial-uninstall");
+    let paths = paths(&home);
+    let store = store::load(&paths).unwrap();
+    let mut state = recorded(Harness::Droid, "0.4.0", "user");
+    state
+        .owned
+        .plugin_actions
+        .get_mut("droid")
+        .unwrap()
+        .installed = false;
+    let ctx = Ctx {
+        paths: &paths,
+        store: &store,
+        state: &state,
+        vibe_bin: Path::new(BIN),
+        mode: Mode::Sync,
+        harnesses: &[Harness::Droid],
+    };
+    assert_eq!(
+        calls(&plan_uninstall(&ctx, Harness::Droid)),
+        ["droid marketplace remove 0.4.0"]
+    );
 }

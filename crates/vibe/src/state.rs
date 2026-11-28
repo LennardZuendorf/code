@@ -41,6 +41,8 @@ pub struct PluginAction {
     pub vibe_bin: String,
     /// `user`, or `project:<repository>`.
     pub scope: String,
+    /// False while only the marketplace is registered: the install call has not succeeded (yet).
+    pub installed: bool,
 }
 
 /// The key of a plugin action: the host id, plus `@<repository>` for a project scope.
@@ -141,6 +143,7 @@ fn plugin_actions(v: &Value) -> Result<BTreeMap<String, PluginAction>, String> {
                 version: get("version")?,
                 vibe_bin: get("vibe_bin")?,
                 scope: get("scope")?,
+                installed: !matches!(entry.path(&["installed"]), Some(Value::Bool(false))),
             },
         );
     }
@@ -293,6 +296,7 @@ pub fn to_value(state: &State) -> Value {
                         ("version", Value::str(&a.version)),
                         ("vibe_bin", Value::str(&a.vibe_bin)),
                         ("scope", Value::str(&a.scope)),
+                        ("installed", Value::Bool(a.installed)),
                     ]),
                 )
             })

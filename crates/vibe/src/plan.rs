@@ -143,9 +143,21 @@ pub enum CliOp {
         args: Vec<String>,
         /// The directory the call runs in; a project scope is the repository.
         cwd: Option<PathBuf>,
-        /// A failure is a note, not a failure: removals of what may already be gone.
-        best_effort: bool,
+        /// What a failing call means.
+        on_failure: OnFailure,
     },
+}
+
+/// What a failing plugin call means for the run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnFailure {
+    /// A failure: the rest of that host's calls are skipped and the record is kept.
+    Fail,
+    /// A note: the call removes what an upgrade replaces, and it may already be gone.
+    Continue,
+    /// A failure, unless the host's own error text says the plugin or marketplace is not
+    /// there; then it is gone and the record is dropped. An uninstall.
+    GoneIfAbsent,
 }
 
 impl fmt::Debug for CliOp {
@@ -161,13 +173,13 @@ impl fmt::Debug for CliOp {
                 host,
                 args,
                 cwd,
-                best_effort,
+                on_failure,
             } => f
                 .debug_struct("PluginCli")
                 .field("host", host)
                 .field("args", args)
                 .field("cwd", cwd)
-                .field("best_effort", best_effort)
+                .field("on_failure", on_failure)
                 .finish(),
         }
     }

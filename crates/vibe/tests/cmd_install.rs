@@ -1210,6 +1210,10 @@ fn reinstall_runs_no_new_cli_calls_when_current() {
     common::fake_all(&home);
     let kit = toolkit(&home);
     assert_ok(&install(&home, &kit, &["--claude", "--codex", "--droid"]));
+    // Not vacuous: the first install did make the plugin calls.
+    assert_eq!(plugin_calls(&home, "claude").len(), 2);
+    assert_eq!(plugin_calls(&home, "codex").len(), 2);
+    assert_eq!(plugin_calls(&home, "droid").len(), 2);
     mirror_claude_json(&home);
     clear_claude_log(&home);
     let _ = fs::remove_file(home.path("codex-argv.log"));
@@ -1231,6 +1235,7 @@ fn existing_settings_json_preserved_bytes() {
     home.write(".claude/settings.json", settings);
     let kit = toolkit(&home);
     assert_ok(&install(&home, &kit, &["--claude"]));
+    assert_eq!(plugin_calls(&home, "claude").len(), 2, "plugin calls ran");
     assert_eq!(home.read(".claude/settings.json"), settings);
     // A project install leaves the global file alone too.
     let repo = repo(&home);
@@ -1239,6 +1244,10 @@ fn existing_settings_json_preserved_bytes() {
         &kit,
         &["--claude", "--local", repo.to_str().unwrap()],
     ));
+    assert!(
+        plugin_calls(&home, "claude").len() > 2,
+        "project install ran too"
+    );
     assert_eq!(home.read(".claude/settings.json"), settings);
 }
 
@@ -1431,4 +1440,69 @@ fn all_flag_skips_hosts_without_cli_with_a_note() {
         );
     }
     assert_eq!(plugin_calls(&home, "droid").len(), 2);
+}
+
+#[test]
+fn codex_local_says_it_has_no_project_scope() {
+    let home = Home::with_store("plugin-codex-note");
+    common::fake_host(&home, "codex");
+    let kit = toolkit(&home);
+    let repo = repo(&home);
+    let out = install(&home, &kit, &["--codex", "--local", repo.to_str().unwrap()]);
+    assert_ok(&out);
+    let note =
+        "note codex: no project scope; plugin installed for the user, project config enables it";
+    assert!(out.text().lines().any(|l| l == note), "{}", out.text());
+    // Global install says nothing of the kind.
+    let global = Home::with_store("plugin-codex-note-global");
+    common::fake_host(&global, "codex");
+    let kit = toolkit(&global);
+    let out = install(&global, &kit, &["--codex"]);
+    assert!(!out.text().contains("no project scope"), "{}", out.text());
+}
+
+#[test]
+fn add_succeeds_install_fails_leaves_a_record_and_retry_completes() {
+    let home = Home::with_store("plugin-partial");
+    common::fake_host(&home, "droid");
+    let kit = toolkit(&home);
+    let args = ["install", "--toolkit", kit.to_str().unwrap(), "--droid"];
+    let out = home.vibe(&args, &[("FAKE_FAIL_MATCH", "install")]);
+    assert_eq!(out.code, 1, "{}\n{}", out.text(), out.stderr);
+    assert_eq!(plugin_calls(&home, "droid").len(), 2);
+    // The marketplace is registered, so the state says so.
+    let st = state(&home);
+    let action = st
+        .path(&["owned", "plugin_actions", "droid"])
+        .expect("partial record");
+    assert!(matches!(
+        action.path(&["installed"]),
+        Some(Value::Bool(false))
+    ));
+    // Droid refuses a second add of the same marketplace: the retry only installs.
+    let retry = home.vibe(&args, &[]);
+    assert_ok(&retry);
+    let calls = plugin_calls(&home, "droid");
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert_eq!(calls[2][0], "install");
+    let st = state(&home);
+    assert!(matches!(
+        st.path(&["owned", "plugin_actions", "droid", "installed"]),
+        Some(Value::Bool(true))
+    ));
+    // A failed install followed by an uninstall still removes the marketplace.
+    let other = Home::with_store("plugin-partial-uninstall");
+    common::fake_host(&other, "droid");
+    let kit = toolkit(&other);
+    let out = other.vibe(
+        &["install", "--toolkit", kit.to_str().unwrap(), "--droid"],
+        &[("FAKE_FAIL_MATCH", "install")],
+    );
+    assert_eq!(out.code, 1);
+    assert_ok(&other.vibe(&["uninstall"], &[]));
+    let removes: Vec<_> = plugin_calls(&other, "droid")
+        .into_iter()
+        .filter(|c| c[..2] == ["marketplace", "remove"])
+        .collect();
+    assert_eq!(removes.len(), 1, "{removes:?}");
 }

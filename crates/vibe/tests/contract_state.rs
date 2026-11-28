@@ -88,6 +88,10 @@ fn installed_state_matches_contract() {
         action.path(&["plugin"]).and_then(Value::as_str),
         Some("vibe@vibe")
     );
+    assert!(matches!(
+        action.path(&["installed"]),
+        Some(Value::Bool(true))
+    ));
     for link in owned.path(&["links"]).unwrap().as_array().unwrap() {
         assert!(link.path(&["path"]).and_then(Value::as_str).is_some());
         assert!(link.path(&["target"]).and_then(Value::as_str).is_some());

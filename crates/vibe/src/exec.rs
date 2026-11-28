@@ -10,7 +10,7 @@ use vibe_core::lock::{Acquired, Lock, STALE, refresh_path, verify_path};
 
 use crate::links;
 use crate::paths::{Harness, Paths};
-use crate::plan::{CliOp, Note, OwnedEdit, PlanItem, Projection, Stamp};
+use crate::plan::{CliOp, Note, OnFailure, OwnedEdit, PlanItem, Projection, Stamp};
 use crate::state::{self, State};
 
 /// What a run did, as output lines.
@@ -189,6 +189,19 @@ fn run_cli(paths: &Paths, claude_bin: &str, op: &CliOp) -> Result<CliResult, Str
     Err(format!("{label}: {}", why(&out)))
 }
 
+/// True when a host's error text says the plugin or marketplace is not there.
+fn says_absent(line: &str) -> bool {
+    let line = line.to_lowercase();
+    [
+        "not found",
+        "not installed",
+        "not be installed",
+        "not configured",
+    ]
+    .iter()
+    .any(|p| line.contains(p))
+}
+
 /// Applies a plan: all file writes in one commit, then removals, then links, then `claude`
 /// calls. A failure in files or links rolls both back and leaves the state as loaded; a
 /// failed `claude` call rolls nothing back and is not recorded. Returns the outcome and the
@@ -254,22 +267,27 @@ pub fn apply(
 
     let mut missing_noted = false;
     let mut broken: BTreeSet<Harness> = BTreeSet::new();
+    let mut gone: BTreeSet<Harness> = BTreeSet::new();
     for (i, item) in proj.items.iter().enumerate() {
         let PlanItem::ClaudeCli { op } = item else {
             continue;
         };
         let plugin = match op {
             CliOp::PluginCli {
-                host, best_effort, ..
-            } => Some((*host, *best_effort)),
+                host, on_failure, ..
+            } => Some((*host, *on_failure)),
             _ => None,
         };
-        // A plugin install is a chain: once one call fails, the rest for that host would fail
-        // for the same reason.
-        if let Some((host, false)) = plugin
-            && broken.contains(&host)
-        {
-            continue;
+        // A plugin call is a chain: once one fails, the rest for that host would fail for the
+        // same reason. A host whose CLI is missing at an uninstall has nothing left to run.
+        if let Some((host, _)) = plugin {
+            if broken.contains(&host) {
+                continue;
+            }
+            if gone.contains(&host) {
+                ok.insert(i);
+                continue;
+            }
         }
         if let Err(e) = verify_path(&lock) {
             out.failed.push(e);
@@ -282,10 +300,21 @@ pub fn apply(
                 out.applied.push(item.describe());
             }
             Ok(CliResult::Missing) => match plugin {
-                Some((host, _)) => out.failed.push(format!(
-                    "{id}: `{id}` CLI not found on PATH \u{2014} plugin not changed",
-                    id = host.id()
-                )),
+                Some((host, OnFailure::GoneIfAbsent)) => {
+                    gone.insert(host);
+                    ok.insert(i);
+                    out.notes.push(Note::Info(format!(
+                        "{}: CLI not found: plugin record dropped, remove manually if still present",
+                        host.id()
+                    )));
+                }
+                Some((host, _)) => {
+                    broken.insert(host);
+                    out.failed.push(format!(
+                        "{id}: `{id}` CLI not found on PATH \u{2014} plugin not changed",
+                        id = host.id()
+                    ));
+                }
                 None if !missing_noted => {
                     missing_noted = true;
                     out.cli_missing = true;
@@ -296,14 +325,18 @@ pub fn apply(
                 None => {}
             },
             Err(line) => match plugin {
-                Some((_, true)) => {
-                    // Whatever the call removes may already be gone: carry on, and treat the
-                    // item as done so its record is dropped.
+                Some((_, OnFailure::Continue)) => {
+                    // An upgrade removes what the old install left; it may be gone already.
                     ok.insert(i);
                     out.notes
                         .push(Note::Info(format!("{line} \u{2014} continuing")));
                 }
-                Some((host, false)) => {
+                Some((_, OnFailure::GoneIfAbsent)) if says_absent(&line) => {
+                    ok.insert(i);
+                    out.notes
+                        .push(Note::Info(format!("{line} \u{2014} already gone")));
+                }
+                Some((host, _)) => {
                     broken.insert(host);
                     out.failed.push(line);
                 }

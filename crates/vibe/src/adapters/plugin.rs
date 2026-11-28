@@ -10,7 +10,7 @@ use vibe_core::markers::Style;
 
 use super::{Ctx, shared};
 use crate::paths::{Harness, Scope};
-use crate::plan::{CliOp, Note, OwnedEdit, PlanItem, Projection, block_item};
+use crate::plan::{CliOp, Note, OnFailure, OwnedEdit, PlanItem, Projection, block_item};
 use crate::state::{PluginAction, plugin_key};
 
 /// The plugin's name in every marketplace.
@@ -77,6 +77,7 @@ fn desired(ctx: &Ctx, h: Harness, t: &PluginTarget) -> PluginAction {
             None => "user".to_string(),
             Some(dir) => format!("project:{}", dir.display()),
         },
+        installed: true,
     }
 }
 
@@ -97,14 +98,14 @@ fn push_cli(
     host: Harness,
     args: Vec<String>,
     cwd: Option<PathBuf>,
-    best_effort: bool,
+    on_failure: OnFailure,
 ) -> usize {
     p.items.push(PlanItem::ClaudeCli {
         op: CliOp::PluginCli {
             host,
             args,
             cwd,
-            best_effort,
+            on_failure,
         },
     });
     p.items.len() - 1
@@ -139,10 +140,20 @@ fn remove_marketplace_args(name: &str) -> Vec<String> {
     strings(&["marketplace", "remove", name])
 }
 
-/// Another recorded action of `h` that uses the marketplace registration of `name`. Every
-/// host registers a marketplace once for the user, whatever the plugin scope, so two scopes
-/// share one registration: it is added once and removed with the last user.
-fn used_elsewhere(ctx: &Ctx, h: Harness, key: &str, name: &str, dir: &str) -> bool {
+/// Another recorded action of `h` that registered the marketplace `name`. Every host keeps one
+/// registration per user, whatever the plugin scope, so two scopes share it: it is removed
+/// with its last user.
+fn name_in_use(ctx: &Ctx, h: Harness, key: &str, name: &str) -> bool {
+    ctx.state
+        .owned
+        .plugin_actions
+        .iter()
+        .any(|(k, a)| k != key && is_host_key(k, h) && a.marketplace == name)
+}
+
+/// Another recorded action of `h` that registered `name` from `dir`: adding it again would be
+/// refused (Droid) or pointless.
+fn registered_elsewhere(ctx: &Ctx, h: Harness, key: &str, name: &str, dir: &str) -> bool {
     ctx.state.owned.plugin_actions.iter().any(|(k, a)| {
         k != key && is_host_key(k, h) && a.marketplace == name && a.marketplace_dir == dir
     })
@@ -155,29 +166,52 @@ fn is_host_key(key: &str, h: Harness) -> bool {
             .is_some_and(|rest| rest.starts_with('@'))
 }
 
-/// Plans the removal of the recorded action `old`: the plugin, then its marketplace. Each
-/// call is best-effort (the user may have removed it), and the record is dropped when the
-/// last one ran.
-fn plan_removal(ctx: &Ctx, h: Harness, key: &str, old: &PluginAction, p: &mut Projection) {
+fn push_uninstall(
+    h: Harness,
+    old: &PluginAction,
+    on_failure: OnFailure,
+    p: &mut Projection,
+) -> Option<usize> {
     let (flag, repo) = parse_scope(&old.scope);
+    old.installed
+        .then(|| push_cli(p, h, uninstall_args(h, &old.plugin, flag), repo, on_failure))
+}
+
+fn push_market_remove(
+    h: Harness,
+    old: &PluginAction,
+    on_failure: OnFailure,
+    p: &mut Projection,
+) -> usize {
+    let (_, repo) = parse_scope(&old.scope);
     push_cli(
         p,
         h,
-        uninstall_args(h, &old.plugin, flag),
-        repo.clone(),
-        true,
-    );
-    let mut last = p.items.len() - 1;
-    if !used_elsewhere(ctx, h, key, &old.marketplace, &old.marketplace_dir) {
-        last = push_cli(p, h, remove_marketplace_args(&old.marketplace), repo, true);
-    }
+        remove_marketplace_args(&old.marketplace),
+        repo,
+        on_failure,
+    )
+}
+
+fn drop_record(key: &str, at: Option<usize>, p: &mut Projection) {
     p.edits.push((
-        last,
+        at.unwrap_or(usize::MAX),
         OwnedEdit::PluginAction {
             key: key.to_string(),
             action: None,
         },
     ));
+}
+
+/// Plans the removal of the recorded action `old` for an upgrade: its plugin (when the install
+/// ran), then its marketplace when `market` says nobody else needs it. The record is dropped
+/// when the last call ran.
+fn plan_removal(h: Harness, key: &str, old: &PluginAction, market: bool, p: &mut Projection) {
+    let mut last = push_uninstall(h, old, OnFailure::Continue, p);
+    if market {
+        last = Some(push_market_remove(h, old, OnFailure::Continue, p));
+    }
+    drop_record(key, last, p);
 }
 
 fn codex_block_key(repo: &Path) -> String {
@@ -250,23 +284,52 @@ pub fn plan_install(ctx: &Ctx, h: Harness, t: &PluginTarget) -> Projection {
     let key = plugin_key(h, project_dir(h, &t.scope));
     let want = desired(ctx, h, t);
     let current = ctx.state.owned.plugin_actions.get(&key);
-    if current != Some(&want) {
-        if let Some(old) = current {
-            plan_removal(ctx, h, &key, old, &mut p);
-        }
+    let same = current.is_some_and(|c| {
+        PluginAction {
+            installed: true,
+            ..c.clone()
+        } == want
+    });
+    let done = same && current.is_some_and(|c| c.installed);
+    if !done {
         let repo = project_dir(h, &t.scope).map(Path::to_path_buf);
         let flag = scope_flag(&t.scope);
-        let registered = used_elsewhere(ctx, h, &key, &want.marketplace, &want.marketplace_dir);
-        if !registered {
-            push_cli(
-                &mut p,
-                h,
-                add_marketplace_args(h, &want.marketplace_dir, flag),
-                repo.clone(),
-                false,
-            );
+        // `same` and not installed: an earlier install registered the marketplace and stopped
+        // before the plugin; only the install call is left.
+        if !same {
+            if let Some(old) = current {
+                let market = !name_in_use(ctx, h, &key, &old.marketplace);
+                plan_removal(h, &key, old, market, &mut p);
+            }
+            if !registered_elsewhere(ctx, h, &key, &want.marketplace, &want.marketplace_dir) {
+                let at = push_cli(
+                    &mut p,
+                    h,
+                    add_marketplace_args(h, &want.marketplace_dir, flag),
+                    repo.clone(),
+                    OnFailure::Fail,
+                );
+                // Only the marketplace is registered once this call succeeds: record that, so
+                // an uninstall or a retry sees it even if the install call fails.
+                p.edits.push((
+                    at,
+                    OwnedEdit::PluginAction {
+                        key: key.clone(),
+                        action: Some(PluginAction {
+                            installed: false,
+                            ..want.clone()
+                        }),
+                    },
+                ));
+            }
         }
-        let at = push_cli(&mut p, h, install_args(h, &want.plugin, flag), repo, false);
+        let at = push_cli(
+            &mut p,
+            h,
+            install_args(h, &want.plugin, flag),
+            repo,
+            OnFailure::Fail,
+        );
         p.edits.push((
             at,
             OwnedEdit::PluginAction {
@@ -279,6 +342,12 @@ pub fn plan_install(ctx: &Ctx, h: Harness, t: &PluginTarget) -> Projection {
                 "codex: trust the new hook with /hooks".to_string(),
             ));
         }
+    }
+    if h == Harness::Codex && matches!(t.scope, Scope::Local(_)) {
+        p.notes.push(Note::Info(
+            "codex: no project scope; plugin installed for the user, project config enables it"
+                .to_string(),
+        ));
     }
     match &t.scope {
         Scope::Global => {
@@ -296,14 +365,27 @@ pub fn plan_install(ctx: &Ctx, h: Harness, t: &PluginTarget) -> Projection {
 /// config blocks.
 pub fn plan_uninstall(ctx: &Ctx, h: Harness) -> Projection {
     let mut p = Projection::default();
-    for (key, action) in ctx
+    let records: Vec<(&String, &PluginAction)> = ctx
         .state
         .owned
         .plugin_actions
         .iter()
         .filter(|(k, _)| is_host_key(k, h))
-    {
-        plan_removal(ctx, h, key, action, &mut p);
+        .collect();
+    // Every record goes, so the marketplace its scopes share is removed once, after every
+    // plugin: the last record using a marketplace carries its removal and answers for it.
+    let owner = |name: &str| records.iter().rposition(|(_, a)| a.marketplace == name);
+    for (i, (key, action)) in records.iter().enumerate() {
+        let at = push_uninstall(h, action, OnFailure::GoneIfAbsent, &mut p);
+        if owner(&action.marketplace) != Some(i) {
+            drop_record(key, at, &mut p);
+        }
+    }
+    for (i, (key, action)) in records.iter().enumerate() {
+        if owner(&action.marketplace) == Some(i) {
+            let at = push_market_remove(h, action, OnFailure::GoneIfAbsent, &mut p);
+            drop_record(key, Some(at), &mut p);
+        }
     }
     if h == Harness::Codex {
         for key in ctx

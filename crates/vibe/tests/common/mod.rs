@@ -488,7 +488,7 @@ pub fn fake_claude(home: &Home) -> PathBuf {
 /// use [`fake_claude`] for the MCP-aware one) in `<home>/bin`. Each call appends one line to
 /// `<home>/<id>-argv.log` (read it with [`Home::host_calls`]). The fake exits 1 with a message
 /// on stderr when `$FAKE_FAIL_HOSTS` (comma separated ids) names it, or when `$FAKE_FAIL_MATCH`
-/// is one of its arguments.
+/// is one of its arguments (then it prints `$FAKE_FAIL_TEXT` when set).
 #[cfg(unix)]
 pub fn fake_host(home: &Home, id: &str) -> PathBuf {
     let dir = home.bin_dir();
@@ -499,7 +499,7 @@ pub fn fake_host(home: &Home, id: &str) -> PathBuf {
          printf '\\n' >> '{log}'\n\
          pwd >> '{cwd}'\n\
          case \",$FAKE_FAIL_HOSTS,\" in *,{id},*) echo \"{id} exploded\" >&2; exit 1;; esac\n\
-         if [ -n \"$FAKE_FAIL_MATCH\" ]; then case \" $* \" in *\" $FAKE_FAIL_MATCH \"*) echo \"{id}: $FAKE_FAIL_MATCH failed\" >&2; exit 1;; esac; fi\n\
+         if [ -n \"$FAKE_FAIL_MATCH\" ]; then case \" $* \" in *\" $FAKE_FAIL_MATCH \"*) echo \"${{FAKE_FAIL_TEXT:-{id}: $FAKE_FAIL_MATCH failed}}\" >&2; exit 1;; esac; fi\n\
          exit 0\n",
         log = log.display(),
         cwd = home.path(&format!("{id}-cwd.log")).display(),

@@ -252,25 +252,109 @@ fn uninstall_removes_recorded_plugins_through_the_host_clis() {
     assert!(!state_path(&home).exists());
 }
 
+fn repo(home: &Home) -> std::path::PathBuf {
+    let dir = home.path("repo");
+    fs::create_dir_all(dir.join(".git")).unwrap();
+    dir
+}
+
 #[test]
-fn uninstall_keeps_state_when_a_plugin_cli_is_missing() {
+fn uninstall_drops_the_record_and_says_so_when_a_plugin_cli_is_missing() {
     let home = Home::with_store("uninstall-plugin-nocli");
     common::fake_all(&home);
     let kit = toolkit(&home);
     assert_ok(&install(&home, &kit, &["--codex"]));
     fs::remove_file(home.path("bin/codex")).unwrap();
     let out = home.vibe(&["uninstall"], &[]);
+    assert_ok(&out);
+    let note = "note codex: CLI not found: plugin record dropped, remove manually if still present";
+    assert_eq!(
+        out.text().lines().filter(|l| *l == note).count(),
+        1,
+        "one note, not one per call: {}",
+        out.text()
+    );
+    assert!(!state_path(&home).exists());
+}
+
+#[test]
+fn two_scope_uninstall_removes_the_marketplace_once() {
+    for host in ["claude", "droid"] {
+        let home = Home::with_store(&format!("uninstall-two-scope-{host}"));
+        common::fake_host(&home, host);
+        let kit = toolkit(&home);
+        let repo = repo(&home);
+        let flag = format!("--{host}");
+        assert_ok(&install(&home, &kit, &[&flag]));
+        assert_ok(&install(
+            &home,
+            &kit,
+            &[&flag, "--local", repo.to_str().unwrap()],
+        ));
+        let st = state(&home);
+        assert_eq!(
+            st.path(&["owned", "plugin_actions"])
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .iter()
+                .count(),
+            2
+        );
+        let log = home.path(&format!("{host}-argv.log"));
+        let _ = fs::remove_file(&log);
+        assert_ok(&home.vibe(&["uninstall"], &[]));
+        let calls: Vec<String> = if host == "claude" {
+            home.claude_calls()
+        } else {
+            home.host_calls(host)
+        }
+        .iter()
+        .map(|c| c.join(" "))
+        .collect();
+        let removes = calls
+            .iter()
+            .filter(|c| c.starts_with("plugin marketplace remove"))
+            .count();
+        let uninstalls = calls
+            .iter()
+            .filter(|c| c.starts_with("plugin uninstall"))
+            .count();
+        assert_eq!((uninstalls, removes), (2, 1), "{host}: {calls:?}");
+        assert!(!state_path(&home).exists(), "{host}");
+    }
+}
+
+#[test]
+fn a_real_plugin_uninstall_failure_keeps_the_record_and_exits_1() {
+    let home = Home::with_store("uninstall-plugin-fails");
+    common::fake_host(&home, "claude");
+    let kit = toolkit(&home);
+    assert_ok(&install(&home, &kit, &["--claude"]));
+    let out = home.vibe(&["uninstall"], &[("FAKE_FAIL_MATCH", "uninstall")]);
     assert_eq!(out.code, 1, "{}\n{}", out.text(), out.stderr);
     assert!(
-        out.stderr.contains("codex: `codex` CLI not found on PATH"),
+        out.stderr.contains("claude plugin uninstall vibe@vibe"),
         "{}",
         out.stderr
     );
-    // The record survives, so a re-run with the CLI back finishes the job.
     assert!(state_path(&home).exists());
     assert!(
         state(&home)
-            .path(&["owned", "plugin_actions", "codex"])
+            .path(&["owned", "plugin_actions", "claude"])
             .is_some()
     );
+    // The host's own "not found" answer means it is already gone: the record goes.
+    let out = home.vibe(
+        &["uninstall"],
+        &[
+            ("FAKE_FAIL_MATCH", "uninstall"),
+            (
+                "FAKE_FAIL_TEXT",
+                "Plugin \"vibe@vibe\" not found in installed plugins",
+            ),
+        ],
+    );
+    assert_ok(&out);
+    assert!(!state_path(&home).exists());
 }
