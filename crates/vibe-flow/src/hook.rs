@@ -35,7 +35,7 @@ use serde_json::Value;
 use crate::cmd::Outcome;
 use crate::cursor::read_cursor;
 use crate::paths::FlowPaths;
-use crate::policy::{Verdict, decide, load_policy};
+use crate::policy::{Verdict, decide, load_policy_paths};
 
 /// The `PreToolUse` event name, as the engine spells it.
 pub const GUARD: &str = "pre-tool-use-guard";
@@ -114,7 +114,7 @@ fn append_event(paths: &FlowPaths, message: &str) {
 /// The `PreToolUse` tooth: the write policy for file tools, a warn-only text
 /// sniffer for `Bash`.
 pub fn guard(paths: &FlowPaths, stdin: &[u8]) -> Outcome {
-    if !paths.detect_script().exists() || stdin.is_empty() {
+    if !paths.flow_enabled() || stdin.is_empty() {
         return pass();
     }
     let payload: Value = serde_json::from_slice(stdin).unwrap_or(Value::Null);
@@ -217,7 +217,7 @@ fn strip_leading_root(path: &str, root: &Path) -> String {
 /// reason) — the one case that falls back to the script, because answering
 /// `allow` from an empty rule set would make every hard block vanish.
 fn in_process_verdict(paths: &FlowPaths, relative: &str) -> Option<String> {
-    let loaded = load_policy(paths.data_dir());
+    let loaded = load_policy_paths(paths);
     if !loaded.errors.is_empty() || loaded.policy.rules.is_empty() {
         return None;
     }
@@ -236,6 +236,10 @@ fn in_process_verdict(paths: &FlowPaths, relative: &str) -> Option<String> {
 /// nailed shut: a `decide` that decided to read more input must not wedge the
 /// hook, and the hook's own stdin is already spent.
 fn spawned_verdict(paths: &FlowPaths, relative: &str) -> String {
+    // Embedded data has no script: nothing is spawned, and unusable policy data is an allow.
+    if !paths.detect_script().exists() {
+        return "allow".to_string();
+    }
     let output = Command::new("bash")
         .arg(paths.detect_script())
         .arg("decide")
@@ -419,7 +423,7 @@ pub fn stop(paths: &FlowPaths, stdin: &[u8]) -> Outcome {
     if stop_hook_active(stdin) {
         return pass();
     }
-    if !paths.detect_script().exists() {
+    if !paths.flow_enabled() {
         return pass();
     }
     let (state, feature) = cursor_state_feature(paths);

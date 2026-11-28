@@ -493,6 +493,32 @@ fn root_for_report(paths: &crate::paths::FlowPaths) -> PathBuf {
     paths.root().to_path_buf()
 }
 
+/// Why the flow of a repository that has a cursor would do nothing, or `None` when its data
+/// resolves: the state machine loads, the write policy loads with rules, and the guard and the
+/// Stop gate are enabled. A repository without a cursor has no flow to check.
+pub fn data_problem(paths: &crate::paths::FlowPaths) -> Option<String> {
+    if !paths.repo_has_flow() {
+        return None;
+    }
+    if let Err(err) = crate::machine::Machine::load_paths(paths) {
+        return Some(err);
+    }
+    let policy = crate::policy::load_policy_paths(paths);
+    if let Some(first) = policy.errors.first() {
+        return Some(first.clone());
+    }
+    if policy.policy.rules.is_empty() {
+        return Some("the write policy has no rules".to_string());
+    }
+    if !paths.flow_enabled() {
+        return Some(format!(
+            "the guard and the Stop gate are off: {} has no scripts/detect-context.sh",
+            paths.data_dir().display()
+        ));
+    }
+    None
+}
+
 /// `doctor`: the report, exit 0.
 pub fn run(paths: &crate::paths::FlowPaths, options: &Options) -> Outcome {
     let home = options.home.clone().unwrap_or_else(|| {

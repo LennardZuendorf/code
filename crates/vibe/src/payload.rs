@@ -56,6 +56,17 @@ pub fn embedded_paths() -> Vec<&'static str> {
     embedded::EMBEDDED.iter().map(|(p, _, _)| *p).collect()
 }
 
+/// A file of an embedded skill, by path relative to the embedded `skills/` tree
+/// (`vibe/state-machine.json`).
+fn skill_asset(rel: &str) -> Option<&'static [u8]> {
+    asset(&format!("skills/{rel}")).ok()
+}
+
+/// The flow data the binary embeds, for a repository that carries none of its own.
+pub fn flow_embedding() -> vibe_flow::paths::Embedded {
+    vibe_flow::paths::Embedded(skill_asset)
+}
+
 /// One file of the marketplace: path under the version directory, bytes, executable.
 type Out = (String, Vec<u8>, bool);
 

@@ -194,6 +194,26 @@ pub fn doctor(paths: &Paths, opts: &DoctorOpts, out: &mut dyn Write, _err: &mut 
         };
         findings.extend(checks::check(&inputs, &hosts));
     }
+    if let Some(repo) = opts.local {
+        let flow = vibe_flow::paths::FlowPaths::resolve(
+            Some(repo),
+            None,
+            repo,
+            &vibe_flow::paths::Process,
+        )
+        .with_embedded(crate::payload::flow_embedding());
+        if let Some(why) = vibe_flow::doctor::data_problem(&flow) {
+            findings.push(general(
+                "flow-data-unresolved",
+                Severity::Failure,
+                format!(
+                    "the flow in {} would do nothing: {}",
+                    repo.display(),
+                    common::one_line(&why)
+                ),
+            ));
+        }
+    }
     let failed = findings.iter().any(|f| f.severity == Severity::Failure);
     let lock = lock_line(&paths.lock_file());
     if opts.json {

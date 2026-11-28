@@ -26,12 +26,38 @@ impl Env for Process {
     }
 }
 
+/// The flow data the host binary embeds: maps a path relative to its embedded `skills/` tree
+/// (`vibe/state-machine.json`, `spec/SKILL.md`, ...) to the file's bytes.
+///
+/// A repository without flow data of its own reads the machine, the policy and the skills from
+/// here (ruling R31); data in the repository always wins.
+#[derive(Clone, Copy)]
+pub struct Embedded(pub fn(&str) -> Option<&'static [u8]>);
+
+impl std::fmt::Debug for Embedded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Embedded")
+    }
+}
+
+// Two embeddings are interchangeable: one binary has one table.
+impl PartialEq for Embedded {
+    fn eq(&self, _: &Embedded) -> bool {
+        true
+    }
+}
+
+impl Eq for Embedded {}
+
 /// Every path the flow half reads or writes, resolved once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlowPaths {
     root: PathBuf,
     data: PathBuf,
     legacy_data: PathBuf,
+    /// `--vibe-dir` named the data home: it is used as given, never replaced.
+    pinned: bool,
+    embedded: Option<Embedded>,
 }
 
 impl FlowPaths {
@@ -63,7 +89,61 @@ impl FlowPaths {
             root,
             data,
             legacy_data,
+            pinned: vibe_dir_override.is_some(),
+            embedded: None,
         }
+    }
+
+    /// The same layout, with `embedded` as the data home of a repository that has none.
+    #[must_use]
+    pub fn with_embedded(mut self, embedded: Embedded) -> FlowPaths {
+        self.embedded = Some(embedded);
+        self
+    }
+
+    /// True when the flow data comes from the binary: an embedding is set, `--vibe-dir` did
+    /// not name a home, and the repository has no data home of its own.
+    pub fn uses_embedded(&self) -> bool {
+        self.embedded.is_some() && !self.pinned && !self.data.is_dir()
+    }
+
+    /// The bytes of a data file (`state-machine.json`, `content/policy.json`, `SKILL.md`):
+    /// the repository's own, else the embedded copy.
+    pub fn read_data(&self, rel: &str) -> std::io::Result<Vec<u8>> {
+        if let Some(embedded) = self.embedded.filter(|_| self.uses_embedded()) {
+            return (embedded.0)(&format!("vibe/{rel}"))
+                .map(<[u8]>::to_vec)
+                .ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        format!("{rel} is not embedded"),
+                    )
+                });
+        }
+        std::fs::read(self.data.join(rel))
+    }
+
+    /// The embedded `SKILL.md` of a skill, when the data comes from the binary.
+    pub fn embedded_skill(&self, skill: &str) -> Option<String> {
+        let embedded = self.embedded.filter(|_| self.uses_embedded())?;
+        let bytes = (embedded.0)(&format!("{skill}/SKILL.md"))?;
+        String::from_utf8(bytes.to_vec()).ok()
+    }
+
+    /// True when the repository itself carries flow: a state machine of its own or a cursor.
+    /// Embedded data alone never turns the flow on in a repository.
+    pub fn repo_has_flow(&self) -> bool {
+        self.machine_path().is_file()
+            || self.cursor_path().exists()
+            || self.legacy_cursor_path().exists()
+    }
+
+    /// True when the guard and the Stop gate may act: the legacy keystone script exists, or
+    /// the data is embedded and the repository has a cursor. In-process either way.
+    pub fn flow_enabled(&self) -> bool {
+        self.detect_script().exists()
+            || (self.uses_embedded()
+                && (self.cursor_path().exists() || self.legacy_cursor_path().exists()))
     }
 
     /// The project root.
@@ -200,7 +280,7 @@ fn resolve_root(cwd: &Path, env: &dyn Env) -> PathBuf {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
-    use super::{Env, FlowPaths};
+    use super::{Embedded, Env, FlowPaths};
     use std::collections::BTreeMap;
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -376,5 +456,54 @@ mod tests {
                 .join("vibe")
                 .join("state.json")
         );
+    }
+
+    fn embedded_table(rel: &str) -> Option<&'static [u8]> {
+        (rel == "vibe/state-machine.json").then_some(b"{\"from\":\"binary\"}".as_slice())
+    }
+
+    #[test]
+    fn embedded_data_serves_a_repo_without_a_data_home() {
+        let root = scratch("embedded-fallback");
+        let paths = FlowPaths::resolve(Some(&root), None, &root, &Map::new(&[]))
+            .with_embedded(Embedded(embedded_table));
+        assert!(paths.uses_embedded());
+        assert_eq!(
+            paths.read_data("state-machine.json").unwrap(),
+            b"{\"from\":\"binary\"}"
+        );
+        assert_eq!(
+            paths.read_data("content/policy.json").unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+        // The embedding alone never turns the flow on: that takes a cursor.
+        assert!(!paths.repo_has_flow());
+        assert!(!paths.flow_enabled());
+        fs::create_dir_all(root.join(".vibe/run/flow")).unwrap();
+        fs::write(root.join(".vibe/run/flow/state.json"), "{}").unwrap();
+        assert!(paths.repo_has_flow());
+        assert!(paths.flow_enabled());
+    }
+
+    #[test]
+    fn repo_data_and_a_pinned_home_win_over_the_embedded_data() {
+        let root = scratch("embedded-loses");
+        let env = Map::new(&[]);
+        let data = root.join(".agents").join("flow");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("state-machine.json"), "{\"from\":\"repo\"}").unwrap();
+        let paths = FlowPaths::resolve(Some(&root), None, &root, &env)
+            .with_embedded(Embedded(embedded_table));
+        assert!(!paths.uses_embedded());
+        assert_eq!(
+            paths.read_data("state-machine.json").unwrap(),
+            b"{\"from\":\"repo\"}"
+        );
+        // `--vibe-dir` to a directory that does not exist is an error to see, not a fallback.
+        let pinned = root.join("nowhere");
+        let paths = FlowPaths::resolve(Some(&root), Some(&pinned), &root, &env)
+            .with_embedded(Embedded(embedded_table));
+        assert!(!paths.uses_embedded());
+        assert!(paths.read_data("state-machine.json").is_err());
     }
 }

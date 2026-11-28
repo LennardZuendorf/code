@@ -122,6 +122,16 @@ enum PolicyCommand {
 
 /// Parses and runs one invocation. `argv` includes the program name.
 pub fn run(cwd: &Path, argv: &[OsString], env: &dyn Env) -> (u8, Vec<u8>, Vec<u8>) {
+    run_embedded(cwd, argv, env, None)
+}
+
+/// [`run`] with the flow data the host binary embeds, used by a repository that has none.
+pub fn run_embedded(
+    cwd: &Path,
+    argv: &[OsString],
+    env: &dyn Env,
+    embedded: Option<crate::paths::Embedded>,
+) -> (u8, Vec<u8>, Vec<u8>) {
     let args: Vec<OsString> = argv.iter().skip(1).cloned().collect();
     let (args, leading_vibe_dir) = presplit(&args);
     let program = argv
@@ -146,7 +156,10 @@ pub fn run(cwd: &Path, argv: &[OsString], env: &dyn Env) -> (u8, Vec<u8>, Vec<u8
     let vibe_dir = leading_vibe_dir
         .map(PathBuf::from)
         .or_else(|| parsed.vibe_dir.clone());
-    let paths = FlowPaths::resolve(parsed.root.as_deref(), vibe_dir.as_deref(), cwd, env);
+    let mut paths = FlowPaths::resolve(parsed.root.as_deref(), vibe_dir.as_deref(), cwd, env);
+    if let Some(embedded) = embedded {
+        paths = paths.with_embedded(embedded);
+    }
     let outcome = dispatch(&paths, parsed.command);
     (
         outcome.code,

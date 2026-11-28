@@ -126,6 +126,7 @@ fn flow_paths(event: &Event) -> vibe_flow::paths::FlowPaths {
         &absolute(&event.cwd),
         &vibe_flow::paths::Process,
     )
+    .with_embedded(crate::payload::flow_embedding())
 }
 
 fn flow_owned(out: vibe_flow::cmd::Outcome) -> Owned {

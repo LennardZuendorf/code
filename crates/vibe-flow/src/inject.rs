@@ -60,9 +60,7 @@ fn silent() -> Outcome {
 /// A repo has flow when it carries the state machine or a cursor. Anything else
 /// is a repo the global install must leave alone.
 fn has_flow(paths: &FlowPaths) -> bool {
-    paths.machine_path().is_file()
-        || paths.cursor_path().exists()
-        || paths.legacy_cursor_path().exists()
+    paths.repo_has_flow()
 }
 
 /// The cursor's state and feature label (empty when none). A corrupt cursor is
@@ -92,7 +90,7 @@ pub fn prompt(paths: &FlowPaths, _stdin: &[u8]) -> Outcome {
         return silent();
     }
     let (state, feature) = cursor_label(paths);
-    let machine = Machine::load(paths.data_dir()).ok();
+    let machine = Machine::load_paths(paths).ok();
     let resolver = Resolver {
         state: &state,
         feature: &feature,

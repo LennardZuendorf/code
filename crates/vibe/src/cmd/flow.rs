@@ -6,7 +6,12 @@ use std::path::PathBuf;
 /// Runs the flow tool over `argv` (program name first) and writes its streams.
 pub fn run_argv(argv: &[OsString]) -> u8 {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let (code, stdout, stderr) = vibe_flow::cli::run(&cwd, argv, &vibe_flow::paths::Process);
+    let (code, stdout, stderr) = vibe_flow::cli::run_embedded(
+        &cwd,
+        argv,
+        &vibe_flow::paths::Process,
+        Some(crate::payload::flow_embedding()),
+    );
     let _ = std::io::stdout().write_all(&stdout);
     let _ = std::io::stderr().write_all(&stderr);
     code
