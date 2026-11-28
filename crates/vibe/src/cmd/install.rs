@@ -500,6 +500,13 @@ fn plan_multicall(
         if owned && links::is_link_to(&link, &target) {
             continue;
         }
+        // A link the bootstrapper made (or any link that already resolves to this binary) is
+        // satisfied: it stays bootstrapper-owned, unrecorded, and needs no note.
+        if fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink())
+            && fs::canonicalize(&link).is_ok_and(|p| p == exe)
+        {
+            continue;
+        }
         if fs::symlink_metadata(&link).is_ok() {
             notes.push(Note::Kept(format!(
                 "{shown} exists and vibe did not create it \u{2014} not replaced"

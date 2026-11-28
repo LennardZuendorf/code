@@ -580,6 +580,49 @@ fn foreign_file_where_a_symlink_belongs_is_kept() {
 }
 
 #[test]
+fn bootstrapper_links_to_the_running_binary_are_silently_satisfied() {
+    // install.sh creates `vibe-spec` / `vibe-flow` before `vibe install` runs: no "kept" note,
+    // the links stay as they are and are never recorded or removed by uninstall.
+    let (home, kit, _repo) = setup("multicall-bootstrapped");
+    let bin = copied_binary(&home);
+    for name in ["vibe-spec", "vibe-flow"] {
+        symlink("vibe", home.path(&format!("pkg/{name}"))).unwrap();
+    }
+    for _ in 0..2 {
+        let out = run_copy(
+            &home,
+            &bin,
+            &["install", "--toolkit", kit.to_str().unwrap(), "--opencode"],
+        );
+        assert_ok(&out);
+        assert!(
+            !out.text()
+                .lines()
+                .any(|l| l.starts_with("kept ")
+                    && (l.contains("vibe-spec") || l.contains("vibe-flow"))),
+            "{}",
+            out.text()
+        );
+        assert!(
+            !out.text().lines().any(|l| l.starts_with("linked ")
+                && (l.contains("vibe-spec") || l.contains("vibe-flow"))),
+            "{}",
+            out.text()
+        );
+    }
+    let state = read(&global_state(&home));
+    assert!(!state.contains("pkg/vibe-spec"), "unrecorded: {state}");
+    assert_ok(&run_copy(&home, &bin, &["uninstall"]));
+    for name in ["vibe-spec", "vibe-flow"] {
+        assert_eq!(
+            fs::read_link(home.path(&format!("pkg/{name}"))).unwrap(),
+            Path::new("vibe"),
+            "bootstrapper-owned links outlive uninstall"
+        );
+    }
+}
+
+#[test]
 fn multicall_names_dispatch_in_the_build_tree_too() {
     let (home, _kit, _repo) = setup("multicall-names");
     let link = home.path("tools/vibe-flow");
