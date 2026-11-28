@@ -458,7 +458,9 @@ pub fn record_stamp(paths: &Paths, state: State, stamp: Stamp, out: &mut Outcome
     new
 }
 
-fn save(paths: &Paths, new: &State, out: &mut Outcome) -> bool {
+/// Writes `new` to `state.json` under the lock the caller holds. False when it failed (the
+/// reason is in `out.failed`).
+pub fn save(paths: &Paths, new: &State, out: &mut Outcome) -> bool {
     if let Err(e) =
         verify_path(&paths.lock_file()).and_then(|()| paths.guard_parent(&paths.state_file()))
     {

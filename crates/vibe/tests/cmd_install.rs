@@ -1011,12 +1011,18 @@ fn install_local_dir_must_exist() {
 }
 
 #[test]
-fn uninstall_and_doctor_refuse_host_and_scope_flags_for_now() {
-    let home = Home::new("host-flags-refused");
-    for args in [["uninstall", "--omp"], ["doctor", "--local"]] {
-        let out = home.vibe(&args, &[]);
-        assert_eq!(out.code, 2, "{args:?}: {}", out.stderr);
+fn uninstall_and_doctor_accept_host_and_scope_flags() {
+    let home = Home::new("host-flags-accepted");
+    // Nothing is installed: both commands run and say so, instead of refusing the flags.
+    for args in [
+        &["uninstall", "--omp"][..],
+        &["doctor", "--omp"][..],
+        &["doctor", "--json"][..],
+    ] {
+        let out = home.vibe(args, &[]);
+        assert_ne!(out.code, 2, "{args:?}: {}", out.stderr);
     }
+    assert_eq!(home.vibe(&["uninstall", "--omp"], &[]).code, 0);
 }
 
 // --- plugin install through the host CLIs (Task 6) ---------------------------------------

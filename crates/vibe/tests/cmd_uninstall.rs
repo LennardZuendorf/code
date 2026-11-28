@@ -448,3 +448,216 @@ fn a_project_only_claude_uninstall_removes_the_marketplace_from_the_repository()
     // Both ran in the repository: that is where its declaration lives.
     assert_eq!(home.host_cwds("claude"), [repo.clone(), repo]);
 }
+
+// --- Task 10: host-aware uninstall --------------------------------------------------------
+
+const HOSTS: [&str; 6] = ["claude", "codex", "droid", "opencode", "hermes", "omp"];
+
+/// A home shaped like the owner's machine, with every fake host CLI and a toolkit.
+fn host_home(name: &str) -> (Home, std::path::PathBuf) {
+    let home = Home::real_shaped(name);
+    common::fake_all(&home);
+    let kit = toolkit(&home);
+    (home, kit)
+}
+
+/// Everything in `before` is as it was; what is new is only the store, the state directory
+/// (it keeps its lock file) and nothing else. In particular `<data>` is gone.
+fn assert_restored(home: &Home, before: &std::collections::BTreeMap<String, Entry>, what: &str) {
+    let after = snapshot(home);
+    for (rel, entry) in before {
+        match (entry, after.get(rel)) {
+            (Entry::File(a, _), Some(Entry::File(b, _))) => {
+                assert_eq!(
+                    a,
+                    b,
+                    "{what}: {rel} differs: {}",
+                    String::from_utf8_lossy(b)
+                );
+            }
+            (a, Some(b)) => assert_eq!(a, b, "{what}: {rel}"),
+            (_, None) => panic!("{what}: {rel} is gone"),
+        }
+    }
+    for rel in after.keys() {
+        let allowed = before.contains_key(rel)
+            || rel.starts_with(".config/vibe")
+            || matches!(
+                rel.as_str(),
+                ".local" | ".local/state" | ".local/state/vibe" | ".local/state/vibe/lock"
+            );
+        assert!(allowed, "{what}: {rel} was created and not removed");
+    }
+}
+
+#[test]
+fn uninstall_restores_pre_install_bytes_per_host() {
+    for host in HOSTS {
+        let (home, kit) = host_home(&format!("uninstall-per-host-{host}"));
+        let before = snapshot(&home);
+        let flag = format!("--{host}");
+        assert_ok(&install(&home, &kit, &[&flag]));
+        assert!(state_path(&home).exists(), "{host}: no state after install");
+        let out = home.vibe(&["uninstall", &flag], &[]);
+        assert_ok(&out);
+        assert!(
+            !state_path(&home).exists(),
+            "{host}: state kept\n{}",
+            out.text()
+        );
+        assert!(
+            !home.path(".local/share/vibe/plugins").exists(),
+            "{host}: the materialized marketplace is still there"
+        );
+        assert_restored(&home, &before, host);
+    }
+}
+
+#[test]
+fn uninstall_with_empty_records_fails_loudly() {
+    let home = Home::with_store("uninstall-empty-records");
+    common::fake_all(&home);
+    let empty = "{\"v\":1,\"store_hash\":\"\",\"mcp_hash\":\"\",\"targets\":{},\"owned\":{}}";
+    home.write(".local/state/vibe/state.json", empty);
+    for args in [&["uninstall"][..], &["uninstall", "--codex"][..]] {
+        let out = home.vibe(args, &[]);
+        assert_eq!(out.code, 1, "{args:?}: {}\n{}", out.text(), out.stderr);
+        let said = format!("{}{}", out.text(), out.stderr);
+        assert!(said.contains("no records"), "{args:?}: {said}");
+        assert!(said.contains("state.json"), "{args:?}: {said}");
+    }
+    assert_eq!(home.read(".local/state/vibe/state.json"), empty);
+    // No state file at all is a plain "nothing installed".
+    fs::remove_file(home.path(".local/state/vibe/state.json")).unwrap();
+    let out = home.vibe(&["uninstall"], &[]);
+    assert_ok(&out);
+    assert_eq!(out.text(), "note nothing installed\n");
+}
+
+#[test]
+fn uninstall_after_reinstall_under_other_selection_strands_nothing() {
+    // Install A, install B, then one plain uninstall.
+    let (home, kit) = host_home("uninstall-strands-plain");
+    let before = snapshot(&home);
+    assert_ok(&install(&home, &kit, &["--claude"]));
+    assert_ok(&install(&home, &kit, &["--codex", "--hermes"]));
+    assert_ok(&install(&home, &kit, &["--claude"]));
+    assert_ok(&home.vibe(&["uninstall"], &[]));
+    assert_restored(&home, &before, "plain uninstall");
+
+    // Install A and B, then uninstall A, then B: the second run finishes the job.
+    let (home, kit) = host_home("uninstall-strands-split");
+    let before = snapshot(&home);
+    assert_ok(&install(&home, &kit, &["--claude"]));
+    assert_ok(&install(&home, &kit, &["--codex", "--opencode"]));
+    let out = home.vibe(&["uninstall", "--claude"], &[]);
+    assert_ok(&out);
+    // Codex and OpenCode are untouched: their records, their files, the shared skills hub
+    // and the marketplace they still point at.
+    assert!(state_path(&home).exists(), "{}", out.text());
+    let st = state(&home);
+    assert!(st.path(&["owned", "plugin_actions", "codex"]).is_some());
+    assert!(st.path(&["owned", "plugin_actions", "claude"]).is_none());
+    assert!(home.read(".codex/AGENTS.md").contains("vibe:"));
+    assert!(is_link(&home, ".agents/skills/spec"));
+    assert!(!is_link(&home, ".claude/skills/spec"));
+    assert!(home.path(".config/opencode/plugins/vibe.ts").is_file());
+    assert!(
+        home.path(&format!(
+            ".local/share/vibe/plugins/{}/.claude-plugin/marketplace.json",
+            env!("CARGO_PKG_VERSION")
+        ))
+        .is_file(),
+        "the marketplace codex uses was removed"
+    );
+    let out = home.vibe(&["uninstall", "--codex"], &[]);
+    assert_ok(&out);
+    // OpenCode alone is left: the shared hub stays with it.
+    assert!(state_path(&home).exists());
+    assert!(is_link(&home, ".agents/skills/spec"));
+    assert_ok(&home.vibe(&["uninstall", "--opencode"], &[]));
+    assert!(!state_path(&home).exists());
+    assert_restored(&home, &before, "split uninstall");
+}
+
+#[test]
+fn a_named_host_without_records_is_a_note_and_changes_nothing() {
+    let (home, kit) = host_home("uninstall-unrecorded-host");
+    assert_ok(&install(&home, &kit, &["--claude"]));
+    let before = snapshot(&home);
+    let out = home.vibe(&["uninstall", "--omp"], &[]);
+    assert_ok(&out);
+    assert!(
+        out.text().contains("nothing installed for omp"),
+        "{}",
+        out.text()
+    );
+    assert_eq!(snapshot(&home), before);
+    assert!(state_path(&home).exists());
+}
+
+#[test]
+fn uninstall_removes_stale_marketplace_versions_and_says_so_on_a_dry_run() {
+    let (home, kit) = host_home("uninstall-plugin-dirs");
+    assert_ok(&install(&home, &kit, &["--codex"]));
+    // An upgrade leaves the old version's directory behind.
+    let old = ".local/share/vibe/plugins/0.0.1";
+    home.write(&format!("{old}/.claude-plugin/marketplace.json"), "{}\n");
+    let now = format!(".local/share/vibe/plugins/{}", env!("CARGO_PKG_VERSION"));
+    let before = snapshot(&home);
+    let out = home.vibe(&["uninstall", "--dry-run"], &[]);
+    assert_ok(&out);
+    for dir in [&old.to_string(), &now] {
+        let line = format!("would remove {}", home.shown(dir));
+        assert!(
+            out.text().lines().any(|l| l == line),
+            "{line}\n{}",
+            out.text()
+        );
+    }
+    assert_eq!(snapshot(&home), before, "a dry run changed something");
+    assert_ok(&home.vibe(&["uninstall"], &[]));
+    assert!(!home.path(".local/share").exists());
+}
+
+#[test]
+fn a_failed_marketplace_add_leaves_nothing_behind_after_uninstall() {
+    let (home, kit) = host_home("uninstall-failed-add");
+    let before = snapshot(&home);
+    let out = home.vibe(
+        &["install", "--toolkit", kit.to_str().unwrap(), "--codex"],
+        &[("FAKE_FAIL_HOSTS", "codex")],
+    );
+    assert_eq!(out.code, 1, "{}\n{}", out.text(), out.stderr);
+    assert!(home.path(".local/share/vibe/plugins").is_dir());
+    assert_ok(&home.vibe(&["uninstall"], &[]));
+    assert_restored(&home, &before, "failed add");
+}
+
+#[test]
+fn local_uninstall_reverses_only_the_named_hosts() {
+    let (home, kit) = host_home("uninstall-local-hosts");
+    let repo = repo(&home);
+    let r = repo.to_str().unwrap();
+    assert_ok(&install(
+        &home,
+        &kit,
+        &["--claude", "--opencode", "--local", r],
+    ));
+    assert!(repo.join(".opencode/plugins/vibe.ts").is_file());
+    let out = home.vibe(&["uninstall", "--opencode", "--local", r], &[]);
+    assert_ok(&out);
+    assert!(!repo.join(".opencode/plugins/vibe.ts").exists());
+    // Claude's pointer and the repository's own init stay until the last host goes.
+    let recs = fs::read_to_string(repo.join(".vibe/install-state.json")).unwrap();
+    assert!(recs.contains("\"claude\""), "{recs}");
+    assert!(!recs.contains("\"opencode\""), "{recs}");
+    assert!(repo.join("AGENTS.md").is_file());
+    let out = home.vibe(&["uninstall", "--claude", "--local", r], &[]);
+    assert_ok(&out);
+    assert!(!repo.join(".vibe/install-state.json").exists());
+    assert!(!repo.join("AGENTS.md").exists());
+    // A host with no pointer here is a note, not a failure.
+    let out = home.vibe(&["uninstall", "--omp", "--local", r], &[]);
+    assert_ok(&out);
+}

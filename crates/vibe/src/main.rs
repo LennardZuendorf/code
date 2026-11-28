@@ -74,6 +74,9 @@ enum Command {
         hosts: HostArgs,
         #[command(flatten)]
         scope: ScopeArgs,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
     },
     /// The spec tool.
     Spec {
@@ -386,26 +389,19 @@ fn install_command(
     ))
 }
 
-/// `uninstall` and `doctor` act on every host; they take no host flag, for now.
-fn refuse_hosts(hosts: &HostArgs) -> Option<ExitCode> {
-    let named = hosts.named().map_or(true, |h| !h.is_empty());
-    (named || hosts.all).then(|| usage("host flags are not supported here yet"))
-}
-
-/// `doctor` acts on the global scope only, for now.
-fn refuse_selection(hosts: &HostArgs, scope: &ScopeArgs) -> Option<ExitCode> {
-    refuse_hosts(hosts).or_else(|| {
-        scope
-            .local
-            .is_some()
-            .then(|| usage("host and --local flags are not supported here yet"))
-    })
+/// The hosts a command acts on: the named ones; empty means every host (nothing named, or `--all`).
+fn selected_hosts(hosts: &HostArgs) -> Result<Vec<Harness>, String> {
+    if hosts.all {
+        return Ok(Vec::new());
+    }
+    hosts.named()
 }
 
 fn uninstall_command(hosts: &HostArgs, scope: &ScopeArgs, dry_run: bool) -> ExitCode {
-    if let Some(refused) = refuse_hosts(hosts) {
-        return refused;
-    }
+    let hosts = match selected_hosts(hosts) {
+        Ok(h) => h,
+        Err(e) => return usage(&e),
+    };
     let scope = match scope.resolve() {
         Ok(s) => s,
         Err(e) => return usage(&e),
@@ -421,6 +417,7 @@ fn uninstall_command(hosts: &HostArgs, scope: &ScopeArgs, dry_run: bool) -> Exit
         return code(cmd::uninstall::uninstall_local(
             &paths,
             &repo,
+            &hosts,
             dry_run,
             "claude",
             &mut io::stdout(),
@@ -429,6 +426,7 @@ fn uninstall_command(hosts: &HostArgs, scope: &ScopeArgs, dry_run: bool) -> Exit
     }
     code(cmd::uninstall::uninstall(
         &paths,
+        &hosts,
         dry_run,
         "claude",
         &mut io::stdout(),
@@ -436,16 +434,34 @@ fn uninstall_command(hosts: &HostArgs, scope: &ScopeArgs, dry_run: bool) -> Exit
     ))
 }
 
-fn doctor_command(hosts: &HostArgs, scope: &ScopeArgs) -> ExitCode {
-    if let Some(refused) = refuse_selection(hosts, scope) {
-        return refused;
-    }
+fn doctor_command(hosts: &HostArgs, scope: &ScopeArgs, json: bool) -> ExitCode {
+    let hosts = match selected_hosts(hosts) {
+        Ok(h) => h,
+        Err(e) => return usage(&e),
+    };
+    let scope = match scope.resolve() {
+        Ok(s) => s,
+        Err(e) => return usage(&e),
+    };
     let paths = match Paths::from_env(&Env::from_process()) {
         Ok(p) => p,
         Err(e) => return refuse(&e.to_string()),
     };
+    let local = match &scope {
+        Scope::Local(repo) if !repo.is_dir() => {
+            return usage(&format!("--local {}: not a directory", repo.display()));
+        }
+        Scope::Local(repo) => Some(repo.as_path()),
+        Scope::Global => None,
+    };
+    let opts = cmd::doctor::DoctorOpts {
+        hosts: &hosts,
+        local,
+        json,
+    };
     code(cmd::doctor::doctor(
         &paths,
+        &opts,
         &mut io::stdout(),
         &mut io::stderr(),
     ))
@@ -494,7 +510,7 @@ fn main() -> ExitCode {
             scope,
             dry_run,
         } => uninstall_command(&hosts, &scope, dry_run),
-        Command::Doctor { hosts, scope } => doctor_command(&hosts, &scope),
+        Command::Doctor { hosts, scope, json } => doctor_command(&hosts, &scope, json),
         Command::Spec { args } => {
             let args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
             code(cmd::spec::spec(&args))

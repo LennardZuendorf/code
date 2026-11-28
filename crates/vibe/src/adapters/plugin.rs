@@ -11,7 +11,7 @@ use vibe_core::markers::Style;
 use super::{Ctx, shared};
 use crate::paths::{Harness, Scope};
 use crate::plan::{CliOp, Note, OnFailure, OwnedEdit, PlanItem, Projection, block_item};
-use crate::state::{PluginAction, plugin_key};
+use crate::state::{PluginAction, is_host_key, plugin_key};
 
 /// The plugin's name in every marketplace.
 const PLUGIN: &str = "vibe";
@@ -161,13 +161,6 @@ fn registered_elsewhere(ctx: &Ctx, h: Harness, key: &str, name: &str, dir: &str)
     ctx.state.owned.plugin_actions.iter().any(|(k, a)| {
         k != key && is_host_key(k, h) && a.marketplace == name && a.marketplace_dir == dir
     })
-}
-
-fn is_host_key(key: &str, h: Harness) -> bool {
-    key == h.id()
-        || key
-            .strip_prefix(h.id())
-            .is_some_and(|rest| rest.starts_with('@'))
 }
 
 fn push_uninstall(

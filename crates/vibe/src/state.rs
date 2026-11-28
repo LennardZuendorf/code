@@ -390,6 +390,46 @@ impl State {
     }
 }
 
+/// True when `key` is `host` or `host@<repository>`.
+pub fn is_host_key(key: &str, h: Harness) -> bool {
+    key == h.id()
+        || key
+            .strip_prefix(h.id())
+            .is_some_and(|rest| rest.starts_with('@'))
+}
+
+impl State {
+    /// True when something in the state belongs to `h` alone: a plugin install or file, a
+    /// hook, owned MCP servers, or a target hash with the host's prefix (`codex:` also covers
+    /// the project config blocks). Links, created paths and the cache stamps are shared.
+    pub fn host_records(&self, h: Harness) -> bool {
+        let id = h.id();
+        let o = &self.owned;
+        o.plugin_actions.keys().any(|k| is_host_key(k, h))
+            || o.plugins.keys().any(|k| is_host_key(k, h))
+            || o.hooks.contains_key(id)
+            || (h == Harness::Claude && !o.mcp_claude.is_empty())
+            || o.mcp_names.get(id).is_some_and(|n| !n.is_empty())
+            || self
+                .targets
+                .keys()
+                .any(|k| k.strip_prefix(id).is_some_and(|r| r.starts_with(':')))
+    }
+
+    /// How many records the state holds: every owned entry and every target hash.
+    pub fn record_count(&self) -> usize {
+        let o = &self.owned;
+        o.mcp_claude.len()
+            + o.mcp_names.values().map(Vec::len).sum::<usize>()
+            + o.hooks.len()
+            + o.plugins.len()
+            + o.links.len()
+            + o.created.len()
+            + o.plugin_actions.len()
+            + self.targets.len()
+    }
+}
+
 fn set_or_clear(map: &mut BTreeMap<String, String>, h: Harness, value: Option<String>) {
     match value {
         Some(v) => {

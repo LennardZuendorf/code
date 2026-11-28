@@ -158,6 +158,10 @@ fn flow_session_start(event: &Event, payload: &[u8]) -> Owned {
     flow_context(vibe_flow::hook::session_start(&flow_paths(event), payload))
 }
 
+/// What the store's `AGENTS.md` is introduced with in the first-turn context; `vibe doctor`
+/// counts it against Hermes's spill limit.
+pub const INSTRUCTIONS_PREFIX: &str = "Global instructions (the vibe store's AGENTS.md):\n\n";
+
 /// The store's `AGENTS.md` as model-facing context: Hermes reads no global `AGENTS.md`, so the
 /// first turn of a session carries it. Read at hook time, so an edited store applies at once.
 /// Silent when the store has none, or when it cannot be read.
@@ -184,10 +188,7 @@ fn store_instructions() -> Owned {
     }
     match std::fs::read_to_string(&file) {
         Ok(text) if !text.trim().is_empty() => Owned {
-            verdict: Verdict::Context(format!(
-                "Global instructions (the vibe store's AGENTS.md):\n\n{}",
-                text.trim_end()
-            )),
+            verdict: Verdict::Context(format!("{INSTRUCTIONS_PREFIX}{}", text.trim_end())),
             diag: String::new(),
         },
         Ok(_) => pass(String::new()),

@@ -14,7 +14,63 @@ use crate::repoinit;
 use crate::state;
 use crate::store::Store;
 
-fn plan(paths: &Paths, state: &state::State, bin: &Path) -> Projection {
+/// The hosts a global uninstall reverses, and whether that is every host that has records.
+struct Selection {
+    /// The hosts whose recorded actions are reversed.
+    hosts: Vec<Harness>,
+    /// True when no other host has records of its own: the shared records (links, created
+    /// paths, the marketplace directories, `state.json`) go as well.
+    full: bool,
+}
+
+/// The hosts that share the skills hub in `~/.agents/skills`.
+const HUB_HOSTS: [Harness; 5] = [
+    Harness::Codex,
+    Harness::Opencode,
+    Harness::Droid,
+    Harness::Omp,
+    Harness::Hermes,
+];
+
+/// Picks the hosts from the named ones. Nothing named means every host. A named host that
+/// has no records is left out (the caller says so): uninstall reverses recorded actions only.
+fn select(state: &state::State, named: &[Harness]) -> Selection {
+    let hosts: Vec<Harness> = if named.is_empty() {
+        Harness::ALL.to_vec()
+    } else {
+        Harness::ALL
+            .into_iter()
+            .filter(|h| named.contains(h) && state.host_records(*h))
+            .collect()
+    };
+    let full = named.is_empty()
+        || Harness::ALL
+            .iter()
+            .all(|h| hosts.contains(h) || !state.host_records(*h));
+    Selection { hosts, full }
+}
+
+/// True when the recorded link `path` goes with the selection: a partial run takes only the
+/// links of the selected hosts. Claude's own skills directory belongs to Claude; the shared
+/// hub goes when no host outside the selection still uses it; the multicall links go only with
+/// a full run.
+fn link_goes(paths: &Paths, state: &state::State, sel: &Selection, path: &str) -> bool {
+    if sel.full {
+        return true;
+    }
+    let Some(dir) = Path::new(path).parent() else {
+        return false;
+    };
+    if dir == paths.claude_dir.join("skills") {
+        return sel.hosts.contains(&Harness::Claude);
+    }
+    dir == paths.agents_skills
+        && HUB_HOSTS
+            .iter()
+            .all(|h| sel.hosts.contains(h) || !state.host_records(*h))
+}
+
+fn plan(paths: &Paths, state: &state::State, bin: &Path, sel: &Selection) -> Projection {
     let store = Store::empty();
     let ctx = Ctx {
         paths,
@@ -25,10 +81,13 @@ fn plan(paths: &Paths, state: &state::State, bin: &Path) -> Projection {
         harnesses: &Harness::ALL,
     };
     let mut proj = Projection::default();
-    for h in Harness::ALL {
-        proj.merge(adapters::plan_uninstall(&ctx, h));
+    for h in &sel.hosts {
+        proj.merge(adapters::plan_uninstall(&ctx, *h));
     }
     for (path, target) in &state.owned.links {
+        if !link_goes(paths, state, sel, path) {
+            continue;
+        }
         let at = proj.items.len();
         proj.items.push(PlanItem::LinkRemove {
             path: PathBuf::from(path),
@@ -44,6 +103,50 @@ fn plan(paths: &Paths, state: &state::State, bin: &Path) -> Projection {
         ));
     }
     proj
+}
+
+/// The marketplace directories vibe laid down that no remaining plugin record points at: the
+/// direct children of `<data>/plugins` that carry the marketplace manifest. Found by
+/// scanning, not only through the records, so a directory left by a failed `marketplace add`
+/// or by an older version is removed too. A `<data>/plugins` that is not a real directory is
+/// refused.
+fn stale_marketplaces(paths: &Paths, remaining: &BTreeSet<String>) -> Result<Vec<PathBuf>, String> {
+    let base = paths.plugins_dir();
+    match fs::symlink_metadata(&base) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{}: {e}", base.display())),
+        Ok(m) if m.is_dir() => {}
+        Ok(_) => {
+            return Err(format!(
+                "{}: not a real directory \u{2014} marketplaces not removed",
+                base.display()
+            ));
+        }
+    }
+    let entries = fs::read_dir(&base).map_err(|e| format!("{}: {e}", base.display()))?;
+    let mut dirs: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()))
+        .filter(|p| {
+            fs::symlink_metadata(p.join(".claude-plugin").join("marketplace.json"))
+                .is_ok_and(|m| m.is_file())
+        })
+        .filter(|p| !remaining.contains(&p.display().to_string()))
+        .collect();
+    dirs.sort();
+    Ok(dirs)
+}
+
+/// The marketplace directories that the plugin records still left in `state` point at.
+fn referenced(state: &state::State, going: &[Harness]) -> BTreeSet<String> {
+    state
+        .owned
+        .plugin_actions
+        .iter()
+        .filter(|(k, _)| !going.iter().any(|h| state::is_host_key(k, *h)))
+        .map(|(_, a)| a.marketplace_dir.clone())
+        .collect()
 }
 
 /// The created directories (deepest first, never under the store) that exist.
@@ -108,23 +211,68 @@ fn with_link_dirs(paths: &Paths, state: &state::State) -> Paths {
     scoped
 }
 
-fn run(paths: &Paths, dry_run: bool, claude_bin: &str) -> Result<Outcome, String> {
+fn ids(hosts: &[Harness]) -> String {
+    hosts.iter().map(|h| h.id()).collect::<Vec<_>>().join(", ")
+}
+
+fn run(
+    paths: &Paths,
+    named: &[Harness],
+    dry_run: bool,
+    claude_bin: &str,
+) -> Result<Outcome, String> {
     let state = state::load(paths)?;
+    if state.record_count() == 0 {
+        return Err(format!(
+            "{}: no records \u{2014} refusing to claim a clean restore; if nothing is installed, remove the file by hand",
+            paths.state_file().display()
+        ));
+    }
+    let sel = select(&state, named);
+    let unrecorded: Vec<Harness> = named
+        .iter()
+        .copied()
+        .filter(|h| !sel.hosts.contains(h))
+        .collect();
+    let mut notes = Vec::new();
+    if !unrecorded.is_empty() {
+        notes.push(Note::Info(format!(
+            "nothing installed for {}",
+            ids(&unrecorded)
+        )));
+    }
+    if sel.hosts.is_empty() {
+        return Ok(Outcome {
+            notes,
+            ..Outcome::default()
+        });
+    }
     let paths = &with_link_dirs(paths, &state);
     let bin = common::vibe_bin().unwrap_or_default();
-    let proj = plan(paths, &state, &bin);
+    let proj = plan(paths, &state, &bin, &sel);
     let created = state.owned.created.clone();
-    let would_remove = dry_run.then(|| dirs_to_remove(paths, &created, &proj));
-    let (mut outcome, _) = exec::apply(paths, proj, state, dry_run, claude_bin);
+    let predicted = dry_run.then(|| {
+        (
+            dirs_to_remove(paths, &created, &proj),
+            referenced(&state, &sel.hosts),
+        )
+    });
+    let (mut outcome, after) = exec::apply(paths, proj, state, dry_run, claude_bin);
+    outcome.notes.extend(notes);
     let state_line = format!("remove {}", paths.state_file().display());
-    if dry_run {
+    if let Some((would_remove, remaining)) = predicted {
+        let market = stale_marketplaces(paths, &remaining)?;
         outcome.applied.extend(
-            would_remove
-                .unwrap_or_default()
-                .into_iter()
-                .map(|l| format!("would {l}")),
+            market
+                .iter()
+                .map(|d| format!("would remove {}", d.display())),
         );
-        outcome.applied.push(format!("would {state_line}"));
+        outcome
+            .applied
+            .extend(would_remove.into_iter().map(|l| format!("would {l}")));
+        if sel.full {
+            outcome.applied.push(format!("would {state_line}"));
+        }
         return Ok(outcome);
     }
     let refused = outcome.notes.iter().any(|n| matches!(n, Note::Refused(_)));
@@ -132,21 +280,48 @@ fn run(paths: &Paths, dry_run: bool, claude_bin: &str) -> Result<Outcome, String
         return Ok(outcome);
     }
     vibe_core::lock::verify_path(&paths.lock_file())?;
+    let remaining = referenced(&after, &[]);
+    for dir in stale_marketplaces(paths, &remaining)? {
+        fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        outcome.applied.push(format!("remove {}", dir.display()));
+    }
+    // `<data>/plugins` is vibe's own directory: it goes once nothing is left in it.
+    if fs::remove_dir(paths.plugins_dir()).is_ok() {
+        outcome
+            .applied
+            .push(format!("remove {}", paths.plugins_dir().display()));
+    }
+    vibe_core::lock::verify_path(&paths.lock_file())?;
     outcome.applied.extend(remove_created_dirs(paths, &created));
     vibe_core::lock::verify_path(&paths.lock_file())?;
-    fs::remove_file(paths.state_file())
-        .map_err(|e| format!("{}: {e}", paths.state_file().display()))?;
-    outcome.applied.push(state_line);
+    if sel.full {
+        fs::remove_file(paths.state_file())
+            .map_err(|e| format!("{}: {e}", paths.state_file().display()))?;
+        outcome.applied.push(state_line);
+    } else {
+        // Other hosts stay installed: keep their records, forget the paths that are gone.
+        let mut rest = after;
+        rest.owned
+            .created
+            .retain(|p| fs::symlink_metadata(p).is_ok());
+        if !exec::save(paths, &rest, &mut outcome) {
+            return Ok(outcome);
+        }
+    }
     Ok(outcome)
 }
 
-/// Runs `vibe uninstall`. The plan comes from `state.json` alone; the store directory is
-/// never touched, and neither is the state directory: it keeps its (released) lock file.
-/// A failed or refused target keeps `state.json` and the created directories, so a re-run
-/// finishes the job once the target is repaired. Exit 1 when something failed, a target was refused or another run holds
-/// the lock. A dry run reads only: it takes no lock.
+/// Runs `vibe uninstall [hosts]`. The plan comes from `state.json` alone; the store directory
+/// is never touched, and neither is the state directory: it keeps its (released) lock file.
+/// Nothing named means every host; a named host reverses only its own records, and the
+/// shared ones (skills hub, multicall links, marketplaces, `state.json`) go with the last
+/// host. A failed or refused target keeps `state.json` and the created directories, so a
+/// re-run finishes the job once the target is repaired. Exit 1 when something failed, a
+/// target was refused, `state.json` holds no records, or another run holds the lock. No state
+/// file at all is "nothing installed", exit 0. A dry run reads only: it takes no lock.
 pub fn uninstall(
     paths: &Paths,
+    hosts: &[Harness],
     dry_run: bool,
     claude_bin: &str,
     out: &mut dyn Write,
@@ -156,7 +331,7 @@ pub fn uninstall(
         let _ = writeln!(out, "note nothing installed");
         return 0;
     }
-    let work = || run(paths, dry_run, claude_bin);
+    let work = || run(paths, hosts, dry_run, claude_bin);
     let result = if dry_run {
         Ok(Some(work()))
     } else {
@@ -170,6 +345,11 @@ pub fn uninstall(
 struct LocalPlan {
     proj: Projection,
     kept: Vec<Record>,
+    /// Pointer records of hosts that were not named: they stay, and so does the repository's
+    /// own init.
+    left: Vec<Record>,
+    /// Pointer records of the named hosts (all of them when no host was named).
+    taken: usize,
 }
 
 /// True when the recorded project scope of `action` is `repo`.
@@ -258,7 +438,13 @@ fn plan_pointer(ctx: &Ctx, repo: &Path, rec: &Record, plan: &mut LocalPlan) {
     }
 }
 
-fn plan_local(paths: &Paths, repo: &Path, records: &LocalState, state: &state::State) -> LocalPlan {
+fn plan_local(
+    paths: &Paths,
+    repo: &Path,
+    records: &LocalState,
+    state: &state::State,
+    named: &[Harness],
+) -> LocalPlan {
     let store = Store::empty();
     let ctx = Ctx {
         paths,
@@ -271,22 +457,34 @@ fn plan_local(paths: &Paths, repo: &Path, records: &LocalState, state: &state::S
     let mut plan = LocalPlan {
         proj: Projection::default(),
         kept: Vec::new(),
+        left: Vec::new(),
+        taken: 0,
     };
     for rec in records
         .records
         .iter()
         .filter(|r| matches!(r.kind, Kind::Plugin | Kind::File | Kind::Config))
     {
+        let host = rec.host.as_deref().and_then(Harness::parse);
+        if !named.is_empty() && !host.is_some_and(|h| named.contains(&h)) {
+            plan.left.push(rec.clone());
+            continue;
+        }
+        plan.taken += 1;
         plan_pointer(&ctx, repo, rec, &mut plan);
     }
-    plan.proj
-        .merge(repoinit::plan_uninstall(paths, repo, records));
+    // The repository's own init goes with the last host.
+    if plan.left.is_empty() && (named.is_empty() || plan.taken > 0) {
+        plan.proj
+            .merge(repoinit::plan_uninstall(paths, repo, records));
+    }
     plan
 }
 
 fn run_local(
     paths: &Paths,
     repo: &Path,
+    named: &[Harness],
     dry_run: bool,
     claude_bin: &str,
 ) -> Result<Outcome, String> {
@@ -308,7 +506,22 @@ fn run_local(
         ));
     }
     let state = state::load(paths)?;
-    let LocalPlan { proj, kept } = plan_local(paths, repo, &records, &state);
+    let LocalPlan {
+        proj,
+        kept,
+        left,
+        taken,
+    } = plan_local(paths, repo, &records, &state, named);
+    if !named.is_empty() && taken == 0 {
+        return Ok(Outcome {
+            notes: vec![Note::Info(format!(
+                "nothing installed for {} in {}",
+                ids(named),
+                repo.display()
+            ))],
+            ..Outcome::default()
+        });
+    }
     let removed = crate::legacy::removed_paths(&proj.items);
     let (mut outcome, _) = exec::apply(paths, proj, state, dry_run, claude_bin);
     let line = format!("remove {}", shown.display());
@@ -321,18 +534,27 @@ fn run_local(
         return Ok(outcome);
     }
     crate::legacy::prune_emptied(repo, &removed);
-    if kept.is_empty() {
+    // What stays: pointers that could not be reversed, pointers of hosts not named and, while
+    // any host stays, the repository's own records.
+    let mut rest = kept.clone();
+    if !left.is_empty() {
+        rest.extend(left);
+        rest.extend(
+            records
+                .records
+                .iter()
+                .filter(|r| !matches!(r.kind, Kind::Plugin | Kind::File | Kind::Config))
+                .cloned(),
+        );
+    }
+    if rest.is_empty() {
         localstate::save(paths, repo, &LocalState::default())?;
         let _ = fs::remove_dir(repo.join(".vibe"));
         outcome.applied.push(line);
-    } else {
-        localstate::save(
-            paths,
-            repo,
-            &LocalState {
-                records: kept.clone(),
-            },
-        )?;
+        return Ok(outcome);
+    }
+    localstate::save(paths, repo, &LocalState { records: rest })?;
+    if !kept.is_empty() {
         outcome.failed.push(format!(
             "restore is not clean: {} plugin record(s) kept in {} because the plugin could not be removed from here; remove it with the host's own plugin command, then delete that file",
             kept.len(),
@@ -348,12 +570,13 @@ fn run_local(
 pub fn uninstall_local(
     paths: &Paths,
     repo: &Path,
+    hosts: &[Harness],
     dry_run: bool,
     claude_bin: &str,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
-    let work = || run_local(paths, repo, dry_run, claude_bin);
+    let work = || run_local(paths, repo, hosts, dry_run, claude_bin);
     let result = if dry_run {
         Ok(Some(work()))
     } else {

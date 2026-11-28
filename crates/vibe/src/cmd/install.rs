@@ -649,7 +649,14 @@ fn run(paths: &Paths, opts: &InstallOpts, claude_bin: &str) -> Result<Outcome, S
         claude_skipped,
     } = select(paths, opts, &store, claude_bin);
     let version = env!("CARGO_PKG_VERSION");
+    let mut fresh_dirs = Vec::new();
     let dir = if !opts.dry_run && harnesses.iter().any(|h| plugin::has_plugin_cli(*h)) {
+        // Directories the materialization will create: recorded as created, so uninstall
+        // removes them when they are empty again.
+        fresh_dirs = missing_dirs(
+            &paths.plugins_dir().join(version).join("marketplace"),
+            &mut BTreeSet::new(),
+        );
         payload::materialize(paths, &bin, version)?
     } else {
         paths.plugins_dir().join(version)
@@ -664,6 +671,14 @@ fn run(paths: &Paths, opts: &InstallOpts, claude_bin: &str) -> Result<Outcome, S
         made_dir,
         notes: planned_notes,
     } = plan(&scoped, opts, &state, store, &bin, &harnesses, &target)?;
+    proj.edits.extend(fresh_dirs.iter().map(|d| {
+        (
+            usize::MAX,
+            OwnedEdit::Created {
+                path: d.display().to_string(),
+            },
+        )
+    }));
     let mut notes = select_notes;
     notes.extend(planned_notes);
     let local = match &opts.scope {
