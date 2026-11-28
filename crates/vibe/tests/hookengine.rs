@@ -1082,3 +1082,149 @@ fn a_header_quoted_inside_a_hunk_is_not_a_header_but_a_real_one_after_it_still_i
     let (code, _) = patch_event(Harness::Hermes, "patch", "patch", &proj, &real);
     assert_eq!(code, 2);
 }
+
+// --- Codex apply_patch / Droid ApplyPatch -----------------------------------------------------
+
+/// The host's patch fixture, re-homed on `proj`, with the patch text moved to `field` and
+/// `paths` swapped in for the fixture's file.
+fn host_patch(host: Harness, proj: &Path, field: &str, paths: &[&str]) -> Vec<u8> {
+    let mut v = json(&fixture(host, "pre-tool-patch"));
+    let body: String = paths
+        .iter()
+        .map(|p| format!("*** Update File: {p}\n@@\n-a\n+b\n"))
+        .collect();
+    v["cwd"] = Value::String(proj.display().to_string());
+    v["tool_input"] = serde_json::json!({
+        field: format!("*** Begin Patch\n{body}*** End Patch"),
+    });
+    v.to_string().into_bytes()
+}
+
+const PATCH_HOSTS: [(Harness, [&str; 3]); 2] = [
+    (Harness::Codex, ["command", "input", "patch"]),
+    (Harness::Droid, ["command", "input", "patch"]),
+];
+
+#[test]
+fn codex_and_droid_patch_to_a_guarded_spec_path_is_blocked_from_every_field() {
+    let (_home, proj) = project("engine-patch-block");
+    for (host, fields) in PATCH_HOSTS {
+        for field in fields {
+            for path in [
+                "docs/spec/lessons.md",
+                &proj.join("docs/spec/lessons.md").display().to_string(),
+            ] {
+                let (code, out) = run(
+                    host,
+                    Kind::PreTool,
+                    &host_patch(host, &proj, field, &[path]),
+                );
+                assert_eq!(code, 2, "{} {field} {path}", host.id());
+                assert_eq!(json(&out)["decision"], "block", "{} {field}", host.id());
+            }
+        }
+    }
+}
+
+#[test]
+fn codex_and_droid_patch_naming_a_guarded_path_among_several_is_blocked() {
+    let (_home, proj) = project("engine-patch-multi");
+    for (host, _) in PATCH_HOSTS {
+        let raw = host_patch(
+            host,
+            &proj,
+            "command",
+            &["src/a.rs", "docs/spec/lessons.md"],
+        );
+        assert_eq!(run(host, Kind::PreTool, &raw).0, 2, "{}", host.id());
+    }
+}
+
+#[test]
+fn codex_and_droid_patch_touching_only_src_passes() {
+    let (_home, proj) = project("engine-patch-src");
+    for (host, fields) in PATCH_HOSTS {
+        for field in fields {
+            let raw = host_patch(host, &proj, field, &["src/a.rs"]);
+            assert_eq!(
+                run(host, Kind::PreTool, &raw),
+                (0, Vec::new()),
+                "{} {field}",
+                host.id()
+            );
+        }
+    }
+}
+
+#[test]
+fn codex_and_droid_patch_in_an_unknown_field_fails_open() {
+    let (_home, proj) = project("engine-patch-unknown");
+    for (host, _) in PATCH_HOSTS {
+        let raw = host_patch(host, &proj, "patch_text", &["docs/spec/lessons.md"]);
+        assert_eq!(
+            run(host, Kind::PreTool, &raw),
+            (0, Vec::new()),
+            "{}",
+            host.id()
+        );
+    }
+}
+
+#[test]
+fn a_shell_command_quoting_a_patch_is_not_parsed_as_a_patch() {
+    let (_home, proj) = project("engine-patch-bash");
+    let raw = serde_json::json!({
+        "hook_event_name": "PreToolUse", "cwd": proj, "tool_name": "Bash",
+        "tool_input": {"command": "cat <<'EOF'\n*** Update File: docs/spec/lessons.md\nEOF"},
+    })
+    .to_string();
+    assert_eq!(run(Harness::Codex, Kind::PreTool, raw.as_bytes()).0, 0);
+}
+
+#[test]
+fn the_events_own_file_path_is_judged_next_to_a_multi_file_patch() {
+    let (_home, proj) = project("engine-patch-own-path");
+    let lessons = proj.join("docs/spec/lessons.md").display().to_string();
+    for host in [Harness::Opencode, Harness::Codex] {
+        let tool = if host == Harness::Codex {
+            "apply_patch"
+        } else {
+            "edit"
+        };
+        let raw = serde_json::json!({
+            "hook_event_name": "PreToolUse", "cwd": proj, "tool_name": tool,
+            "tool_input": {
+                "file_path": lessons,
+                "command": "*** Begin Patch\n*** Update File: a.rs\n@@\n-a\n+b\n*** Update File: b.rs\n@@\n-a\n+b\n*** End Patch",
+                "patchText": "*** Begin Patch\n*** Update File: a.rs\n@@\n-a\n+b\n*** Update File: b.rs\n@@\n-a\n+b\n*** End Patch",
+            },
+        })
+        .to_string();
+        assert_eq!(
+            run(host, Kind::PreTool, raw.as_bytes()).0,
+            2,
+            "{}",
+            host.id()
+        );
+    }
+}
+
+#[test]
+fn codex_and_droid_patch_post_tool_runs_the_per_file_loop_without_blocking() {
+    let (_home, proj) = project("engine-patch-post");
+    for (host, _) in PATCH_HOSTS {
+        let mut v = json(&host_patch(
+            host,
+            &proj,
+            "command",
+            &["src/a.rs", "src/b.rs"],
+        ));
+        v["hook_event_name"] = Value::String("PostToolUse".into());
+        assert_eq!(
+            run(host, Kind::PostTool, v.to_string().as_bytes()),
+            (0, Vec::new()),
+            "{}",
+            host.id()
+        );
+    }
+}

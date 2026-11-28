@@ -208,26 +208,34 @@ fn pre_tool_owners(event: &Event, payload: &[u8]) -> (Verdict, String) {
     ])
 }
 
-/// The pre-tool decision. A Hermes V4A `patch` (or an OpenCode/OMP patch with renames) can name
-/// several files in one call, and the event carries one target: each file is judged on its own
-/// and any block wins.
+/// The pre-tool decision. A patch (Hermes V4A `patch`, OpenCode/OMP patches, Codex `apply_patch`,
+/// Droid `ApplyPatch`) can name several files in one call, and the event carries one target:
+/// each file is judged on its own and any block wins.
 fn pre_tool(host: Harness, event: &Event, stdin: &[u8], payload: &[u8]) -> (Verdict, String) {
-    let files = if matches!(host, Harness::Hermes | Harness::Opencode | Harness::Omp) {
-        event::all_patched_paths(&event.tool_input)
-    } else {
-        Vec::new()
-    };
-    if files.len() < 2 {
-        return pre_tool_owners(event, payload);
+    per_file(host, event, stdin, payload, pre_tool_owners)
+}
+
+/// Runs `owners` once on `event`, or once per file of a patch with that file as the target.
+fn per_file(
+    host: Harness,
+    event: &Event,
+    stdin: &[u8],
+    payload: &[u8],
+    owners: fn(&Event, &[u8]) -> (Verdict, String),
+) -> (Verdict, String) {
+    let files = event::event_patch_files(host, event);
+    if files.is_empty() {
+        return owners(event, payload);
     }
     let mut verdicts = Vec::new();
     let mut diag = String::new();
     for file in files {
         let mut one = event.clone();
+        one.tool = event::owner_tool(host, event.tool.as_deref());
         if let Value::Object(map) = &mut one.tool_input {
             map.insert("file_path".into(), Value::String(file));
         }
-        let (verdict, d) = pre_tool_owners(&one, &one.owner_payload(stdin));
+        let (verdict, d) = owners(&one, &one.owner_payload(stdin));
         diag.push_str(&d);
         let blocked = matches!(verdict, Verdict::Block(_));
         verdicts.push(verdict);
@@ -236,6 +244,10 @@ fn pre_tool(host: Harness, event: &Event, stdin: &[u8], payload: &[u8]) -> (Verd
         }
     }
     (merge(verdicts), diag)
+}
+
+fn post_tool_owners(event: &Event, payload: &[u8]) -> (Verdict, String) {
+    chain(vec![Box::new(|| spec(event, "validate", payload))])
 }
 
 /// The store re-projection of `vibe hook session-start`: the notice line, when there is one.
@@ -284,7 +296,7 @@ fn execute(host: Harness, kind: Kind, stdin: &[u8]) -> Rendered {
             Box::new(|| flow_owned(vibe_flow::hook::stop(&flow_paths(&event), &payload))),
             Box::new(|| spec(&event, "validate", &payload)),
         ]),
-        Kind::PostTool => chain(vec![Box::new(|| spec(&event, "validate", &payload))]),
+        Kind::PostTool => per_file(host, &event, stdin, &payload, post_tool_owners),
         Kind::Prompt if host == Harness::Hermes && event.first_turn => chain(vec![
             Box::new(|| spec(&event, "session-start", &payload)),
             Box::new(|| flow_session_start(&event, &payload)),

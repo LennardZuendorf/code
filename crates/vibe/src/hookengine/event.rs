@@ -236,12 +236,58 @@ pub(crate) fn patched_paths(text: &str) -> Vec<String> {
     out
 }
 
+/// The fields a Codex `apply_patch` / Droid `ApplyPatch` call may carry its patch in. The real
+/// field name is unverified until a live Codex probe (smoke `pre-tool-patch`): the guard reads
+/// all three and fails open on any other shape.
+const HOST_PATCH_FIELDS: [&str; 3] = ["command", "input", "patch"];
+
+/// Whether `tool` is the apply-patch tool of a host whose patch text rides in
+/// [`HOST_PATCH_FIELDS`] (Codex `apply_patch`, Droid `ApplyPatch`).
+fn is_host_patch_tool(host: Harness, tool: Option<&str>) -> bool {
+    matches!(host, Harness::Codex | Harness::Droid)
+        && tool.is_some_and(|t| {
+            t.eq_ignore_ascii_case("apply_patch") || t.eq_ignore_ascii_case("applypatch")
+        })
+}
+
+/// Every file the patch text of `event` names, in order, then the event's own `file_path` when
+/// it is not among them. Hermes, OpenCode and OMP carry a patch in any of [`PATCH_FIELDS`];
+/// Codex and Droid only for their apply-patch tool, from [`HOST_PATCH_FIELDS`]. A shell
+/// command is never parsed as a patch.
+pub(crate) fn event_patch_files(host: Harness, event: &Event) -> Vec<String> {
+    let mut files = if matches!(host, Harness::Hermes | Harness::Opencode | Harness::Omp) {
+        all_patched_paths(&event.tool_input, &PATCH_FIELDS)
+    } else if is_host_patch_tool(host, event.tool.as_deref()) {
+        all_patched_paths(&event.tool_input, &HOST_PATCH_FIELDS)
+    } else {
+        Vec::new()
+    };
+    if files.is_empty() {
+        return files;
+    }
+    if let Some(own) = text(&event.tool_input, "file_path")
+        && !files.contains(&own)
+    {
+        files.push(own);
+    }
+    files
+}
+
+/// The tool name the Claude-shaped owners judge a patch call under.
+pub(crate) fn owner_tool(host: Harness, tool: Option<&str>) -> Option<String> {
+    if is_host_patch_tool(host, tool) {
+        Some("Edit".to_string())
+    } else {
+        tool.map(str::to_string)
+    }
+}
+
 /// Every file the patch text of `input` names, in order (a V4A patch can touch several).
-pub(crate) fn all_patched_paths(input: &Value) -> Vec<String> {
+fn all_patched_paths(input: &Value, fields: &[&str]) -> Vec<String> {
     let Some(map) = input.as_object() else {
         return Vec::new();
     };
-    PATCH_FIELDS
+    fields
         .iter()
         .filter_map(|k| map.get(*k).and_then(Value::as_str))
         .map(patched_paths)

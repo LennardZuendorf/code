@@ -979,7 +979,7 @@ fn host_checks(c: &Inputs, h: Harness, o: &mut Out) {
             "apply-patch-guard-gap",
             h,
             format!(
-                "{}'s patch tools are not path-guarded: the spec/flow guard sees edit and write tools only",
+                "{}'s patch tool is guarded by reading its patch text from the `command`, `input` and `patch` fields; the real field name is unverified until a live Codex probe, and a patch in any other field is not path-guarded",
                 h.id()
             ),
         );
