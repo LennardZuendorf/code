@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/run.sh — combined test runner: spec + flow + adapters + engine + oracles + contracts + literals + skills suites, plus live vibe-spec checks.
+# tests/run.sh — combined test runner: spec + flow + adapters + hookshim + engine + oracles + contracts + literals + skills + bootstrap suites, plus live vibe-spec checks.
 #
 # This is a reporter/aggregator: it runs ALL suites even when one fails, prints a
 # per-suite PASS/FAIL line plus a final summary, and exits non-zero if any suite
@@ -40,7 +40,7 @@ ROOT="$(_find_repo_root)" || { echo "cannot locate repo root (docs/spec/.spec/.g
 #
 # Two halves, because the suites nest: (1) dispatch on $BASH explicitly, and
 # (2) prepend a shim dir whose `bash` IS $BASH, so the ~200 nested
-# `bash "$SOME_SCRIPT"` calls inside the suites (install.sh, the hooks, the
+# `bash "$SOME_SCRIPT"` calls inside the suites (the hooks, the
 # flow scripts) inherit the same shell instead of re-resolving through PATH.
 SELF_BASH="${BASH:-}"
 if [[ -z "$SELF_BASH" || "$SELF_BASH" != /* ]]; then
@@ -63,8 +63,8 @@ fi
 # adapters folded under flow/tests/adapters), and the JS engine suite under
 # flow/engine/tests. `engine` runs under `node`, not `bash` — everything else
 # does — so interpreter is its own parallel array rather than assumed.
-SUITE_NAMES=(spec flow adapters hookshim engine oracles contracts literals skills)
-SUITE_INTERPRETERS=("$SELF_BASH" "$SELF_BASH" "$SELF_BASH" "$SELF_BASH" node "$SELF_BASH" "$SELF_BASH" "$SELF_BASH" "$SELF_BASH")
+SUITE_NAMES=(spec flow adapters hookshim engine oracles contracts literals skills bootstrap)
+SUITE_INTERPRETERS=("$SELF_BASH" "$SELF_BASH" "$SELF_BASH" "$SELF_BASH" node "$SELF_BASH" "$SELF_BASH" "$SELF_BASH" "$SELF_BASH" "$SELF_BASH")
 SUITE_SCRIPTS=(
   "spec/tests/run.sh"
   "flow/tests/run.sh"
@@ -75,6 +75,7 @@ SUITE_SCRIPTS=(
   "contracts/run.sh"
   "tests/literals/run.sh"
   "tests/skills/run.sh"
+  "tests/install-bootstrap.sh"
 )
 
 overall=0
