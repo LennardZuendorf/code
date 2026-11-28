@@ -195,7 +195,10 @@ fn first_patched_path(map: &Map<String, Value>) -> Option<String> {
         .find_map(|text| patched_paths(text).into_iter().next())
 }
 
-/// Every file named by the headers of a patch, in order.
+/// Every file named by the headers of a patch, in order: `Add|Update|Delete|Edit File`, the
+/// rename destination of `*** Move to:`, both sides of Hermes' `*** Move File: a -> b`, and
+/// OMP hashline `[PATH#TAG]` sections. A line quoted inside a hunk starts with `+`, `-` or a
+/// space and is never a header.
 pub(crate) fn patched_paths(text: &str) -> Vec<String> {
     const PREFIXES: [&str; 4] = [
         "*** Add File:",
@@ -206,19 +209,29 @@ pub(crate) fn patched_paths(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     for line in text.lines() {
         let line = line.trim_end();
-        let found = PREFIXES
-            .iter()
-            .find_map(|p| line.strip_prefix(p))
-            .map(|rest| rest.trim().trim_end_matches(" all").to_string())
-            .or_else(|| {
-                let inner = line.strip_prefix('[')?.strip_suffix(']')?;
-                let (path, tag) = inner.rsplit_once('#')?;
-                (tag.len() == 4 && tag.chars().all(|c| c.is_ascii_hexdigit()))
-                    .then(|| path.to_string())
-            });
-        if let Some(path) = found.filter(|p| !p.is_empty()) {
-            out.push(path);
+        let mut found: Vec<String> = Vec::new();
+        if let Some(rest) = PREFIXES.iter().find_map(|p| line.strip_prefix(p)) {
+            found.push(rest.trim().trim_end_matches(" all").to_string());
+        } else if let Some(rest) = line.strip_prefix("*** Move to:") {
+            found.push(rest.trim().to_string());
+        } else if let Some(rest) = line.strip_prefix("*** Move File:") {
+            match rest.split_once("->") {
+                Some((from, to)) => {
+                    found.push(from.trim().to_string());
+                    found.push(to.trim().to_string());
+                }
+                None => found.push(rest.trim().to_string()),
+            }
+        } else if let Some(path) = line
+            .strip_prefix('[')
+            .and_then(|l| l.strip_suffix(']'))
+            .and_then(|inner| inner.rsplit_once('#'))
+            .filter(|(_, tag)| tag.len() == 4 && tag.chars().all(|c| c.is_ascii_hexdigit()))
+            .map(|(path, _)| path.to_string())
+        {
+            found.push(path);
         }
+        out.extend(found.into_iter().filter(|p| !p.is_empty()));
     }
     out
 }

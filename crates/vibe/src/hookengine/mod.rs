@@ -206,10 +206,11 @@ fn pre_tool_owners(event: &Event, payload: &[u8]) -> (Verdict, String) {
     ])
 }
 
-/// The pre-tool decision. A Hermes V4A `patch` can edit several files in one call, and the
-/// event carries one target: each file is judged on its own and any block wins.
+/// The pre-tool decision. A Hermes V4A `patch` (or an OpenCode/OMP patch with renames) can name
+/// several files in one call, and the event carries one target: each file is judged on its own
+/// and any block wins.
 fn pre_tool(host: Harness, event: &Event, stdin: &[u8], payload: &[u8]) -> (Verdict, String) {
-    let files = if host == Harness::Hermes {
+    let files = if matches!(host, Harness::Hermes | Harness::Opencode | Harness::Omp) {
         event::all_patched_paths(&event.tool_input)
     } else {
         Vec::new()

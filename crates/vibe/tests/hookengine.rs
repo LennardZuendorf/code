@@ -990,3 +990,95 @@ fn hermes_first_turn_injects_the_store_instructions_once() {
         String::from_utf8_lossy(&out)
     );
 }
+
+fn patch_event(host: Harness, tool: &str, key: &str, proj: &Path, patch: &str) -> (u8, Vec<u8>) {
+    let raw = serde_json::json!({
+        "hook_event_name": if host == Harness::Hermes { "pre_tool_call" } else { "PreToolUse" },
+        "cwd": proj, "tool_name": tool, "tool_input": {key: patch}, "extra": {},
+    })
+    .to_string();
+    run(host, Kind::PreTool, raw.as_bytes())
+}
+
+#[test]
+fn hermes_move_file_guards_the_source_and_the_destination() {
+    let (_home, proj) = project("engine-hermes-move");
+    let state = proj
+        .join(".agents/skills/vibe/state.json")
+        .display()
+        .to_string();
+    let readme = proj.join("README.md").display().to_string();
+    let other = proj.join("other.md").display().to_string();
+    let wrap = |ops: &[String]| format!("*** Begin Patch\n{}\n*** End Patch", ops.join("\n"));
+    let update = |p: &str| format!("*** Update File: {p}\n@@\n-a\n+b");
+    let mv = |a: &str, b: &str| format!("*** Move File: {a} -> {b}");
+    let blocked = |ops: &[String]| {
+        let (code, out) = patch_event(Harness::Hermes, "patch", "patch", &proj, &wrap(ops));
+        (code == 2, String::from_utf8_lossy(&out).into_owned())
+    };
+    // A patch whose only operation is a move is judged on both of its paths.
+    assert!(blocked(&[mv(&state, &other)]).0, "source");
+    assert!(blocked(&[mv(&other, &state)]).0, "destination");
+    // In a multi-file patch the move's paths are guarded next to the other files.
+    assert!(
+        blocked(&[update(&readme), mv(&state, &other)]).0,
+        "multi source"
+    );
+    assert!(
+        blocked(&[update(&readme), mv(&other, &state)]).0,
+        "multi destination"
+    );
+    // An unguarded move passes.
+    assert!(!blocked(&[mv(&readme, &other)]).0);
+}
+
+#[test]
+fn a_move_to_header_guards_the_rename_destination() {
+    let (_home, proj) = project("engine-move-to");
+    let state = proj
+        .join(".agents/skills/vibe/state.json")
+        .display()
+        .to_string();
+    let readme = proj.join("README.md").display().to_string();
+    let rename = |to: &str| {
+        format!(
+            "*** Begin Patch\n*** Update File: {readme}\n*** Move to: {to}\n@@\n-a\n+b\n*** End Patch"
+        )
+    };
+    for (host, tool, key) in [
+        (Harness::Opencode, "apply_patch", "patchText"),
+        (Harness::Omp, "apply_patch", "input"),
+        (Harness::Hermes, "patch", "patch"),
+    ] {
+        let (code, out) = patch_event(host, tool, key, &proj, &rename(&state));
+        assert_eq!(code, 2, "{} {}", host.id(), String::from_utf8_lossy(&out));
+        let ok = patch_event(
+            host,
+            tool,
+            key,
+            &proj,
+            &rename(&proj.join("moved.md").display().to_string()),
+        );
+        assert_eq!(ok, (0, Vec::new()), "{}", host.id());
+    }
+}
+
+#[test]
+fn a_header_quoted_inside_a_hunk_is_not_a_header_but_a_real_one_after_it_still_is() {
+    let (_home, proj) = project("engine-quoted-header");
+    let state = proj
+        .join(".agents/skills/vibe/state.json")
+        .display()
+        .to_string();
+    let readme = proj.join("README.md").display().to_string();
+    let quoted = format!(
+        "*** Begin Patch\n*** Update File: {readme}\n@@\n+*** Move to: {state}\n+*** Update File: {state}\n*** End Patch"
+    );
+    let (code, _) = patch_event(Harness::Hermes, "patch", "patch", &proj, &quoted);
+    assert_eq!(code, 0);
+    let real = format!(
+        "*** Begin Patch\n*** Update File: {readme}\n@@\n+*** Move to: x\n*** Update File: {state}\n@@\n-a\n+b\n*** End Patch"
+    );
+    let (code, _) = patch_event(Harness::Hermes, "patch", "patch", &proj, &real);
+    assert_eq!(code, 2);
+}

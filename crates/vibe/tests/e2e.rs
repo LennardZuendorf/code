@@ -58,6 +58,7 @@ fn isolate(cmd: &mut Command, home: &Home, claude_dir: &str, extra: &[(&str, &st
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", d)
+        .env("HERMES_HOME", d.join(".hermes"))
         .env("CODEX_HOME", d.join(".codex"))
         .env("CLAUDE_CONFIG_DIR", d.join(claude_dir))
         .env("XDG_CONFIG_HOME", d.join(".config"))
