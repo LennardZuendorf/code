@@ -6,6 +6,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use vibe_core::json::{self, Value};
@@ -102,42 +103,104 @@ impl Out {
 const RUNNING: &str = env!("CARGO_PKG_VERSION");
 const LIST_TIMEOUT: Duration = Duration::from_secs(20);
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
+/// How much of a program's output is kept; the rest is read and dropped.
+const KEEP: usize = 1 << 20;
 
-/// Runs `cmd` for at most `limit`; its stdout and stderr, joined, and whether it succeeded.
-fn run(cmd: &mut Command, limit: Duration) -> Result<(bool, String), String> {
+/// `default`, or `VIBE_DOCTOR_TIMEOUT_MS` when that is set (the tests shorten it).
+fn limit(default: Duration) -> Duration {
+    std::env::var("VIBE_DOCTOR_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .map_or(default, Duration::from_millis)
+}
+
+/// What a program printed and how it ended.
+struct Ran {
+    ok: bool,
+    /// The exit status, spelled the way the OS does.
+    status: String,
+    /// Stdout and stderr, joined.
+    text: String,
+}
+
+/// Reads `pipe` to its end on its own thread, so a child that writes more than a pipe holds
+/// never blocks; keeps the first [`KEEP`] bytes.
+fn drain(mut pipe: impl Read + Send + 'static) -> mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        let mut buf = [0u8; 8192];
+        while let Ok(n) = pipe.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            let room = KEEP.saturating_sub(kept.len());
+            kept.extend_from_slice(&buf[..n.min(room)]);
+        }
+        let _ = tx.send(kept);
+    });
+    rx
+}
+
+/// Runs `cmd` for at most `limit`, killing it after that.
+fn run(cmd: &mut Command, limit: Duration) -> Result<Ran, String> {
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| e.to_string())?;
+    let pipes: Vec<mpsc::Receiver<Vec<u8>>> = [
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    ]
+    .into_iter()
+    .flatten()
+    .map(drain)
+    .collect();
     let start = Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break s,
-            Ok(None) if start.elapsed() < limit => std::thread::sleep(Duration::from_millis(15)),
+            Ok(None) if start.elapsed() < limit => std::thread::sleep(Duration::from_millis(10)),
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("no answer after {}s", limit.as_secs()));
+                return Err(format!("no answer after {}ms", limit.as_millis()));
             }
             Err(e) => return Err(e.to_string()),
         }
     };
+    // A grandchild may hold the pipe open; wait for the output only briefly.
     let mut text = String::new();
-    for pipe in [
-        child.stdout.take().map(|p| Box::new(p) as Box<dyn Read>),
-        child.stderr.take().map(|p| Box::new(p) as Box<dyn Read>),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        let mut buf = Vec::new();
-        let _ = { pipe }.take(1 << 20).read_to_end(&mut buf);
-        text.push_str(&String::from_utf8_lossy(&buf));
-        text.push('\n');
+    for rx in pipes {
+        if let Ok(bytes) = rx.recv_timeout(Duration::from_secs(2)) {
+            text.push_str(&String::from_utf8_lossy(&bytes));
+            text.push('\n');
+        }
     }
-    Ok((status.success(), text))
+    Ok(Ran {
+        ok: status.success(),
+        status: status.to_string(),
+        text,
+    })
+}
+
+/// A failed program as one line: how it ended, then what it said.
+fn failed_line(ran: &Ran) -> String {
+    let said = common::one_line(&ran.text);
+    let said = if said.is_empty() {
+        "no output".to_string()
+    } else {
+        said
+    };
+    format!("exited with {}: {said}", ran.status)
 }
 
 // --- plugin hosts -----------------------------------------------------------------------
@@ -172,19 +235,74 @@ fn env_for(paths: &Paths, h: Harness, cmd: &mut Command) {
     };
 }
 
-/// True when the listing says the plugin `id` is installed but not enabled: the word
-/// `disabled` within the entry (its line and the next four, up to a blank line).
-fn listed_disabled(listing: &str, id: &str) -> bool {
+/// One entry of a plugin listing: the lines that describe the plugin `id`.
+///
+/// Claude prints a block per plugin (`❯ id`, then indented fields, up to a blank line or the
+/// next plugin); Codex, Droid and OMP print one row per plugin, so the entry is that row
+/// alone. A line that holds nothing but the id opens a block.
+fn entries<'a>(listing: &'a str, id: &str) -> Vec<Vec<&'a str>> {
     let lines: Vec<&str> = listing.lines().collect();
-    lines.iter().enumerate().any(|(i, l)| {
-        l.contains(id)
-            && lines[i..]
+    let mut out = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let Some(at) = line.find(id) else { continue };
+        let after = line[at + id.len()..].chars().next();
+        if after.is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '_') {
+            continue;
+        }
+        let header = line
+            .trim_start_matches(|c: char| !c.is_alphanumeric())
+            .trim()
+            == id;
+        let mut block = vec![*line];
+        if header {
+            block.extend(
+                lines[i + 1..]
+                    .iter()
+                    .take_while(|l| !l.trim().is_empty() && !l.contains('@'))
+                    .take(8),
+            );
+        }
+        out.push(block);
+    }
+    out
+}
+
+/// True when the listing says the plugin `id` is installed but not enabled.
+fn listed_disabled(listing: &str, id: &str) -> bool {
+    entries(listing, id)
+        .iter()
+        .any(|b| b.iter().any(|l| l.to_lowercase().contains("disabled")))
+}
+
+/// The scopes the listing shows for `id`: Claude's `Scope:` field, Droid's `[scope]`, OMP's
+/// last `(scope)`. Codex's listing has none. Only words that are scopes count.
+fn listed_scopes(h: Harness, listing: &str, id: &str) -> Vec<String> {
+    let word = |s: &str| {
+        let s = s.trim().to_lowercase();
+        matches!(s.as_str(), "user" | "project" | "local").then_some(s)
+    };
+    entries(listing, id)
+        .iter()
+        .filter_map(|block| match h {
+            Harness::Claude => block
                 .iter()
-                .take(5)
-                .enumerate()
-                .take_while(|(n, l)| *n == 0 || !l.trim().is_empty())
-                .any(|(_, l)| l.to_lowercase().contains("disabled"))
-    })
+                .find_map(|l| l.trim().strip_prefix("Scope:"))
+                .and_then(word),
+            Harness::Droid => {
+                let row = block[0];
+                let from = row.find(id)? + id.len();
+                let (_, rest) = row[from..].split_once('[')?;
+                word(rest.split_once(']')?.0)
+            }
+            Harness::Omp => {
+                let row = block[0];
+                let from = row.find(id)? + id.len();
+                let (_, rest) = row[from..].rsplit_once('(')?;
+                word(rest.split_once(')')?.0)
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 fn hooks_file(h: Harness) -> &'static str {
@@ -278,22 +396,18 @@ fn plugin_checks(c: &Inputs, h: Harness, key: &str, project: Option<&Path>, o: &
     if let Some(repo) = project.filter(|r| r.is_dir()) {
         cmd.current_dir(repo);
     }
-    match run(&mut cmd, LIST_TIMEOUT) {
+    match run(&mut cmd, limit(LIST_TIMEOUT)) {
         Err(e) => o.fail(
             "plugin-list-failed",
             h,
             format!("`{} plugin list`: {e}", program(h)),
         ),
-        Ok((false, text)) => o.fail(
+        Ok(ran) if !ran.ok => o.fail(
             "plugin-list-failed",
             h,
-            format!(
-                "`{} plugin list` failed: {}",
-                program(h),
-                common::one_line(&text)
-            ),
+            format!("`{} plugin list` {}", program(h), failed_line(&ran)),
         ),
-        Ok((true, text)) if !text.contains(&a.plugin) => o.fail(
+        Ok(ran) if !ran.text.contains(&a.plugin) => o.fail(
             "plugin-not-listed",
             h,
             format!(
@@ -303,12 +417,49 @@ fn plugin_checks(c: &Inputs, h: Harness, key: &str, project: Option<&Path>, o: &
                 h.id()
             ),
         ),
-        Ok((true, text)) if listed_disabled(&text, &a.plugin) => o.fail(
-            "plugin-disabled",
+        Ok(ran) => {
+            if listed_disabled(&ran.text, &a.plugin) {
+                o.fail(
+                    "plugin-disabled",
+                    h,
+                    format!("{} is installed but disabled in {}", a.plugin, program(h)),
+                );
+            }
+            scope_checks(h, a, &ran.text, o);
+        }
+    }
+}
+
+/// The scope the host lists against the scope vibe recorded. Hosts whose listing shows no
+/// scope get a note that says what was recorded.
+fn scope_checks(h: Harness, a: &PluginAction, listing: &str, o: &mut Out) {
+    let scopes = listed_scopes(h, listing, &a.plugin);
+    let want = if a.scope == "user" { "user" } else { "project" };
+    if scopes.is_empty() {
+        o.note(
+            "plugin-scope",
             h,
-            format!("{} is installed but disabled in {}", a.plugin, program(h)),
-        ),
-        Ok(_) => {}
+            format!(
+                "recorded scope {}; {}'s plugin listing does not show scope, so it was not checked",
+                a.scope,
+                program(h)
+            ),
+        );
+    } else if !scopes
+        .iter()
+        .any(|s| s == want || (want == "project" && s == "local"))
+    {
+        o.fail(
+            "plugin-scope-mismatch",
+            h,
+            format!(
+                "vibe recorded scope {}, but {} lists the plugin at {} scope \u{2014} run `vibe install --{}`",
+                a.scope,
+                program(h),
+                scopes.join(", "),
+                h.id()
+            ),
+        );
     }
 }
 
@@ -332,13 +483,13 @@ fn bin_checks(h: Harness, bin: &str, o: &mut Out) {
     let theirs = if same {
         Some(RUNNING.to_string())
     } else {
-        match run(Command::new(path).arg("--version"), VERSION_TIMEOUT) {
-            Ok((true, text)) => Some(text),
-            Ok((false, text)) => {
+        match run(Command::new(path).arg("--version"), limit(VERSION_TIMEOUT)) {
+            Ok(ran) if ran.ok => Some(ran.text),
+            Ok(ran) => {
                 o.fail(
                     "hook-binary-unrunnable",
                     h,
-                    format!("{bin} --version failed: {}", common::one_line(&text)),
+                    format!("{bin} --version {}", failed_line(&ran)),
                 );
                 return;
             }
@@ -560,6 +711,14 @@ fn hermes_checks(c: &Inputs, o: &mut Out) {
         }
     }
     o.note(
+        "plugin-scope",
+        h,
+        format!(
+            "recorded scope user: {}; Hermes has no project scope and no plugin listing",
+            config.display()
+        ),
+    );
+    o.note(
         "hermes-stop-after-edits-only",
         h,
         "the Stop gate fires only after the agent edited code (Hermes `pre_verify`)".into(),
@@ -580,6 +739,27 @@ fn hermes_checks(c: &Inputs, o: &mut Out) {
 
 // --- OpenCode ---------------------------------------------------------------------------
 
+/// The plugin id a TS plugin file declares (`id: "..."`), when it has one.
+fn declared_id(text: &str) -> Option<String> {
+    text.lines().find_map(|l| {
+        let at = l.find("id:")?;
+        if l[..at]
+            .chars()
+            .last()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+        {
+            return None;
+        }
+        let rest = l[at + 3..].trim_start();
+        let quote = rest
+            .chars()
+            .next()
+            .filter(|c| matches!(c, '"' | '\'' | '`'))?;
+        let body = &rest[1..];
+        Some(body[..body.find(quote)?].to_string())
+    })
+}
+
 fn opencode_checks(c: &Inputs, o: &mut Out) {
     let h = Harness::Opencode;
     let global = opencode::global_plugin(c.paths);
@@ -593,12 +773,16 @@ fn opencode_checks(c: &Inputs, o: &mut Out) {
             .ok()
             .filter(|t| t.lines().next() != Some(opencode::PLUGIN_MARKER))
     };
-    if theirs(&global).is_some() {
+    if let Some(text) = theirs(&global) {
+        let hooks = match declared_id(&text) {
+            Some(id) => format!("It registers its own hooks (its plugin id is `{id}`)"),
+            None => "It may register hooks of its own".to_string(),
+        };
         o.warn(
             "opencode-user-owned-plugin",
             h,
             format!(
-                "{} is not vibe's, so vibe never overwrites it. It already supplies its own hooks (its plugin id is `vibe-flow`), and a vibe plugin in a repository would fire the same hooks twice",
+                "{} is not vibe's, so vibe never overwrites it. {hooks}; a vibe plugin in a repository could fire the same hooks twice",
                 global.display()
             ),
         );
@@ -627,6 +811,15 @@ fn opencode_checks(c: &Inputs, o: &mut Out) {
             if let Some(bin) = bin {
                 o.bins.insert((h, bin.to_string()));
             }
+            o.note(
+                "plugin-scope",
+                h,
+                format!(
+                    "recorded scope {}: {}; OpenCode has no plugin listing to compare",
+                    if c.repo.is_some() { "project" } else { "user" },
+                    file.display()
+                ),
+            );
             o.note(
                 "opencode-no-stop-continue",
                 h,
@@ -756,8 +949,18 @@ fn host_checks(c: &Inputs, h: Harness, o: &mut Out) {
             "the Droid tool matchers (Edit|Create|ApplyPatch|Execute) come from its docs and were not verified against a live run".into(),
         ),
         Harness::Omp => {
-            let hub = c.paths.agents_skills.join("spec");
-            if fs::symlink_metadata(hub).is_ok() {
+            // Both copies must be visible: the plugin's own skills, and a hub link vibe made.
+            let own = c
+                .state
+                .owned
+                .plugin_actions
+                .get(&plugin_key(h, c.repo))
+                .is_some_and(|a| a.installed && Path::new(&a.marketplace_dir).join("omp/skills").is_dir());
+            let hub = c.state.owned.links.iter().any(|(p, _)| {
+                Path::new(p).parent() == Some(c.paths.agents_skills.as_path())
+                    && fs::symlink_metadata(p).is_ok()
+            });
+            if own && hub {
                 o.warn(
                     "omp-duplicate-skills",
                     h,

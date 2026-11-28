@@ -55,9 +55,15 @@ fn run_copy(home: &Home, bin: &Path, args: &[&str]) -> Out {
 }
 
 fn listing(id: &str) -> String {
+    listing_scoped(id, "user")
+}
+
+/// What the host's `plugin list` prints for vibe installed at `scope` (Claude's block shows
+/// it as `Scope:`).
+fn listing_scoped(id: &str, scope: &str) -> String {
     match id {
         "claude" => format!(
-            "Installed plugins:\n\n  \u{276f} vibe@vibe\n    Version: {VERSION}\n    Scope: user\n    Status: \u{2714} enabled\n"
+            "Installed plugins:\n\n  \u{276f} vibe@vibe\n    Version: {VERSION}\n    Scope: {scope}\n    Status: \u{2714} enabled\n"
         ),
         "codex" => format!(
             "PLUGIN     STATUS              VERSION  SOURCE\nvibe@vibe  installed, enabled  {VERSION}  /x\n"
@@ -130,7 +136,8 @@ impl Fx {
     fn doctor(&self, args: &[&str]) -> Out {
         let mut all = vec!["doctor", "--json"];
         all.extend_from_slice(args);
-        self.home.vibe(&all, &[])
+        // A short limit keeps the fixtures that hang a host program fast.
+        self.home.vibe(&all, &[("VIBE_DOCTOR_TIMEOUT_MS", "400")])
     }
 }
 
@@ -149,6 +156,23 @@ fn findings(out: &Out) -> Vec<Finding> {
             (get("name").unwrap(), get("severity").unwrap(), get("host"))
         })
         .collect()
+}
+
+/// The messages of the findings called `names`, joined.
+fn findings_text(out: &Out, names: &[&str]) -> String {
+    let doc = json::parse(&out.text()).unwrap();
+    doc.path(&["findings"])
+        .and_then(Value::as_array)
+        .unwrap()
+        .iter()
+        .filter(|f| {
+            f.path(&["name"])
+                .and_then(Value::as_str)
+                .is_some_and(|n| names.contains(&n))
+        })
+        .filter_map(|f| f.path(&["message"]).and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn names(out: &Out) -> BTreeSet<String> {
@@ -177,6 +201,7 @@ fn clean_names() -> BTreeSet<String> {
         "hook-cwd-may-differ",
         "omp-duplicate-skills",
         "opencode-no-stop-continue",
+        "plugin-scope",
     ])
 }
 
@@ -337,6 +362,101 @@ fn broken_fixtures() -> Vec<(&'static str, Mutate, &'static [&'static str])> {
     ]
 }
 
+/// Replaces the vibe binary with a script.
+fn script_bin(fx: &Fx, body: &str) {
+    fs::remove_file(&fx.bin).unwrap();
+    common::write_exec(&fx.bin, &format!("#!/bin/sh\n{body}\n"));
+}
+
+/// A fixture, what it must add to the clean baseline, and a fragment its message must carry.
+type Strict = (&'static str, Mutate, &'static [&'static str], &'static str);
+
+/// The hook binary, the host listing and the inputs doctor reads, each broken its own way.
+fn strict_fixtures() -> Vec<Strict> {
+    vec![
+        (
+            "hook binary not executable",
+            |fx| {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&fx.bin, fs::Permissions::from_mode(0o644)).unwrap();
+            },
+            &["hook-binary-unrunnable"],
+            "--version",
+        ),
+        (
+            "hook binary prints no version",
+            |fx| script_bin(fx, "echo hello world"),
+            &["hook-binary-unrunnable"],
+            "printed no version",
+        ),
+        (
+            "hook binary hangs",
+            |fx| script_bin(fx, "exec sleep 30"),
+            &["hook-binary-unrunnable"],
+            "no answer",
+        ),
+        (
+            "hook binary exits non-zero",
+            |fx| script_bin(fx, "echo boom >&2; exit 3"),
+            &["hook-binary-unrunnable"],
+            "exit status: 3",
+        ),
+        (
+            "hook binary fails without a word",
+            |fx| script_bin(fx, "exit 4"),
+            &["hook-binary-unrunnable"],
+            "exit status: 4",
+        ),
+        (
+            "plugin list fails",
+            |fx| {
+                fx.home.write_exec(
+                    "bin/claude",
+                    "#!/bin/sh\necho 'claude exploded' >&2\nexit 1\n",
+                );
+            },
+            &["plugin-list-failed"],
+            "exploded",
+        ),
+        (
+            "plugin list hangs",
+            |fx| {
+                fx.home
+                    .write_exec("bin/claude", "#!/bin/sh\nexec sleep 30\n");
+            },
+            &["plugin-list-failed"],
+            "no answer",
+        ),
+        (
+            "store.json invalid",
+            |fx| fx.home.write(".config/vibe/store.json", "{ nope"),
+            &["store-invalid"],
+            "",
+        ),
+        (
+            "state.json invalid",
+            |fx| fx.home.write(".local/state/vibe/state.json", "{ nope"),
+            &["state-invalid"],
+            "",
+        ),
+        (
+            "host CLI gone",
+            |fx| fs::remove_file(fx.home.path("bin/codex")).unwrap(),
+            &["host-cli-missing"],
+            "codex",
+        ),
+        (
+            "host lists another scope",
+            |fx| {
+                fx.home
+                    .write("claude-list.txt", &listing_scoped("claude", "project"));
+            },
+            &["plugin-scope-mismatch"],
+            "project",
+        ),
+    ]
+}
+
 #[test]
 fn doctor_names_each_broken_wiring_fixture() {
     let base = {
@@ -347,7 +467,11 @@ fn doctor_names_each_broken_wiring_fixture() {
     };
     assert_eq!(base, clean_names());
     let mut seen = BTreeSet::new();
-    for (label, mutate, expect) in broken_fixtures() {
+    let all = broken_fixtures()
+        .into_iter()
+        .map(|(l, m, e)| (l, m, e, ""))
+        .chain(strict_fixtures());
+    for (label, mutate, expect, fragment) in all {
         let fx = fixture("doctor-broken");
         mutate(&fx);
         let out = fx.doctor(&[]);
@@ -356,10 +480,16 @@ fn doctor_names_each_broken_wiring_fixture() {
         assert_eq!(added, set(expect), "{label}: {got:?}\n{}", out.text());
         // Every fixture except the warning-only ones fails the run.
         let fails = failures(&out);
+        let said = findings_text(&out, expect);
+        assert!(
+            said.contains(fragment),
+            "{label}: {fragment:?} not in {said:?}"
+        );
         let warn_only = expect.iter().all(|n| {
             matches!(
                 *n,
-                "hermes-hooks-not-approved"
+                "host-cli-missing"
+                    | "hermes-hooks-not-approved"
                     | "hermes-duplicate-hook-keys"
                     | "hermes-context-spill"
                     | "opencode-user-owned-plugin"
@@ -373,8 +503,31 @@ fn doctor_names_each_broken_wiring_fixture() {
         }
         seen.extend(added);
     }
-    // No two fixtures share a finding unless the fixture says so.
-    assert!(seen.len() >= 12, "{seen:?}");
+    // Every named broken-wiring finding has a fixture, and no fixture adds anything else.
+    assert_eq!(
+        seen,
+        set(&[
+            "hermes-context-spill",
+            "hermes-duplicate-hook-keys",
+            "hermes-hooks-not-approved",
+            "hook-binary-missing",
+            "hook-binary-unrunnable",
+            "hook-binary-version-mismatch",
+            "hooks-not-registered",
+            "host-cli-missing",
+            "marketplace-dir-missing",
+            "multicall-links-missing",
+            "opencode-user-owned-plugin",
+            "plugin-disabled",
+            "plugin-install-incomplete",
+            "plugin-list-failed",
+            "plugin-not-listed",
+            "plugin-scope-mismatch",
+            "state-invalid",
+            "store-invalid",
+            "store-not-projected",
+        ])
+    );
 }
 
 #[test]
@@ -562,9 +715,9 @@ fn local_fixture(name: &str) -> (Fx, PathBuf) {
         repo.to_str().unwrap(),
     ]);
     assert_ok(&out);
-    for id in ["claude", "codex"] {
-        fx.home.write(&format!("{id}-list.txt"), &listing(id));
-    }
+    fx.home
+        .write("claude-list.txt", &listing_scoped("claude", "project"));
+    fx.home.write("codex-list.txt", &listing("codex"));
     fx.approve_hermes();
     (fx, repo)
 }
@@ -670,6 +823,173 @@ fn the_unrecorded_multicall_links_beside_an_installed_binary_are_checked() {
     let out = fx.doctor(&[]);
     assert!(
         names(&out).contains("multicall-links-missing"),
+        "{}",
+        out.text()
+    );
+}
+
+// --- fix round 1 ----------------------------------------------------------------------
+
+#[test]
+fn another_plugins_disabled_row_does_not_fail_vibe() {
+    let fx = fixture("doctor-other-rows");
+    // Codex: a table, one row per plugin, no blank lines.
+    fx.home.write(
+        "codex-list.txt",
+        &format!(
+            "PLUGIN     STATUS              VERSION  SOURCE\nvibe@vibe  installed, enabled  {VERSION}  /x\nother@m    installed, disabled 1.0  /y\n"
+        ),
+    );
+    // Droid: rows under a heading.
+    fx.home.write(
+        "droid-list.txt",
+        &format!("Installed plugins:\nActive:\n  vibe@{VERSION}  [user]  abc\n  other@m  [user]  def (disabled)\n"),
+    );
+    // Claude: one block per plugin; the next block is the disabled one.
+    fx.home.write(
+        "claude-list.txt",
+        &format!(
+            "{}\n  \u{276f} other@m\n    Version: 1\n    Scope: user\n    Status: \u{2718} disabled\n",
+            listing("claude")
+        ),
+    );
+    let out = fx.doctor(&[]);
+    assert_ok(&out);
+    assert!(!names(&out).contains("plugin-disabled"), "{}", out.text());
+    // Vibe's own block says disabled: that is a failure.
+    fx.home.write(
+        "claude-list.txt",
+        &format!(
+            "Installed plugins:\n\n  \u{276f} vibe@vibe\n    Version: {VERSION}\n    Scope: user\n    Status: \u{2718} disabled\n"
+        ),
+    );
+    let out = fx.doctor(&["--claude"]);
+    assert!(failures(&out).contains("plugin-disabled"), "{}", out.text());
+}
+
+#[test]
+fn the_recorded_scope_is_said_where_the_listing_hides_it() {
+    let fx = fixture("doctor-scope-note");
+    let out = fx.doctor(&[]);
+    let hosts: BTreeSet<String> = findings(&out)
+        .into_iter()
+        .filter(|f| f.0 == "plugin-scope")
+        .map(|f| {
+            assert_eq!(f.1, "note");
+            f.2.unwrap()
+        })
+        .collect();
+    // Claude, Droid and OMP print the scope and it matches; the others do not show it.
+    assert_eq!(hosts, set(&["codex", "opencode", "hermes"]));
+    assert!(findings_text(&out, &["plugin-scope"]).contains("user"));
+    // Droid and OMP print the scope too: a listing that disagrees is a finding.
+    fx.home.write(
+        "droid-list.txt",
+        &format!("Active:\n  vibe@{VERSION}  [project]  abc\n"),
+    );
+    fx.home.write(
+        "omp-list.txt",
+        &format!("  vibe@vibe ({VERSION}) (project)\n"),
+    );
+    let out = fx.doctor(&[]);
+    let hosts: BTreeSet<String> = findings(&out)
+        .into_iter()
+        .filter(|f| f.0 == "plugin-scope-mismatch")
+        .filter_map(|f| f.2)
+        .collect();
+    assert_eq!(hosts, set(&["droid", "omp"]), "{}", out.text());
+}
+
+#[test]
+fn a_user_scope_listing_for_a_project_record_is_a_mismatch() {
+    let (fx, repo) = local_fixture("doctor-scope-local");
+    fx.home.write("claude-list.txt", &listing("claude"));
+    let out = fx.doctor(&["--local", repo.to_str().unwrap()]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(
+        failures(&out).contains("plugin-scope-mismatch"),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn programs_that_print_a_lot_still_answer() {
+    let fx = fixture("doctor-big-output");
+    // >300 KB on stdout would fill the pipe if nobody drained it until the child exited.
+    script_bin(
+        &fx,
+        &format!("echo 'vibe {VERSION}'\nhead -c 400000 /dev/zero | tr '\\0' x\necho"),
+    );
+    fx.home.write(
+        "claude-list.txt",
+        &format!("{}{}", listing("claude"), "padding\n".repeat(50_000)),
+    );
+    let out = fx.doctor(&[]);
+    assert_ok(&out);
+    assert_eq!(names(&out), clean_names(), "{}", out.text());
+}
+
+#[test]
+fn omp_duplicate_skills_needs_the_plugins_skills_and_a_vibe_hub_link() {
+    let fx = fixture("doctor-omp-dups");
+    assert!(names(&fx.doctor(&[])).contains("omp-duplicate-skills"));
+    // The hub entries are not vibe's: nothing recorded them.
+    edit_state(&fx, |d| {
+        at(d, &["owned"]).insert("links", Value::Array(Vec::new()));
+    });
+    let out = fx.doctor(&["--omp"]);
+    assert!(
+        !names(&out).contains("omp-duplicate-skills"),
+        "{}",
+        out.text()
+    );
+    // The plugin carries no skills any more.
+    let fx = fixture("doctor-omp-noskills");
+    fs::remove_dir_all(
+        fx.home
+            .path(&format!(".local/share/vibe/plugins/{VERSION}/omp/skills")),
+    )
+    .unwrap();
+    let out = fx.doctor(&["--omp"]);
+    assert!(
+        !names(&out).contains("omp-duplicate-skills"),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn the_user_owned_opencode_plugin_is_described_by_its_own_id() {
+    let home = Home::with_store("doctor-opencode-id");
+    home.write(
+        ".config/opencode/plugins/vibe.ts",
+        "export default { id: \"other-id\", setup() {} }\n",
+    );
+    let out = home.vibe(&["doctor", "--json", "--opencode"], &[]);
+    let said = findings_text(&out, &["opencode-user-owned-plugin"]);
+    assert!(
+        said.contains("other-id") && !said.contains("vibe-flow"),
+        "{said}"
+    );
+    home.write(".config/opencode/plugins/vibe.ts", "export default {}\n");
+    let out = home.vibe(&["doctor", "--json", "--opencode"], &[]);
+    let said = findings_text(&out, &["opencode-user-owned-plugin"]);
+    assert!(
+        !said.is_empty() && !said.contains("vibe-flow") && !said.contains("id `"),
+        "{said}"
+    );
+}
+
+#[test]
+fn codex_trust_is_a_warning_and_exits_0() {
+    let fx = fixture("doctor-codex-trust");
+    let out = fx.doctor(&["--codex"]);
+    assert_ok(&out);
+    assert!(
+        findings(&out)
+            .iter()
+            .any(|f| f.0 == "codex-hook-trust-required" && f.1 == "warning"),
         "{}",
         out.text()
     );
