@@ -192,37 +192,64 @@ fn prompt_relay_warnings_are_collapsed_capped_and_drained() {
 }
 
 #[test]
-fn prompt_drift_nudge_names_the_vibe_flow_command() {
+fn prompt_drift_nudge_names_only_legal_edges() {
     let root = flow_root("prompt-drift");
     git(&root, &["init", "-q", "."]);
     cursor(&root, "feature.design", Some("auth"));
     let _ = turn(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(root.join("src/a.rs"), "x").unwrap();
+    let level = "state=feature.design · transition: vibe flow state set feature.plan | vibe flow state set idle\n";
     let out = turn(&root);
-    assert!(
-        out.starts_with("vibe-drift: src edits in feature.design — vibe flow state set feature.impl to match your work, or vibe flow state set idle to stop\nstate=feature.design"),
-        "{out}"
+    assert_eq!(
+        out,
+        format!(
+            "vibe-drift: src/tests edits at feature.design — the cursor does not match your work; move it with one of: vibe flow state set feature.plan | vibe flow state set idle\n{level}{STYLE}"
+        )
     );
     assert!(!out.contains("set-state.sh"), "{out}");
+
+    // The plan to impl edge is human-gated: the nudge must not steer around it.
+    cursor(&root, "feature.plan", Some("auth"));
+    let out = turn(&root);
+    let nudge = out.lines().next().unwrap();
+    assert!(nudge.contains("/flow feature.impl confirm"), "{nudge}");
+    assert!(!nudge.contains("state set feature.impl"), "{nudge}");
+
+    // From idle the illegal feature.impl / quick.fix jump is never suggested.
+    cursor(&root, "idle", None);
+    let nudge = turn(&root).lines().next().unwrap().to_string();
+    assert!(
+        nudge.starts_with("vibe-drift: src/tests edits at idle"),
+        "{nudge}"
+    );
+    assert!(!nudge.contains("feature.impl"), "{nudge}");
+    assert!(!nudge.contains("quick.fix"), "{nudge}");
+
+    // Every suggested command is one the level line lists as legal.
+    for state in [
+        "feature.design",
+        "feature.plan",
+        "quick.triage",
+        "strategy.spec",
+        "idle",
+    ] {
+        cursor(&root, state, None);
+        let out = turn(&root);
+        let mut lines = out.lines();
+        let nudge = lines.next().unwrap();
+        let level = lines.next().unwrap();
+        let route = nudge.split("one of: ").nth(1).unwrap();
+        assert_eq!(
+            level.split("transition: ").nth(1).unwrap(),
+            route,
+            "{state}"
+        );
+    }
 
     // A building state legitimately churns src: no nudge.
     cursor(&root, "feature.impl", Some("auth"));
     assert!(!turn(&root).contains("vibe-drift"));
-
-    cursor(&root, "quick.triage", None);
-    let out = turn(&root);
-    assert!(
-        out.starts_with("vibe-drift: src edits in quick.triage — vibe flow state set quick.fix, or vibe flow state set idle\n"),
-        "{out}"
-    );
-
-    cursor(&root, "strategy.spec", None);
-    let out = turn(&root);
-    assert!(
-        out.starts_with("vibe-drift: src/tests edits at strategy.spec — set the cursor to match: vibe flow state set feature.impl or quick.fix (else vibe flow state set idle)\n"),
-        "{out}"
-    );
 }
 
 #[test]
@@ -385,4 +412,73 @@ fn session_start_survives_junk_stdin() {
         assert_eq!(out.code, 0);
         assert!(out.stdout.starts_with("vibe flow — working model."));
     }
+}
+
+// -- the edge marker across sessions ------------------------------------------
+
+#[test]
+fn session_start_startup_resets_edge_marker() {
+    let root = flow_root("session-reset");
+    cursor(&root, "feature.design", Some("auth"));
+    assert!(turn(&root).contains("skill=vibe"), "edge on the first turn");
+    assert!(!turn(&root).contains("skill=vibe"), "consumed");
+    assert!(root.join(".vibe/last-inject").is_file());
+
+    // A new session (startup, clear or compact) at the unchanged cursor.
+    for source in ["startup", "clear", "compact"] {
+        let _ = turn(&root);
+        assert!(root.join(".vibe/last-inject").is_file());
+        let out = session_start(
+            &paths_for(&root),
+            format!("{{\"source\":\"{source}\"}}").as_bytes(),
+        );
+        assert_eq!(out.code, 0);
+        assert!(
+            !root.join(".vibe/last-inject").exists(),
+            "{source} must reset the marker"
+        );
+        // The orders re-emit once, then stay quiet again.
+        let first = turn(&root);
+        assert!(
+            first.contains("write docs/superpowers/specs/*-auth-design.md"),
+            "{source}: {first}"
+        );
+        assert!(!turn(&root).contains("skill=vibe"), "{source}: repeated");
+    }
+
+    // An absent or unreadable source is not a resume: it resets too.
+    let _ = turn(&root);
+    let _ = session_start(&paths_for(&root), b"not json");
+    assert!(!root.join(".vibe/last-inject").exists());
+}
+
+#[test]
+fn session_start_resume_keeps_edge_marker() {
+    let root = flow_root("session-resume-keeps");
+    cursor(&root, "feature.design", Some("auth"));
+    let _ = turn(&root);
+    let before = fs::read(root.join(".vibe/last-inject")).unwrap();
+    let out = session_start(&paths_for(&root), br#"{"source":"resume"}"#);
+    assert_eq!(out.code, 0);
+    assert_eq!(fs::read(root.join(".vibe/last-inject")).unwrap(), before);
+    assert!(
+        !turn(&root).contains("skill=vibe"),
+        "resume must not re-emit"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn session_start_never_resets_through_a_link() {
+    let root = flow_root("session-reset-link");
+    cursor(&root, "feature.design", Some("auth"));
+    let elsewhere = support::scratch("session-reset-link-target");
+    fs::write(elsewhere.join("last-inject"), "feature.design auth\n").unwrap();
+    fs::remove_dir_all(root.join(".vibe")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, root.join(".vibe")).unwrap();
+    let _ = session_start(&paths_for(&root), br#"{"source":"startup"}"#);
+    assert!(
+        elsewhere.join("last-inject").is_file(),
+        "removed through a link"
+    );
 }

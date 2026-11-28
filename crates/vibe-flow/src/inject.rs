@@ -21,7 +21,8 @@
 //! `<state> <feature>`. Fail-open by design, the inverse of the guard's
 //! fail-closed: an absent, unreadable or corrupt marker reads as "moved", which
 //! costs one extra edge payload and never loses one. It is written only after
-//! the payload composed, so a failure leaves the next turn to re-emit.
+//! the payload composed, so a failure leaves the next turn to re-emit. A non-resume
+//! session start deletes it, so a fresh, cleared or compacted session gets the orders.
 
 use std::path::{Path, PathBuf};
 
@@ -99,7 +100,7 @@ pub fn prompt(paths: &FlowPaths, _stdin: &[u8]) -> Outcome {
     };
     let content = Content::load(paths);
 
-    let drift = drift(paths, &state);
+    let drift = drift(paths, &state, machine.as_ref());
     // Drained here, emitted last: whether this turn carried an event decides
     // which channels are due, and the relay is half of that answer.
     let warns = drain_relay(paths);
@@ -204,6 +205,23 @@ fn record_marker(paths: &FlowPaths, key: &str) {
     let _ = write_atomic(&marker, format!("{key}\n").as_bytes());
 }
 
+/// Forgets the delivered edge so the next prompt re-emits the orders. Fail-open
+/// (a marker that cannot be removed costs one missing edge payload) and never
+/// through a link: a linked `.vibe` or a linked marker is left alone.
+fn reset_marker(paths: &FlowPaths) {
+    let marker = marker_path(paths);
+    let Some(dir) = marker.parent() else {
+        return;
+    };
+    let is_link = |path: &Path| {
+        std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+    };
+    if is_link(dir) || is_link(&marker) {
+        return;
+    }
+    let _ = std::fs::remove_file(&marker);
+}
+
 // ---------------------------------------------------------------------------
 // warnings relay
 // ---------------------------------------------------------------------------
@@ -258,8 +276,10 @@ fn drain_relay(paths: &FlowPaths) -> String {
 
 /// `<advice>` when working-tree activity under `src/` or `tests/` contradicts
 /// the cursor, else `None`. Read-only and warn-only: a false positive costs one
-/// advisory line.
-fn drift(paths: &FlowPaths, state: &str) -> Option<String> {
+/// advisory line. The advice names only the edges the machine allows from the
+/// current state (a gated edge in its `/flow … confirm` form), so it can never
+/// contradict the level line or steer around a gate; `idle` is always legal.
+fn drift(paths: &FlowPaths, state: &str, machine: Option<&Machine>) -> Option<String> {
     // States that legitimately churn src/tests: activity there is not drift.
     if matches!(
         state,
@@ -276,18 +296,15 @@ fn drift(paths: &FlowPaths, state: &str) -> Option<String> {
     if !touches_code {
         return None;
     }
-    Some(match state {
-        "feature.design" | "feature.plan" => format!(
-            "src edits in {state} — vibe flow state set feature.impl to match your work, or vibe flow state set idle to stop"
-        ),
-        "quick.triage" => {
-            "src edits in quick.triage — vibe flow state set quick.fix, or vibe flow state set idle"
-                .to_string()
-        }
-        _ => format!(
-            "src/tests edits at {state} — set the cursor to match: vibe flow state set feature.impl or quick.fix (else vibe flow state set idle)"
-        ),
-    })
+    let legal = content::transition(state, machine);
+    let route = if legal.is_empty() {
+        "vibe flow state set idle".to_string()
+    } else {
+        legal
+    };
+    Some(format!(
+        "src/tests edits at {state} — the cursor does not match your work; move it with one of: {route}"
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -296,7 +313,7 @@ fn drift(paths: &FlowPaths, state: &str) -> Option<String> {
 
 /// `SessionStart`: the doctrine, then the `session-start` channel. A resumed
 /// session gets only [`RESUME_LINE`] — its saved output is replayed, so the full
-/// text would duplicate it. Timeless text only: nothing cursor-shaped rides this
+/// text would duplicate it — and keeps the edge marker. Any other source resets it. Timeless text only: nothing cursor-shaped rides this
 /// output, because it replays stale. Silent without flow; never blocks.
 pub fn session_start(paths: &FlowPaths, stdin: &[u8]) -> Outcome {
     if !has_flow(paths) {
@@ -305,6 +322,9 @@ pub fn session_start(paths: &FlowPaths, stdin: &[u8]) -> Outcome {
     if source(stdin).as_deref() == Some("resume") {
         return Outcome::new(0, line(RESUME_LINE), String::new());
     }
+    // A new, cleared or compacted session has none of the orders the marker says were
+    // delivered, so the next prompt must re-emit them. Resume keeps them (replayed).
+    reset_marker(paths);
     let mut out = String::new();
     let doctrine = crate::doctrine::doctrine_text(paths);
     if !doctrine.is_empty() {
