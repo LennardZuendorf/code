@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use super::common;
 use crate::adapters::{self, Ctx, Mode, opencode, plugin};
 use crate::exec::{self, Outcome};
-use crate::localstate::{self, Kind, LocalState};
+use crate::localstate::{self, Kind, LocalState, Record};
 use crate::paths::{Harness, Paths};
 use crate::plan::{Note, OwnedEdit, PlanItem, Projection};
 use crate::repoinit;
@@ -165,12 +165,63 @@ pub fn uninstall(
     common::finish(result, dry_run, false, out, err)
 }
 
-fn plan_local(
-    paths: &Paths,
-    repo: &Path,
-    records: &LocalState,
-    state: &state::State,
-) -> Projection {
+/// What reversing the records of one repository comes to: the plan, and the pointer records
+/// that could not be reversed (kept, so the plugin is never left without a record).
+struct LocalPlan {
+    proj: Projection,
+    kept: Vec<Record>,
+}
+
+/// True when the recorded project scope of `action` is `repo`.
+fn scope_is(action: &state::PluginAction, repo: &Path) -> bool {
+    action
+        .scope
+        .strip_prefix("project:")
+        .is_some_and(|dir| Path::new(dir) == repo)
+}
+
+/// Plans the reversal of one pointer record. A plugin action that the global state does not
+/// hold (state deleted or reset, global uninstall already ran), or that was recorded for
+/// another location of the repository (it moved), cannot be verified gone: the record is
+/// kept with a note, and the run says so. OpenCode's plugin file and Codex's config block
+/// are found in the repository itself, so they never depend on the global state.
+fn plan_pointer(ctx: &Ctx, repo: &Path, rec: &Record, plan: &mut LocalPlan) {
+    let (Some(host), Some(key)) = (rec.host.as_deref().and_then(Harness::parse), &rec.key) else {
+        return;
+    };
+    match (rec.kind, host) {
+        (Kind::File, Harness::Opencode) => {
+            plan.proj
+                .merge(opencode::plan_uninstall_project(ctx, repo, key));
+        }
+        (Kind::Config, _) => plan
+            .proj
+            .merge(plugin::plan_uninstall_project(ctx, host, repo, key)),
+        _ => match ctx.state.owned.plugin_actions.get(key) {
+            None => {
+                plan.proj.notes.push(Note::Skipped(format!(
+                    "{id} plugin: no global action recorded for {key} \u{2014} not removed; it may still be installed",
+                    id = host.id()
+                )));
+                plan.kept.push(rec.clone());
+            }
+            Some(a) if !scope_is(a, repo) => {
+                plan.proj.notes.push(Note::Skipped(format!(
+                    "{id} plugin: recorded for {scope}, not {repo} \u{2014} not removed; it may still be installed",
+                    id = host.id(),
+                    scope = a.scope.strip_prefix("project:").unwrap_or(&a.scope),
+                    repo = repo.display()
+                )));
+                plan.kept.push(rec.clone());
+            }
+            Some(_) => plan
+                .proj
+                .merge(plugin::plan_uninstall_project(ctx, host, repo, key)),
+        },
+    }
+}
+
+fn plan_local(paths: &Paths, repo: &Path, records: &LocalState, state: &state::State) -> LocalPlan {
     let store = Store::empty();
     let ctx = Ctx {
         paths,
@@ -180,22 +231,20 @@ fn plan_local(
         mode: Mode::Sync,
         harnesses: &Harness::ALL,
     };
-    let mut proj = Projection::default();
-    let mut hosts: BTreeSet<Harness> = BTreeSet::new();
-    for rec in &records.records {
-        let Some(host) = rec.host.as_deref().and_then(Harness::parse) else {
-            continue;
-        };
-        if !hosts.insert(host) {
-            continue;
-        }
-        proj.merge(match (rec.kind, host) {
-            (Kind::File, Harness::Opencode) => opencode::plan_uninstall_project(&ctx, repo),
-            _ => plugin::plan_uninstall_project(&ctx, host, repo),
-        });
+    let mut plan = LocalPlan {
+        proj: Projection::default(),
+        kept: Vec::new(),
+    };
+    for rec in records
+        .records
+        .iter()
+        .filter(|r| matches!(r.kind, Kind::Plugin | Kind::File | Kind::Config))
+    {
+        plan_pointer(&ctx, repo, rec, &mut plan);
     }
-    proj.merge(repoinit::plan_uninstall(paths, repo, records));
-    proj
+    plan.proj
+        .merge(repoinit::plan_uninstall(paths, repo, records));
+    plan
 }
 
 fn run_local(
@@ -206,7 +255,7 @@ fn run_local(
 ) -> Result<Outcome, String> {
     let paths = &paths.with_root(repo);
     let shown = localstate::file(repo);
-    let Some(records) = localstate::load(repo)? else {
+    let Some(records) = localstate::load(paths, repo)? else {
         return Ok(Outcome {
             notes: vec![Note::Info(format!(
                 "nothing installed in {}",
@@ -222,7 +271,7 @@ fn run_local(
         ));
     }
     let state = state::load(paths)?;
-    let proj = plan_local(paths, repo, &records, &state);
+    let LocalPlan { proj, kept } = plan_local(paths, repo, &records, &state);
     let removed = crate::legacy::removed_paths(&proj.items);
     let (mut outcome, _) = exec::apply(paths, proj, state, dry_run, claude_bin);
     let line = format!("remove {}", shown.display());
@@ -234,13 +283,27 @@ fn run_local(
     if !outcome.failed.is_empty() || refused {
         return Ok(outcome);
     }
-    localstate::save(repo, &LocalState::default())?;
     crate::legacy::prune_emptied(repo, &removed);
-    let _ = fs::remove_dir(repo.join(".vibe"));
-    outcome.applied.push(line);
+    if kept.is_empty() {
+        localstate::save(paths, repo, &LocalState::default())?;
+        let _ = fs::remove_dir(repo.join(".vibe"));
+        outcome.applied.push(line);
+    } else {
+        localstate::save(
+            paths,
+            repo,
+            &LocalState {
+                records: kept.clone(),
+            },
+        )?;
+        outcome.failed.push(format!(
+            "restore is not clean: {} plugin record(s) kept in {} because the plugin could not be removed from here; remove it with the host's own plugin command, then delete that file",
+            kept.len(),
+            shown.display()
+        ));
+    }
     Ok(outcome)
 }
-
 /// Runs `vibe uninstall --local`: reverses the records of `<repo>/.vibe/install-state.json`
 /// and nothing else. The spec root and the flow cursor are never touched. A record file with
 /// no records is a failure, not a clean restore. A failed or refused step keeps the records,

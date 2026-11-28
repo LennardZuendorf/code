@@ -234,6 +234,21 @@ fn drop_line(text: &str, line: &str) -> String {
         .collect()
 }
 
+/// Removes vibe's own title line (and the blank line after it) from a file vibe created.
+fn drop_title(text: &str) -> String {
+    let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
+    if let Some(at) = lines
+        .iter()
+        .position(|l| l.trim_end_matches(['\n', '\r']) == TITLE)
+    {
+        lines.remove(at);
+        if lines.get(at).is_some_and(|l| l.trim().is_empty()) {
+            lines.remove(at);
+        }
+    }
+    lines.concat()
+}
+
 fn removal_or_write(path: PathBuf, rel: &str, next: String, gone: bool) -> PlanItem {
     if gone {
         PlanItem::FileRemove {
@@ -282,9 +297,11 @@ pub fn plan_uninstall(paths: &Paths, repo: &Path, state: &LocalState) -> Project
                 if head.ends_with("\n\n") {
                     head.pop();
                 }
-                let next = format!("{head}{}", &text[b..]);
-                let rest = next.trim();
-                let gone = rec.created && (rest.is_empty() || rest == TITLE);
+                let mut next = format!("{head}{}", &text[b..]);
+                if rec.created {
+                    next = drop_title(&next);
+                }
+                let gone = rec.created && next.trim().is_empty();
                 p.items.push(removal_or_write(path, rel, next, gone));
             }
             Kind::Lines => {

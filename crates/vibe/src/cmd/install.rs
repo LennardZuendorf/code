@@ -594,12 +594,13 @@ fn plugin_records(state: &State, harnesses: &[Harness], repo: &Path) -> Vec<Reco
 /// expected record that holds is added, nothing is dropped. Returns the line to print when it
 /// was written.
 fn record_local(
+    paths: &Paths,
     repo: &Path,
     run: &LocalRun,
     state: &State,
     harnesses: &[Harness],
 ) -> Result<Option<String>, String> {
-    let before = localstate::load(repo)?;
+    let before = localstate::load(paths, repo)?;
     let mut after = before.clone().unwrap_or_default();
     for rec in &run.expect {
         if repoinit::holds(repo, rec) {
@@ -613,7 +614,7 @@ fn record_local(
     if after.records.is_empty() || before.as_ref() == Some(&after) {
         return Ok(None);
     }
-    localstate::save(repo, &after)?;
+    localstate::save(paths, repo, &after)?;
     Ok(Some(format!("wrote {}", localstate::file(repo).display())))
 }
 
@@ -701,7 +702,7 @@ fn run(paths: &Paths, opts: &InstallOpts, claude_bin: &str) -> Result<Outcome, S
         if outcome.failed.is_empty() {
             legacy::prune_emptied(repo, &run.removed);
         }
-        match record_local(repo, run, &new_state, &harnesses) {
+        match record_local(&scoped, repo, run, &new_state, &harnesses) {
             Ok(Some(line)) => outcome.applied.push(line),
             Ok(None) => {}
             Err(e) => outcome.failed.push(e),

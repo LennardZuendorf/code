@@ -19,13 +19,23 @@
 //! are user-level effects with their own records in the global state, so they are not repeated
 //! here.
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use vibe_core::json::{self, Object, Value};
+
+use crate::paths::Paths;
 
 /// The record file of the repository `repo`.
 pub fn file(repo: &Path) -> PathBuf {
     repo.join(".vibe").join("install-state.json")
+}
+
+/// True when `path` is a non-empty relative path of plain names: no root, no `..`, no `.`.
+fn repo_relative(path: &str) -> bool {
+    !path.is_empty()
+        && Path::new(path)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
 }
 
 /// What one record is.
@@ -178,6 +188,14 @@ impl Record {
                 })
                 .collect::<Result<Vec<_>, _>>()?,
         };
+        if let Some(path) = text("path")
+            && !repo_relative(&path)
+        {
+            return Err(format!(
+                "a \"{}\" record has the path {path:?}, which is not a path inside the repository",
+                kind.id()
+            ));
+        }
         let rec = Record {
             kind,
             host: text("host"),
@@ -271,10 +289,22 @@ impl LocalState {
     }
 }
 
+/// Refuses a record file whose directory is a link or leaves the repository: the file is
+/// repository content and must not steer a read or a write elsewhere.
+fn guarded(paths: &Paths, repo: &Path) -> Result<PathBuf, String> {
+    let dir = repo.join(".vibe");
+    if fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(format!("{} is a symlink \u{2014} not used", dir.display()));
+    }
+    let path = file(repo);
+    paths.guard_parent(&path)?;
+    Ok(path)
+}
+
 /// Loads the records of `repo`. `Ok(None)` when the file does not exist; a file that cannot be
 /// read or parsed is an error, never an empty list.
-pub fn load(repo: &Path) -> Result<Option<LocalState>, String> {
-    let path = file(repo);
+pub fn load(paths: &Paths, repo: &Path) -> Result<Option<LocalState>, String> {
+    let path = guarded(paths, repo)?;
     let shown = path.display();
     match fs::symlink_metadata(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -292,8 +322,8 @@ pub fn load(repo: &Path) -> Result<Option<LocalState>, String> {
 }
 
 /// Writes the records of `repo` atomically. An empty list removes the file instead.
-pub fn save(repo: &Path, state: &LocalState) -> Result<(), String> {
-    let path = file(repo);
+pub fn save(paths: &Paths, repo: &Path, state: &LocalState) -> Result<(), String> {
+    let path = guarded(paths, repo)?;
     if state.records.is_empty() {
         return match fs::remove_file(&path) {
             Ok(()) => Ok(()),

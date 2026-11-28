@@ -569,3 +569,270 @@ fn multicall_names_dispatch_in_the_build_tree_too() {
     assert_ok(&out);
     assert!(out.text().contains("The vibe spec tool"), "{}", out.text());
 }
+
+// --- fix round 1: record paths, pointer records, coverage ---------------------------------
+
+fn records_file(repo: &Path) -> PathBuf {
+    repo.join(".vibe/install-state.json")
+}
+
+fn global_state(home: &Home) -> PathBuf {
+    home.path(".local/state/vibe/state.json")
+}
+
+#[test]
+fn a_record_with_an_absolute_path_is_refused_and_touches_nothing() {
+    let (home, _kit, repo) = setup("record-absolute");
+    let victim = home.path("victim.txt");
+    let text = format!("keep\n{START}\nx\n{END}\n.vibe/run/\n");
+    write(&victim, &text);
+    for rec in [
+        format!(r#"{{"kind":"block","path":"{}"}}"#, victim.display()),
+        format!(
+            r#"{{"kind":"lines","path":"{}","lines":[".vibe/run/"]}}"#,
+            victim.display()
+        ),
+        format!(r#"{{"kind":"cursor","path":"{}"}}"#, victim.display()),
+    ] {
+        write(
+            &records_file(&repo),
+            &format!(r#"{{"v":1,"records":[{rec}]}}"#),
+        );
+        let out = uninstall_local(&home, &repo, &[]);
+        assert_eq!(out.code, 1, "{rec}: {}\n{}", out.text(), out.stderr);
+        assert_eq!(read(&victim), text, "{rec}");
+    }
+}
+
+#[test]
+fn a_record_with_a_parent_component_is_refused() {
+    let (home, _kit, repo) = setup("record-dotdot");
+    let victim = home.path("victim.txt");
+    let text = format!("{START}\nx\n{END}\n");
+    write(&victim, &text);
+    for rel in ["../victim.txt", "a/../../victim.txt", "", "./AGENTS.md"] {
+        let rec = format!(r#"{{"kind":"block","path":"{rel}"}}"#);
+        write(
+            &records_file(&repo),
+            &format!(r#"{{"v":1,"records":[{rec}]}}"#),
+        );
+        let out = uninstall_local(&home, &repo, &[]);
+        assert_eq!(out.code, 1, "{rel}: {}\n{}", out.text(), out.stderr);
+        assert_eq!(read(&victim), text, "{rel}");
+    }
+}
+
+#[test]
+fn a_symlinked_vibe_dir_is_not_followed() {
+    let (home, kit, repo) = setup("record-vibe-link");
+    let elsewhere = home.path("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    symlink(&elsewhere, repo.join(".vibe")).unwrap();
+    // Install must not write records (or anything else) through the link.
+    let out = local(&home, &kit, &repo, &["--opencode"]);
+    assert_eq!(out.code, 1, "{}\n{}", out.text(), out.stderr);
+    assert!(tree(&elsewhere).is_empty(), "{:?}", tree(&elsewhere));
+    // Uninstall must not read records from behind the link.
+    write(
+        &elsewhere.join("install-state.json"),
+        r#"{"v":1,"records":[{"kind":"block","path":"AGENTS.md"}]}"#,
+    );
+    let text = format!("{START}\nx\n{END}\n");
+    write(&repo.join("AGENTS.md"), &text);
+    let out = uninstall_local(&home, &repo, &[]);
+    assert_eq!(out.code, 1, "{}\n{}", out.text(), out.stderr);
+    assert_eq!(read(&repo.join("AGENTS.md")), text);
+    assert!(elsewhere.join("install-state.json").is_file());
+}
+
+#[test]
+fn uninstall_keeps_the_pointer_when_the_global_action_is_gone() {
+    // Three ways the global action is missing: state deleted, repo moved, global uninstall.
+    for case in ["state-deleted", "repo-moved", "global-uninstall"] {
+        let (home, kit, repo) = setup(&format!("pointer-{case}"));
+        assert_ok(&local(&home, &kit, &repo, &["--claude"]));
+        assert!(read(&records_file(&repo)).contains("\"plugin\""));
+        let target = match case {
+            "state-deleted" => {
+                fs::remove_file(global_state(&home)).unwrap();
+                repo.clone()
+            }
+            "repo-moved" => {
+                let moved = home.path("moved");
+                fs::rename(&repo, &moved).unwrap();
+                moved
+            }
+            _ => {
+                assert_ok(&home.vibe(&["uninstall"], &[]));
+                repo.clone()
+            }
+        };
+        let _ = fs::remove_file(home.path("claude-argv.log"));
+        let out = uninstall_local(&home, &target, &[]);
+        assert_eq!(out.code, 1, "{case}: {}\n{}", out.text(), out.stderr);
+        let all = format!("{}{}", out.text(), out.stderr);
+        assert!(
+            all.contains("not removed") && all.contains("not clean"),
+            "{case}: {all}"
+        );
+        // The pointer stays, so a re-run (or the user) still sees the plugin.
+        let kept = read(&records_file(&target));
+        assert!(
+            kept.contains("\"plugin\"") && !kept.contains("\"block\""),
+            "{case}: {kept}"
+        );
+        // The repo-owned records were reversed.
+        assert!(!target.join("AGENTS.md").exists(), "{case}");
+    }
+}
+
+#[test]
+fn opencode_file_is_removed_by_path_without_the_global_state() {
+    let (home, kit, repo) = setup("pointer-opencode-nostate");
+    assert_ok(&local(&home, &kit, &repo, &["--opencode"]));
+    fs::remove_file(global_state(&home)).unwrap();
+    assert_ok(&uninstall_local(&home, &repo, &[]));
+    assert!(!repo.join(".opencode/plugins/vibe.ts").exists());
+    assert!(!records_file(&repo).exists());
+    // A moved repo: the file moved with it, and is still removed.
+    assert_ok(&local(&home, &kit, &repo, &["--opencode"]));
+    let moved = home.path("moved");
+    fs::rename(&repo, &moved).unwrap();
+    assert_ok(&uninstall_local(&home, &moved, &[]));
+    assert!(!moved.join(".opencode/plugins/vibe.ts").exists());
+}
+
+#[test]
+fn claude_and_codex_pointer_round_trips() {
+    for host in ["claude", "codex"] {
+        let (home, kit, repo) = setup(&format!("roundtrip-{host}"));
+        let flag = format!("--{host}");
+        assert_ok(&local(&home, &kit, &repo, &[&flag]));
+        let records = read(&records_file(&repo));
+        let kind = if host == "codex" { "config" } else { "plugin" };
+        assert!(
+            records.contains(&format!("\"{kind}\"")),
+            "{host}: {records}"
+        );
+        if host == "codex" {
+            assert!(read(&repo.join(".codex/config.toml")).contains("vibe@vibe"));
+        }
+        // Second run: no repo change, no new host call.
+        let plugin_calls = |home: &Home| {
+            let calls = if host == "claude" {
+                home.claude_calls()
+            } else {
+                home.host_calls(host)
+            };
+            calls
+                .iter()
+                .filter(|c| c.first().is_some_and(|a| a == "plugin"))
+                .count()
+        };
+        let calls = plugin_calls(&home);
+        let before = tree(&repo);
+        let again = local(&home, &kit, &repo, &[&flag]);
+        assert_ok(&again);
+        assert_eq!(tree(&repo), before, "{host}");
+        assert_eq!(plugin_calls(&home), calls, "{host}");
+        // Uninstall reverses the pointer and the repo-owned records.
+        let _ = fs::remove_file(home.path(&format!("{host}-argv.log")));
+        let out = uninstall_local(&home, &repo, &[]);
+        assert_ok(&out);
+        assert!(!records_file(&repo).exists(), "{host}");
+        if host == "codex" {
+            assert!(!repo.join(".codex/config.toml").exists());
+        } else {
+            let calls = home.claude_calls();
+            assert!(
+                calls.iter().any(|c| c.iter().any(|a| a == "uninstall")),
+                "{calls:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn gitignore_lines_match_whole_lines_only() {
+    let (home, kit, repo) = setup("gitignore-exact");
+    let user = "# .vibe/last-inject\n.vibe/run/cache\n  .vibe/spec-session\ntarget/\n";
+    write(&repo.join(".gitignore"), user);
+    assert_ok(&local(&home, &kit, &repo, &["--opencode"]));
+    let ignore = read(&repo.join(".gitignore"));
+    assert!(ignore.starts_with(user), "{ignore}");
+    for line in [".vibe/run/", ".vibe/last-inject", ".vibe/spec-session"] {
+        assert_eq!(
+            ignore.lines().filter(|l| *l == line).count(),
+            1,
+            "{line}: {ignore}"
+        );
+    }
+    let first = tree(&repo);
+    assert_ok(&local(&home, &kit, &repo, &["--opencode"]));
+    assert_eq!(tree(&repo), first);
+    assert_ok(&uninstall_local(&home, &repo, &[]));
+    assert_eq!(read(&repo.join(".gitignore")), user);
+}
+
+#[test]
+fn flow_dir_legacy_cursor_blocks_seeding_and_survives() {
+    let (home, kit, repo) = setup("legacy-flow-cursor");
+    write(&repo.join(".agents/flow/state.json"), LIVE);
+    assert_ok(&local(&home, &kit, &repo, &["--opencode"]));
+    assert!(!repo.join(".vibe/run/flow/state.json").exists());
+    assert_eq!(read(&repo.join(".agents/flow/state.json")), LIVE);
+    assert_ok(&uninstall_local(&home, &repo, &[]));
+    assert_eq!(read(&repo.join(".agents/flow/state.json")), LIVE);
+}
+
+#[test]
+fn block_removal_keeps_what_the_user_added_to_a_created_file() {
+    let (home, kit, repo) = setup("block-created-edited");
+    assert_ok(&local(&home, &kit, &repo, &["--opencode"]));
+    let mut agents = read(&repo.join("AGENTS.md"));
+    agents.push_str("\nMy own rules.\n");
+    write(&repo.join("AGENTS.md"), &agents);
+    assert_ok(&uninstall_local(&home, &repo, &[]));
+    // Block and vibe's title go; the user's text stays, and so does the file.
+    assert_eq!(read(&repo.join("AGENTS.md")), "My own rules.\n");
+    // A file the user owned before the install is never removed, even if only the block is left.
+    let own = home.path("own");
+    fs::create_dir_all(own.join(".git")).unwrap();
+    write(&own.join("AGENTS.md"), "");
+    assert_ok(&local(&home, &kit, &own, &["--opencode"]));
+    assert_ok(&uninstall_local(&home, &own, &[]));
+    assert_eq!(read(&own.join("AGENTS.md")), "");
+}
+
+#[test]
+fn migration_keeps_the_manifest_while_a_step_can_be_retried() {
+    let (home, kit, _repo) = setup("legacy-retry");
+    let repo = legacy_repo(&home);
+    write(&repo.join(".claude/settings.json"), "{ not json");
+    assert_ok(&local(&home, &kit, &repo, &["--opencode"]));
+    // The file entries went; the settings merge could not be undone, so the manifest stays.
+    assert!(!repo.join(".claude/hooks/stop-gate.sh").exists());
+    assert_eq!(read(&repo.join(".claude/settings.json")), "{ not json");
+    assert!(repo.join(".vibe/install-manifest.json").is_file());
+    // Fixed by hand, the next run finishes the job and drops the manifest.
+    write(&repo.join(".claude/settings.json"), &legacy_settings());
+    assert_ok(&local(&home, &kit, &repo, &["--opencode"]));
+    assert!(!repo.join(".vibe/install-manifest.json").exists());
+    assert!(!read(&repo.join(".claude/settings.json")).contains("stop-gate"));
+}
+
+#[test]
+fn a_shared_marketplace_kept_at_local_uninstall_is_said() {
+    let (home, kit, repo) = setup("shared-market-note");
+    assert_ok(&install(&home, &kit, &["--claude"]));
+    assert_ok(&local(&home, &kit, &repo, &["--claude"]));
+    let out = uninstall_local(&home, &repo, &[]);
+    assert_ok(&out);
+    assert!(
+        out.text()
+            .lines()
+            .any(|l| l.starts_with("kept ") && l.contains(".claude/settings.json")),
+        "{}",
+        out.text()
+    );
+}

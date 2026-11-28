@@ -195,11 +195,42 @@ pub fn plan_uninstall(ctx: &Ctx, _h: Harness) -> Projection {
     p
 }
 
-/// Plans the removal of the plugin file of `repo` (`vibe uninstall --local`), while it still
-/// carries vibe's marker. The global plugin and the legacy file are not touched.
-pub fn plan_uninstall_project(ctx: &Ctx, repo: &Path) -> Projection {
-    let wanted = key(&Scope::Local(repo.to_path_buf()));
-    plan_remove_files(ctx, |k| k == wanted)
+/// Plans the removal of the plugin file of `repo` (`vibe uninstall --local`), found by its
+/// path in the repository, not through the state: the file moves with the repository. It goes
+/// only while it carries vibe's marker; the record under `key` is dropped when there is one.
+/// The global plugin and the legacy file are not touched.
+pub fn plan_uninstall_project(ctx: &Ctx, repo: &Path, key: &str) -> Projection {
+    let mut p = Projection::default();
+    let path = local_plugin(repo);
+    let has_record = ctx.state.owned.plugins.contains_key(key);
+    match guard_target(ctx.paths, &path) {
+        Err(n) => p.notes.push(n),
+        Ok(None) => {
+            if has_record {
+                p.edits.push((usize::MAX, record(key, None)));
+            }
+        }
+        Ok(Some(text)) if text.lines().next() != Some(PLUGIN_MARKER) => {
+            p.notes.push(Note::Kept(format!(
+                "opencode plugin: {} is not vibe's \u{2014} kept",
+                path.display()
+            )));
+            if has_record {
+                p.edits.push((usize::MAX, record(key, None)));
+            }
+        }
+        Ok(Some(_)) => {
+            p.items.push(PlanItem::FileRemove {
+                harness: Harness::Opencode,
+                show: path.display().to_string(),
+                path,
+            });
+            if has_record {
+                p.edits.push((0, record(key, None)));
+            }
+        }
+    }
+    p
 }
 
 fn plan_remove_files(ctx: &Ctx, keep: impl Fn(&str) -> bool) -> Projection {

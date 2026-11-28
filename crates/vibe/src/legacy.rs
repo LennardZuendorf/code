@@ -166,7 +166,12 @@ fn strip_hooks(text: &str) -> Result<Option<Option<String>>, String> {
     Ok(Some(Some(out)))
 }
 
-fn item_for(action: &Action, at: PathBuf, notes: &mut Vec<Note>) -> Vec<PlanItem> {
+fn item_for(
+    action: &Action,
+    at: PathBuf,
+    notes: &mut Vec<Note>,
+    retry: &mut bool,
+) -> Vec<PlanItem> {
     let rel = &action.path;
     let remove = |path: PathBuf| PlanItem::FileRemove {
         harness: Harness::Claude,
@@ -195,7 +200,10 @@ fn item_for(action: &Action, at: PathBuf, notes: &mut Vec<Note>) -> Vec<PlanItem
             let text = match fs::read_to_string(&at) {
                 Ok(t) => t,
                 Err(e) => {
-                    notes.push(Note::Kept(format!("{rel} ({e})")));
+                    *retry = true;
+                    notes.push(Note::Kept(format!(
+                        "{rel} ({e}); legacy hooks left in place"
+                    )));
                     return Vec::new();
                 }
             };
@@ -209,6 +217,7 @@ fn item_for(action: &Action, at: PathBuf, notes: &mut Vec<Note>) -> Vec<PlanItem
                     bytes: bytes.into_bytes(),
                 }],
                 Err(e) => {
+                    *retry = true;
                     notes.push(Note::Kept(format!(
                         "{rel} ({e}); legacy hooks left in place"
                     )));
@@ -238,18 +247,27 @@ pub fn plan(repo: &Path) -> (Vec<PlanItem>, Vec<Note>) {
         }
     };
     let mut items = Vec::new();
+    let mut retry = false;
     for action in &actions {
         match owned_path(repo, &action.path) {
-            Ok(Some(at)) => items.extend(item_for(action, at, &mut notes)),
+            Ok(Some(at)) => items.extend(item_for(action, at, &mut notes, &mut retry)),
             Ok(None) => {}
             Err(why) => notes.push(Note::Kept(why)),
         }
     }
-    items.push(PlanItem::FileRemove {
-        harness: Harness::Claude,
-        show: MANIFEST.to_string(),
-        path: repo.join(MANIFEST),
-    });
+    // A step that failed for a reason the user can fix stays on the manifest, so a re-run
+    // finishes it; the manifest goes only when nothing is left to retry.
+    if retry {
+        notes.push(Note::Info(
+            "legacy manifest kept: fix the file above and run vibe install again".to_string(),
+        ));
+    } else {
+        items.push(PlanItem::FileRemove {
+            harness: Harness::Claude,
+            show: MANIFEST.to_string(),
+            path: repo.join(MANIFEST),
+        });
+    }
     (items, notes)
 }
 
