@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bootstrapper, about 120 lines of POSIX `sh`, replaces the 2230-line installer); `vibe install`
   wires the agents. `install.sh --version X.Y.Z`, `--bin-dir DIR` and `--from-source` are the only flags.
 - **`vibe install [hosts] [--global|--local]`** for claude, codex, droid, opencode, hermes and omp.
-  Host flags are `--claude --codex --droid --opencode --hermes --omp` (and `--all`); `--harness` is replaced.
+  Host flags are `--claude --codex --droid --opencode --hermes --omp` (and `--all`, which skips a host without its CLI instead of failing); `--harness` is superseded by the host flags (hidden alias kept).
   Claude, Codex and Droid install the embedded plugin through the agent's own plugin CLI and the
   plugin carries the hooks; OpenCode and OMP get a `vibe.ts` shim that calls `vibe hook`; Hermes is
   config-only. `--local` writes the agent's normal project config, merges the `AGENTS.md` block and
@@ -63,6 +63,8 @@ installs the new way. The flow cursor and `docs/spec/` are never touched. Replac
 `./install.sh <repo> …` in scripts with `vibe install --local`, and `./install.sh <repo> --uninstall`
 with `vibe uninstall --local`. `vibe uninstall` keeps the global store (`~/.config/vibe`) and the
 `vibe-spec` / `vibe-flow` links the bootstrapper made.
+
+### Hardening wave (earlier, unreleased)
 
 A hardening wave after a full audit of the harness: verified bug fixes, mechanical
 compound enforcement, a warnings relay, an honest-docs truth sweep, and a

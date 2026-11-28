@@ -31,8 +31,7 @@ never through code. One repo, one binary, one release.
 | **Install** | `curl -fsSL https://raw.githubusercontent.com/LennardZuendorf/vibe/main/install.sh \| sh`, then `vibe install` | same binary, same two commands | ⏳ planned: a `vibe` subcommand |
 | **Deep dive** | [`spec/README.md`](spec/README.md) | [`flow/README.md`](flow/README.md) | [`docs/spec/tech/instruct.md`](docs/spec/tech/instruct.md) |
 
-This repo builds itself with its own harness, so what you install is what is
-dogfooded here.
+This repo builds itself with the same spec and flow, but still runs the legacy bash/Node hook adapters (frozen-oracle twins, see `AGENTS.md`); installs elsewhere use the `vibe hook` plugin path.
 
 ## Shipped today (0.4.0, pre-release)
 
@@ -49,7 +48,7 @@ repository checkout.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/LennardZuendorf/vibe/main/install.sh | sh
-vibe install            # global scope: every agent whose CLI is on PATH
+vibe install            # global scope: every detected agent
 ```
 
 The first release is `v0.4.0` (an `-rc` tag proves the pipeline first); until a release exists the
@@ -62,20 +61,23 @@ the CLI of each agent you want wired (`claude`, `codex`, `droid`, `opencode`,
 
 Bootstrapper flags (after `sh -s --` when piped): `--version X.Y.Z` pins a release
 (`0.4.0-rc.1` style tags work only this way), `--bin-dir DIR` changes the target,
-`--from-source` builds with `cargo install --locked --git` when no artifact matches.
+`--from-source` builds with `cargo install --locked --git` (the default branch, or tag `v<ver>` with `--version`) when no artifact matches your platform or `SHA256SUMS` cannot be fetched; without the flag the script stops with a hint to rerun it.
 
 **Hosts and scope.** `vibe install` takes host flags and a scope:
 
 ```bash
-vibe install                          # every agent whose CLI is on PATH, global scope
+vibe install                          # every detected agent (CLI on PATH or config dir present), global scope
 vibe install --claude --codex         # only these; a named host without its CLI is an error
+vibe install --all                    # every host; a host without its CLI is a skip note
 vibe install --local                  # this repository: project config, AGENTS.md block, flow cursor
 vibe install --local --opencode       # scope and hosts combine
 vibe install --global --dry-run       # print the plan, write nothing
 ```
 
-Host flags: `--claude --codex --droid --opencode --hermes --omp`. An agent that has a
-config directory but no CLI is skipped with a note when auto-detected. `--local`
+Host flags: `--claude --codex --droid --opencode --hermes --omp`. With no flag, `vibe install`
+selects every agent whose CLI is on `PATH` or whose config directory exists, and skips with a
+note any of those without a CLI. `--all` selects all six hosts but is not "explicit" like the
+named flags: a host without its CLI is a skip note, not an error. `--all` cannot be combined with host flags. `--local`
 writes the agent's normal project config (absolute paths are fine; vibe is
 single-user tooling) and never touches `docs/spec/` or an existing flow cursor.
 
