@@ -178,9 +178,9 @@ fn dispatch(paths: &FlowPaths, command: Command) -> Outcome {
         Command::Hook { event } => {
             // The composition events and an absent name read no stdin: a
             // nameless or unknown hook launched from a terminal must not block
-            // on EOF. Only the two ported events read the payload.
+            // on EOF. Only the ported events read the payload.
             match event.as_deref() {
-                Some(name @ (hook::GUARD | hook::STOP)) => {
+                Some(name @ (hook::GUARD | hook::STOP | hook::PROMPT | hook::SESSION_START)) => {
                     hook::run(paths, name, &hook::read_stdin())
                 }
                 _ => Outcome::new(0, String::new(), String::new()),

@@ -42,9 +42,10 @@ pub const GUARD: &str = "pre-tool-use-guard";
 /// The `Stop` event name, as the engine spells it.
 pub const STOP: &str = "stop-gate";
 
+pub use crate::inject::{PROMPT, SESSION_START, prompt, session_start};
+
 /// The gate's escape hatch, byte-identical to the oracle's line.
-const ABORT_HINT: &str =
-    "  not verifying? abort with: bash .agents/skills/vibe/scripts/set-state.sh idle";
+const ABORT_HINT: &str = "  not verifying? abort with: vibe flow state set idle";
 
 /// The `git status` ceiling (32 MiB, the engine's `PORCELAIN_MAX_BUFFER`):
 /// enough for roughly 250k untracked rows, bounded so a runaway status cannot
@@ -73,6 +74,8 @@ pub fn run(paths: &FlowPaths, event: &str, stdin: &[u8]) -> Outcome {
     match event {
         GUARD => guard(paths, stdin),
         STOP => stop(paths, stdin),
+        PROMPT => prompt(paths, stdin),
+        SESSION_START => session_start(paths, stdin),
         _ => pass(),
     }
 }
@@ -162,7 +165,7 @@ pub fn guard(paths: &FlowPaths, stdin: &[u8]) -> Outcome {
             String::new(),
             line(&format!("vibe-guard: BLOCKED — {reason}"))
                 + &line(
-                    "vibe-guard: transition with set-state.sh, or edit within the current state's write rules.",
+                    "vibe-guard: transition with vibe flow state set, or edit within the current state's write rules.",
                 ),
         );
     }
@@ -322,12 +325,20 @@ fn sniff_bash(command: &str) -> Option<String> {
         ));
     }
     if hits_state_json(command) {
-        if command.contains("set-state.sh") {
+        if is_sanctioned_writer(command) {
             return None; // sanctioned writer: never warn
         }
-        return Some(".agents/skills/vibe/state.json (use set-state.sh)".to_string());
+        return Some(".agents/skills/vibe/state.json (use vibe flow state set)".to_string());
     }
     None
+}
+
+/// The cursor's sanctioned writers: the retired script and its replacement, `vibe flow state set`
+/// (also spelled `vibe-flow state set`). A command driving one is never warned about the cursor.
+fn is_sanctioned_writer(command: &str) -> bool {
+    command.contains("set-state.sh")
+        || command.contains("vibe flow state set")
+        || command.contains("vibe-flow state set")
 }
 
 /// A write-shaped operator anywhere: a redirect, a destructive verb, or an
@@ -580,6 +591,14 @@ fn tree_from(inside: bool, status: Status) -> Tree {
             }
         }
     }
+}
+
+/// The working tree's porcelain rows (`XY path`, one per line), or `None` when
+/// there is no answer: not a work tree, or `git` failed. For the drift nudge,
+/// which stays silent on anything it cannot prove.
+pub(crate) fn porcelain_rows(root: &Path) -> Option<String> {
+    let tree = git_porcelain(root);
+    tree.determined.then_some(tree.text)
 }
 
 /// `git status --porcelain -z -uall -- .` — one row per untracked FILE, which is what
@@ -957,7 +976,7 @@ mod tests {
         assert_eq!(
             out.stderr,
             "vibe-guard: BLOCKED — docs/spec/lessons.md is writable only during feature.compound, setup.apply, strategy.spec, or quick.verify (current: idle)\n\
-             vibe-guard: transition with set-state.sh, or edit within the current state's write rules.\n"
+             vibe-guard: transition with vibe flow state set, or edit within the current state's write rules.\n"
         );
     }
 
@@ -1043,6 +1062,39 @@ mod tests {
         );
         assert_eq!(out.code, 0);
         assert!(out.stderr.is_empty(), "{}", out.stderr);
+    }
+
+    #[test]
+    fn a_bash_command_driving_vibe_flow_state_set_is_never_warned_about_the_cursor() {
+        let (root, paths) = root_with_policy("guard-bash-vibe-flow");
+        set_cursor(&root, "idle", None);
+        for command in [
+            "echo x > .agents/skills/vibe/state.json && vibe flow state set idle",
+            "echo x > .agents/skills/vibe/state.json && vibe-flow state set idle",
+        ] {
+            let out = guard(
+                &paths,
+                &payload(
+                    "Bash",
+                    &serde_json::json!({ "command": command }).to_string(),
+                ),
+            );
+            assert_eq!(out.code, 0);
+            assert!(out.stderr.is_empty(), "{command}: {}", out.stderr);
+        }
+        // A raw write with no writer still warns, naming the replacement.
+        let out = guard(
+            &paths,
+            &payload(
+                "Bash",
+                r#"{"command":"echo x > .agents/skills/vibe/state.json"}"#,
+            ),
+        );
+        assert_eq!(out.code, 0);
+        assert!(out.stderr.contains("vibe-guard: warn"), "{}", out.stderr);
+        let warned = std::fs::read_to_string(paths.warnings_log()).unwrap();
+        assert!(warned.contains("(use vibe flow state set)"), "{warned}");
+        assert!(!warned.contains("set-state.sh"), "{warned}");
     }
 
     #[test]
@@ -1145,11 +1197,11 @@ mod tests {
         );
         assert_eq!(
             sniff_bash("echo x > .agents/skills/vibe/state.json").as_deref(),
-            Some(".agents/skills/vibe/state.json (use set-state.sh)")
+            Some(".agents/skills/vibe/state.json (use vibe flow state set)")
         );
         assert_eq!(
             sniff_bash("echo x > flow/state.json").as_deref(),
-            Some(".agents/skills/vibe/state.json (use set-state.sh)")
+            Some(".agents/skills/vibe/state.json (use vibe flow state set)")
         );
     }
 
@@ -1163,7 +1215,7 @@ mod tests {
         // guard, so a longer name that contains it still counts.
         assert_eq!(
             sniff_bash("echo x > .agents/skills/vibe/state.jsonx").as_deref(),
-            Some(".agents/skills/vibe/state.json (use set-state.sh)")
+            Some(".agents/skills/vibe/state.json (use vibe flow state set)")
         );
         assert_eq!(sniff_bash("sed docs/spec/plan.md"), None);
         assert_eq!(
@@ -1505,7 +1557,7 @@ mod tests {
     #[test]
     fn an_unknown_or_absent_event_is_a_silent_pass() {
         let (_, paths) = root_with_policy("route");
-        for name in ["", "nope", "session-start-doctrine"] {
+        for name in ["", "nope", "pre-tool-use"] {
             let out = run(&paths, name, b"junk");
             assert_eq!(out.code, 0, "{name}");
             assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{name}");
@@ -1513,9 +1565,11 @@ mod tests {
     }
 
     #[test]
-    fn only_the_two_ported_events_are_registered() {
+    fn only_the_four_ported_events_are_registered() {
         assert_eq!(GUARD, "pre-tool-use-guard");
         assert_eq!(STOP, "stop-gate");
+        assert_eq!(PROMPT, "user-prompt-submit-inject");
+        assert_eq!(SESSION_START, "session-start-doctrine");
     }
 
     #[test]

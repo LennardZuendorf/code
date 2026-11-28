@@ -596,3 +596,137 @@ fn cli_session_start_injects_the_spec_router_in_a_spec_project() {
             .contains("EXTREMELY_IMPORTANT")
     );
 }
+
+// --- the flow's context hooks (prompt, session-start) -----------------------------------------
+
+/// A project that carries the shipped machine and skill, with the cursor at `state`.
+fn flow_project(name: &str, state: (&str, &str, &str)) -> (Home, PathBuf) {
+    let (home, proj) = project(name);
+    let skill = proj.join(".agents/skills/vibe");
+    let flow = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    fs::copy(
+        flow.join("state-machine.json"),
+        skill.join("state-machine.json"),
+    )
+    .unwrap();
+    fs::copy(flow.join("SKILL.md"), skill.join("SKILL.md")).unwrap();
+    let run = proj.join(".vibe/run/flow");
+    fs::create_dir_all(&run).unwrap();
+    let (flow_key, phase, feature) = state;
+    fs::write(
+        run.join("state.json"),
+        format!("{{\"flow\":\"{flow_key}\",\"phase\":\"{phase}\",\"feature\":\"{feature}\"}}\n"),
+    )
+    .unwrap();
+    (home, proj)
+}
+
+fn context_payload(cwd: &Path, event: &str, source: Option<&str>) -> Vec<u8> {
+    let mut doc = serde_json::json!({"hook_event_name": event, "cwd": cwd, "session_id": "s1"});
+    if let Some(source) = source {
+        doc["source"] = Value::String(source.to_string());
+    }
+    doc.to_string().into_bytes()
+}
+
+fn additional_context(out: &[u8]) -> String {
+    json(out)["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no additionalContext: {}", String::from_utf8_lossy(out)))
+        .to_string()
+}
+
+#[test]
+fn cli_prompt_injects_the_level_line_then_the_orders_once() {
+    let (home, proj) = flow_project("engine-cli-prompt", ("feature", "design", "auth"));
+    let payload = context_payload(&proj, "UserPromptSubmit", None);
+    let args = ["hook", "prompt", "--host", "claude"];
+    let (code, out, err) = vibe_hook(&args, &payload, &proj, &home.dir);
+    assert_eq!(code, 0, "{err}");
+    let first = additional_context(&out);
+    assert!(
+        first.starts_with("state=feature.design · transition: vibe flow state set feature.plan | vibe flow state set idle\n"),
+        "{first}"
+    );
+    assert!(
+        first.contains("-auth-design.md"),
+        "orders on the edge turn: {first}"
+    );
+    assert!(!first.contains("set-state.sh"), "{first}");
+
+    let (code, out, _) = vibe_hook(&args, &payload, &proj, &home.dir);
+    assert_eq!(code, 0);
+    let second = additional_context(&out);
+    assert!(second.starts_with("state=feature.design"), "{second}");
+    assert!(
+        !second.contains("-auth-design.md"),
+        "orders repeated: {second}"
+    );
+
+    // Hermes speaks the same content in its own shape.
+    let hermes = serde_json::json!({"hook_event_name": "pre_llm_call", "cwd": &proj}).to_string();
+    let (code, out, _) = vibe_hook(
+        &["hook", "prompt", "--host", "hermes"],
+        hermes.as_bytes(),
+        &proj,
+        &home.dir,
+    );
+    assert_eq!(code, 0);
+    assert!(
+        json(&out)["context"]
+            .as_str()
+            .unwrap()
+            .starts_with("state=feature.design")
+    );
+}
+
+#[test]
+fn cli_prompt_and_session_start_are_silent_in_a_repo_without_flow() {
+    let home = Home::new("engine-cli-noflow");
+    let proj = home.path("proj");
+    fs::create_dir_all(proj.join(".git")).unwrap();
+    for (event, kind) in [
+        ("UserPromptSubmit", "prompt"),
+        ("SessionStart", "session-start"),
+    ] {
+        let (code, out, err) = vibe_hook(
+            &["hook", kind, "--host", "claude"],
+            &context_payload(&proj, event, Some("startup")),
+            &proj,
+            &home.dir,
+        );
+        assert_eq!(code, 0, "{err}");
+        assert!(out.is_empty(), "{kind}: {}", String::from_utf8_lossy(&out));
+        assert!(
+            !proj.join(".vibe/last-inject").exists(),
+            "{kind} wrote state"
+        );
+    }
+}
+
+#[test]
+fn cli_session_start_carries_the_doctrine_and_a_resume_only_a_staleness_line() {
+    let (home, proj) = flow_project("engine-cli-doctrine", ("feature", "plan", "auth"));
+    let args = ["hook", "session-start", "--host", "claude"];
+    let (code, out, err) = vibe_hook(
+        &args,
+        &context_payload(&proj, "SessionStart", Some("startup")),
+        &proj,
+        &home.dir,
+    );
+    assert_eq!(code, 0, "{err}");
+    let text = additional_context(&out);
+    assert!(text.starts_with("vibe flow — working model."), "{text}");
+    assert!(!text.contains("state="), "{text}");
+
+    let (code, out, _) = vibe_hook(
+        &args,
+        &context_payload(&proj, "SessionStart", Some("resume")),
+        &proj,
+        &home.dir,
+    );
+    assert_eq!(code, 0);
+    let text = additional_context(&out);
+    assert!(text.starts_with("vibe flow: session resumed"), "{text}");
+    assert!(!text.contains("working model"), "{text}");
+}

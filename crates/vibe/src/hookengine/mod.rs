@@ -33,13 +33,6 @@ struct Owned {
 }
 
 impl Owned {
-    fn pass() -> Owned {
-        Owned {
-            verdict: Verdict::Pass,
-            diag: String::new(),
-        }
-    }
-
     /// Reads an owner's exit code and streams: exit 2 is a proven block carrying the stderr
     /// text; any other exit is a pass, its stderr kept as diagnostics.
     fn from_exit(code: u8, context: Option<String>, stderr: &str) -> Owned {
@@ -132,14 +125,30 @@ fn flow_owned(out: vibe_flow::cmd::Outcome) -> Owned {
     Owned::from_exit(out.code, None, &out.stderr)
 }
 
-/// The flow's prompt content. Filled in by the flow content task; a pass until then.
-fn flow_prompt(_event: &Event) -> Owned {
-    Owned::pass()
+/// A flow owner whose answer is plain model-facing text on stdout (the context hooks):
+/// text is context, silence is a pass. These hooks never block, so exit 2 is not read as one.
+fn flow_context(out: vibe_flow::cmd::Outcome) -> Owned {
+    let text = out.stdout.trim_end();
+    Owned {
+        verdict: if text.is_empty() || out.code == 2 {
+            Verdict::Pass
+        } else {
+            Verdict::Context(text.to_string())
+        },
+        diag: out.stderr,
+    }
 }
 
-/// The flow's session-start content. Filled in by the flow content task; a pass until then.
-fn flow_session_start(_event: &Event) -> Owned {
-    Owned::pass()
+/// The flow's prompt content: the level line, the orders on a moved cursor, the warnings
+/// relay and the drift nudge. Empty in a repo without flow.
+fn flow_prompt(event: &Event, payload: &[u8]) -> Owned {
+    flow_context(vibe_flow::hook::prompt(&flow_paths(event), payload))
+}
+
+/// The flow's session-start content: the doctrine and the `session-start` channel, or only a
+/// staleness line on a resumed session. Empty in a repo without flow.
+fn flow_session_start(event: &Event, payload: &[u8]) -> Owned {
+    flow_context(vibe_flow::hook::session_start(&flow_paths(event), payload))
 }
 
 /// The store re-projection of `vibe hook session-start`: the notice line, when there is one.
@@ -192,14 +201,14 @@ fn execute(host: Harness, kind: Kind, stdin: &[u8]) -> Rendered {
             Box::new(|| spec(&event, "validate", &payload)),
         ]),
         Kind::PostTool => chain(vec![Box::new(|| spec(&event, "validate", &payload))]),
-        Kind::Prompt => chain(vec![Box::new(|| flow_prompt(&event))]),
+        Kind::Prompt => chain(vec![Box::new(|| flow_prompt(&event, &payload))]),
         Kind::SessionStart => {
             let (line, diag) = reprojection();
             notice = line;
             head = diag;
             chain(vec![
                 Box::new(|| spec(&event, "session-start", &payload)),
-                Box::new(|| flow_session_start(&event)),
+                Box::new(|| flow_session_start(&event, &payload)),
             ])
         }
     };

@@ -27,7 +27,7 @@ use crate::machine::Machine;
 use crate::paths::FlowPaths;
 
 /// The last-resort line: still valid guidance, still byte-stable.
-pub const GENERIC_FALLBACK: &str = "state=unknown · read .agents/skills/vibe/state-machine.json and pick the matching vibe phase · transition via set-state.sh";
+pub const GENERIC_FALLBACK: &str = "state=unknown · read .agents/skills/vibe/state-machine.json and pick the matching vibe phase · transition via vibe flow state set";
 
 /// The degrade line when no spec peer answers: a path pointer and nothing else.
 pub const PATH_POINTER: &str = "spec: docs/spec/ — read lessons.md and plan.md there; vibe-spec is unavailable, so no tagged lessons.";
