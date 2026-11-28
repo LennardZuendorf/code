@@ -251,28 +251,16 @@ payload() {
 
 # --- steps -------------------------------------------------------------------------------------
 FLOW=""
-# A repo that carries the flow data and a cursor, so the flow owners have something to say.
-# FIXTURE NOTE: the data comes from the plugin tree `vibe install` materialized, plus the empty
-# `scripts/detect-context.sh` the guard stats; neither `vibe install --local` nor the embedded
-# skill seeds `<repo>/.agents/flow` (finding F1 in the evidence).
+# A bare git repo with a flow cursor. Nothing of the flow is seeded: the state machine, the
+# policy and the guard come from the data embedded in the vibe binary, and the cursor is set the
+# way a user sets it, with `vibe flow state set`.
 make_flow_repo() {
   FLOW="$T/flowrepo"
-  note "FIXTURE: the session-start / prompt / pre-tool / stop steps below run on a repo seeded with flow data (<repo>/.agents/flow); they show the engine, not what a plain install leaves"
   mkdir -p "$FLOW"
   (cd "$FLOW" && git init -q . && echo ok >README.md) >/dev/null 2>&1
-  local src
-  src="$(find "$SB_HOME/.local/share/vibe/plugins" -maxdepth 4 -type d -path '*/claude/skills/vibe' 2>/dev/null | head -n 1)"
-  if [ -z "$src" ]; then
-    # OpenCode and Hermes get no plugin tree; take the shipped flow data from the checkout.
-    src="$ROOT/flow"
-    note "no materialized plugin tree for $HOST; the flow fixture comes from the checkout's flow/"
-  fi
-  mkdir -p "$FLOW/.agents/flow/scripts"
-  cp -R "$src/." "$FLOW/.agents/flow/"
-  : >"$FLOW/.agents/flow/scripts/detect-context.sh"
   run "$FLOW" - vibe flow state set feature.design smoke
   if [ "$RC" -ne 0 ]; then
-    fail flow-fixture "vibe flow state set feature.design smoke exit $RC"
+    fail flow-cursor "vibe flow state set feature.design smoke exit $RC (bare repo, embedded flow data)"
     show "$ERR"
     return 1
   fi
@@ -538,7 +526,7 @@ residue_clean() {
   local dir="$1" bad="" f
   while IFS= read -r f; do
     case "$f" in
-      ./.config/vibe/* | ./.claude/plugins/cache/* | ./.claude/backups/* | ./.claude/.claude.json | ./.vibe/run/flow/state.json | ./.omp/logs/* | ./.factory/logs/*) continue ;;
+      ./.config/vibe/* | ./.claude/plugins/cache/* | ./.claude/backups/* | ./.claude/.claude.json | ./.vibe/run/* | ./.vibe/last-inject | ./.omp/logs/* | ./.factory/logs/*) continue ;;
     esac
     if grep -qi vibe "$dir/$f" 2>/dev/null; then bad="$bad $f"; fi
   done <"$T/out/$3.residue"
@@ -621,32 +609,51 @@ leg_local() {
   else
     fail local-init "repo init files missing (AGENTS.md, .vibe/run/flow/state.json, .vibe/install-state.json)"
   fi
-  # The flow owners need the flow data in the repo (finding F1).
-  if [ -f "$r/.agents/flow/state-machine.json" ] || [ -f "$r/.agents/skills/vibe/state-machine.json" ]; then
-    pass local-flow-data "the repo carries the flow data (state-machine.json)"
+  # A bare repo: the flow data comes from the binary, so the flow must work right after install.
+  run "$r" - vibe flow state set feature.design smoke
+  if [ "$RC" -eq 0 ]; then
+    pass local-flow-data "bare repo after --local: vibe flow state set works from the embedded state machine"
   else
-    run "$r" - vibe flow state set feature.design smoke
-    fail local-flow-data "no flow data in the repo after --local: 'vibe flow state set' exit $RC; guard and Stop gate stay inert without <repo>/.agents/flow/scripts/detect-context.sh"
+    fail local-flow-data "bare repo after --local: 'vibe flow state set' exit $RC"
     show "$ERR" 3
   fi
-  # The acceptance result for a plain install: no fixture, only what `vibe install --local` left.
+  # The acceptance result for a plain install: only what `vibe install --local` left.
   local pf="$T/out/payload.json"
   FLOW="$r"
   payload pre-tool "$r" "$r/.vibe/run/flow/state.json" >"$pf"
   hook pre-tool "$pf"
   if [ "$RC" -eq 2 ] && has "$OUT" '"decision":"block"'; then
-    pass local-guard "un-fixtured: a write to the flow cursor is refused after --local"
+    pass local-guard "a write to the flow cursor is refused after --local"
   else
-    fail local-guard "un-fixtured: a write to the flow cursor passes after --local (exit $RC; the guard no-ops without flow data)"
+    fail local-guard "a write to the flow cursor passes after --local (exit $RC)"
     show "$ERR" 3
   fi
   payload prompt "$r" >"$pf"
   hook prompt "$pf"
   if [ "$RC" -eq 0 ] && has "$OUT" "state=" && ! has "$OUT" "state=unknown"; then
-    pass local-prompt "un-fixtured: the prompt inject names the flow state after --local"
+    pass local-prompt "the prompt inject names the flow state after --local"
   else
-    fail local-prompt "un-fixtured: the prompt inject is 'state=unknown' after --local (exit $RC; no state machine to read)"
+    fail local-prompt "the prompt inject does not name the flow state after --local (exit $RC)"
     show "$OUT" 3
+  fi
+  if [ "$HOST" != opencode ]; then
+    local first=false want=2
+    if [ "$HOST" = hermes ]; then
+      first=0
+      want=0
+    fi
+    printf '{"flow":"feature","phase":"verify","feature":"smoke"}\n' >"$r/.vibe/run/flow/state.json"
+    mkdir -p "$r/src"
+    echo 'fn main() {}' >"$r/src/a.rs"
+    payload stop "$r" "$first" >"$pf"
+    hook stop "$pf"
+    if [ "$RC" -eq "$want" ] && has "$OUT" '"decision":"block"'; then
+      pass local-stop "the Stop gate fires after --local (exit $want, decision block)"
+    else
+      fail local-stop "the Stop gate does not fire after --local (exit $RC)"
+      show "$ERR" 3
+    fi
+    rm -rf "$r/src"
   fi
   step_doctor local-doctor "--$HOST" --local "$r"
   snap "$r" "$o/lsnap1.txt"
@@ -702,13 +709,27 @@ leg_both() {
   fi
   run "$r" - vibe install "--$HOST" --local
   keep_out both-local
-  if [ "$RC" -eq 0 ] && ! grep -qiE 'failed|✘' "$ERR"; then
+  if [ "$HOST" = droid ]; then
+    # Droid refuses a project install of a plugin already installed at user scope: one scope per
+    # host (README). The refusal must be loud and name the cause.
+    if [ "$RC" -ne 0 ] && has "$ERR" "already installed at user scope"; then
+      pass both-install "droid refuses --local over a user-scope install, loudly (exit $RC)"
+      gap "Droid: choose one scope per host; a project install of a user-scope plugin is refused by Droid"
+    else
+      fail both-install "droid --local after --global: exit $RC without the expected refusal"
+      show "$ERR" 8
+    fi
+  elif [ "$RC" -eq 0 ] && ! grep -qiE 'failed|✘' "$ERR"; then
     pass both-install "--global then --local in one HOME: both exit 0, no host-CLI failure"
   else
     fail both-install "--local after --global: exit $RC"
     show "$ERR" 8
   fi
-  step_doctor both-doctor "--$HOST" --local "$r"
+  if [ "$HOST" = droid ]; then
+    skip both-doctor "droid: no project install exists to check (one scope per host)"
+  else
+    step_doctor both-doctor "--$HOST" --local "$r"
+  fi
   run "$r" - vibe uninstall "--$HOST" --local
   lrc=$RC
   run "$r" - vibe uninstall "--$HOST" --global
