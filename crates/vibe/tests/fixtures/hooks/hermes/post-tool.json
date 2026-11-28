@@ -1,0 +1,10 @@
+{
+  "hook_event_name": "post_tool_call",
+  "session_id": "h-1",
+  "cwd": "/work/proj",
+  "tool_name": "terminal",
+  "tool_input": {
+    "command": "ls"
+  },
+  "extra": {}
+}

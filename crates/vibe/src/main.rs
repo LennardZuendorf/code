@@ -7,6 +7,7 @@ use std::process::ExitCode;
 use clap::{Args, Parser, Subcommand};
 use vibe::cmd::doctor::find_on_path;
 use vibe::cmd::{self, install};
+use vibe::hookengine::Kind;
 use vibe::paths::{Harness, Paths, Scope};
 use vibe::store::{import, init};
 use vibe_core::dirs::Env;
@@ -173,14 +174,82 @@ enum StoreAction {
     },
 }
 
+/// The host a hook event comes from.
+fn host_id(id: &str) -> Result<Harness, String> {
+    Harness::parse(id).ok_or_else(|| {
+        let known: Vec<&str> = Harness::ALL.iter().map(|h| h.id()).collect();
+        format!(
+            "unknown host `{id}` (expected one of: {})",
+            known.join(", ")
+        )
+    })
+}
+
 #[derive(Subcommand)]
 enum HookEvent {
-    /// Re-project the store at session start.
+    /// Re-project the store and add the session context at session start.
     SessionStart {
-        /// The harness that started the session.
-        #[arg(long)]
+        /// The harness that started the session (legacy: the notice only).
+        #[arg(long, conflicts_with = "host")]
         harness: Option<String>,
+        /// The host that started the session: the full engine for that host.
+        #[arg(long, value_parser = host_id)]
+        host: Option<Harness>,
     },
+    /// A prompt was submitted.
+    Prompt {
+        /// The host that raised the event.
+        #[arg(long, value_parser = host_id)]
+        host: Harness,
+    },
+    /// A tool is about to run.
+    PreTool {
+        /// The host that raised the event.
+        #[arg(long, value_parser = host_id)]
+        host: Harness,
+    },
+    /// A tool ran.
+    PostTool {
+        /// The host that raised the event.
+        #[arg(long, value_parser = host_id)]
+        host: Harness,
+    },
+    /// The agent finished its turn.
+    Stop {
+        /// The host that raised the event.
+        #[arg(long, value_parser = host_id)]
+        host: Harness,
+    },
+}
+
+/// Runs a hook event. `SessionStart` without `--host` keeps the legacy notice-only path.
+fn hook_command(event: HookEvent) -> ExitCode {
+    let (host, kind) = match event {
+        HookEvent::SessionStart {
+            host: None,
+            harness,
+        } => {
+            return code(cmd::hook::run_from_env(
+                harness.as_deref().and_then(Harness::parse),
+                &mut io::stdout(),
+                &mut io::stderr(),
+            ));
+        }
+        HookEvent::SessionStart {
+            host: Some(host), ..
+        } => (host, Kind::SessionStart),
+        HookEvent::Prompt { host } => (host, Kind::Prompt),
+        HookEvent::PreTool { host } => (host, Kind::PreTool),
+        HookEvent::PostTool { host } => (host, Kind::PostTool),
+        HookEvent::Stop { host } => (host, Kind::Stop),
+    };
+    code(cmd::hook::run_engine(
+        host,
+        kind,
+        &mut io::stdin(),
+        &mut io::stdout(),
+        &mut io::stderr(),
+    ))
 }
 
 fn refuse(msg: &str) -> ExitCode {
@@ -355,7 +424,15 @@ fn main() -> ExitCode {
     if argv.get(1).is_some_and(|arg| arg == "spec") {
         return code(cmd::spec::spec(&argv[2..]));
     }
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        // Exit 2 is a block to a host: a mistyped hook command must never deny a tool call.
+        Err(e) if e.use_stderr() && argv.get(1).is_some_and(|arg| arg == "hook") => {
+            let _ = e.print();
+            return ExitCode::from(exit::FINDINGS);
+        }
+        Err(e) => e.exit(),
+    };
     match cli.command {
         Command::Store { action } => store_command(action),
         Command::Sync {
@@ -363,13 +440,7 @@ fn main() -> ExitCode {
             dry_run,
             json,
         } => sync_command(&harness, dry_run, json),
-        Command::Hook {
-            event: HookEvent::SessionStart { harness },
-        } => code(cmd::hook::run_from_env(
-            harness.as_deref().and_then(Harness::parse),
-            &mut io::stdout(),
-            &mut io::stderr(),
-        )),
+        Command::Hook { event } => hook_command(event),
         Command::Install {
             hosts,
             scope,

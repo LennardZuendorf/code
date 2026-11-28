@@ -1,0 +1,6 @@
+{
+  "hook_event_name": "on_session_end",
+  "session_id": "h-1",
+  "cwd": "/work/proj",
+  "extra": {}
+}

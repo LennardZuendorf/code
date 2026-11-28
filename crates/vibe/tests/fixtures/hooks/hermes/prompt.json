@@ -1,0 +1,8 @@
+{
+  "hook_event_name": "pre_llm_call",
+  "session_id": "h-1",
+  "cwd": "/work/proj",
+  "extra": {
+    "user_message": "hello"
+  }
+}

@@ -1,0 +1,224 @@
+//! The normalized hook event and the per-host payload parsers.
+use std::path::PathBuf;
+
+use serde_json::{Map, Value};
+
+use crate::paths::Harness;
+
+/// What happened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// A session began.
+    SessionStart,
+    /// The user submitted a prompt.
+    Prompt,
+    /// A tool is about to run.
+    PreTool,
+    /// A tool ran.
+    PostTool,
+    /// The agent finished its turn.
+    Stop,
+}
+
+impl Kind {
+    /// Every kind, in the order the CLI lists them.
+    pub const ALL: [Kind; 5] = [
+        Kind::SessionStart,
+        Kind::Prompt,
+        Kind::PreTool,
+        Kind::PostTool,
+        Kind::Stop,
+    ];
+
+    /// The kind's name on the command line.
+    pub fn id(self) -> &'static str {
+        match self {
+            Kind::SessionStart => "session-start",
+            Kind::Prompt => "prompt",
+            Kind::PreTool => "pre-tool",
+            Kind::PostTool => "post-tool",
+            Kind::Stop => "stop",
+        }
+    }
+
+    /// Parses a command-line name; `None` for anything else.
+    pub fn parse(s: &str) -> Option<Kind> {
+        Kind::ALL.into_iter().find(|k| k.id() == s)
+    }
+
+    /// The event name the Claude-shaped owners (`vibe-flow`, `vibe-spec`) expect.
+    pub(crate) fn claude_name(self) -> &'static str {
+        match self {
+            Kind::SessionStart => "SessionStart",
+            Kind::Prompt => "UserPromptSubmit",
+            Kind::PreTool => "PreToolUse",
+            Kind::PostTool => "PostToolUse",
+            Kind::Stop => "Stop",
+        }
+    }
+
+    /// The event names a host's payload may carry for this kind, lowercase.
+    fn host_names(self, host: Harness) -> &'static [&'static str] {
+        match host {
+            // The OpenCode and OMP shims speak Claude's vocabulary back to the binary.
+            Harness::Claude
+            | Harness::Codex
+            | Harness::Droid
+            | Harness::Opencode
+            | Harness::Omp => match self {
+                Kind::SessionStart => &["sessionstart"],
+                Kind::Prompt => &["userpromptsubmit"],
+                Kind::PreTool => &["pretooluse"],
+                Kind::PostTool => &["posttooluse"],
+                Kind::Stop => &["stop"],
+            },
+            Harness::Hermes => match self {
+                Kind::SessionStart => &["on_session_start", "session_start"],
+                Kind::Prompt => &["pre_llm_call", "user_prompt_submit"],
+                Kind::PreTool => &["pre_tool_call"],
+                Kind::PostTool => &["post_tool_call"],
+                Kind::Stop => &["on_session_end", "post_llm_call"],
+            },
+        }
+    }
+}
+
+/// One hook invocation, independent of the host that raised it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Event {
+    /// What happened.
+    pub kind: Kind,
+    /// The agent's working directory.
+    pub cwd: PathBuf,
+    /// The tool, in Claude's vocabulary (`Bash`, `Edit`, `Write`, ...), when the event has one.
+    pub tool: Option<String>,
+    /// The tool's arguments; file tools carry the target as `file_path`.
+    pub tool_input: Value,
+    /// The submitted prompt text.
+    pub prompt: Option<String>,
+    /// A Stop that already blocked once in this turn.
+    pub stop_active: bool,
+}
+
+fn text(v: &Value, key: &str) -> Option<String> {
+    v.get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// Claude's tool name for a host's spelling; unknown names pass through unchanged.
+fn canonical_tool(host: Harness, name: &str) -> String {
+    if matches!(host, Harness::Claude | Harness::Codex | Harness::Droid) {
+        return name.to_string();
+    }
+    let canon = match name.to_ascii_lowercase().as_str() {
+        "bash" | "shell" | "terminal" | "exec" | "run_shell_command" => "Bash",
+        "edit" | "patch" | "str_replace" | "str_replace_editor" | "str_replace_based_edit_tool" => {
+            "Edit"
+        }
+        "multiedit" | "multi_edit" => "MultiEdit",
+        "write" | "write_file" | "create_file" => "Write",
+        "notebookedit" | "notebook_edit" => "NotebookEdit",
+        _ => return name.to_string(),
+    };
+    canon.to_string()
+}
+
+/// The tool arguments with the file target spelled `file_path`, as the owners read it.
+fn canonical_input(host: Harness, input: Value) -> Value {
+    if matches!(host, Harness::Claude | Harness::Codex | Harness::Droid) {
+        return input;
+    }
+    let Value::Object(mut map) = input else {
+        return input;
+    };
+    if !map.contains_key("file_path") {
+        let alias = ["filePath", "path", "file"]
+            .into_iter()
+            .find_map(|k| map.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()));
+        if let Some(path) = alias {
+            let path = path.to_string();
+            map.insert("file_path".to_string(), Value::String(path));
+        }
+    }
+    Value::Object(map)
+}
+
+fn truthy(v: Option<&Value>) -> bool {
+    match v {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) => s == "true",
+        _ => false,
+    }
+}
+
+/// Parses `stdin` as `host`'s payload for `kind`.
+///
+/// `None` when the bytes are empty, not JSON, not an object, or name another event or
+/// another host's vocabulary: the caller must then do nothing at all.
+pub fn parse(host: Harness, kind: Kind, stdin: &[u8]) -> Option<Event> {
+    let payload: Value = serde_json::from_slice(stdin).ok()?;
+    if !payload.is_object() {
+        return None;
+    }
+    if let Some(name) = payload.get("hook_event_name") {
+        let name = name.as_str()?.to_ascii_lowercase();
+        if !kind.host_names(host).contains(&name.as_str()) {
+            return None;
+        }
+    }
+    let cwd = match text(&payload, "cwd") {
+        Some(cwd) => PathBuf::from(cwd),
+        None => std::env::current_dir().ok()?,
+    };
+    let tool = text(&payload, "tool_name")
+        .or_else(|| text(&payload, "tool"))
+        .map(|name| canonical_tool(host, &name));
+    let input = ["tool_input", "args", "input"]
+        .into_iter()
+        .find_map(|k| payload.get(k).filter(|v| v.is_object()))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let prompt = text(&payload, "prompt")
+        .or_else(|| text(&payload, "user_message"))
+        .or_else(|| payload.get("extra").and_then(|e| text(e, "user_message")));
+    Some(Event {
+        kind,
+        cwd,
+        tool,
+        tool_input: canonical_input(host, input),
+        prompt,
+        stop_active: truthy(payload.get("stop_hook_active")),
+    })
+}
+
+impl Event {
+    /// The payload the Claude-shaped owners read: the host's own JSON (so `transcript_path`,
+    /// `agent_id` and the like survive) with the normalized fields laid over it.
+    pub(crate) fn owner_payload(&self, raw: &[u8]) -> Vec<u8> {
+        let mut map: Map<String, Value> = match serde_json::from_slice(raw) {
+            Ok(Value::Object(map)) => map,
+            _ => Map::new(),
+        };
+        map.insert(
+            "hook_event_name".into(),
+            Value::String(self.kind.claude_name().into()),
+        );
+        map.insert(
+            "cwd".into(),
+            Value::String(self.cwd.to_string_lossy().into_owned()),
+        );
+        if let Some(tool) = &self.tool {
+            map.insert("tool_name".into(), Value::String(tool.clone()));
+        }
+        if !self.tool_input.is_null() {
+            map.insert("tool_input".into(), self.tool_input.clone());
+        }
+        if let Some(prompt) = &self.prompt {
+            map.insert("prompt".into(), Value::String(prompt.clone()));
+        }
+        map.insert("stop_hook_active".into(), Value::Bool(self.stop_active));
+        Value::Object(map).to_string().into_bytes()
+    }
+}

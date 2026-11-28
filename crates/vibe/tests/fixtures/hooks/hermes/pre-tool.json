@@ -1,0 +1,11 @@
+{
+  "hook_event_name": "pre_tool_call",
+  "session_id": "h-1",
+  "cwd": "/work/proj",
+  "tool_name": "write_file",
+  "tool_input": {
+    "path": "/work/proj/src/a.rs",
+    "content": "x"
+  },
+  "extra": {}
+}

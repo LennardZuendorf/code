@@ -1,0 +1,11 @@
+{
+  "hook_event_name": "PreToolUse",
+  "session_id": "oc-1",
+  "cwd": "/work/proj",
+  "tool_name": "edit",
+  "tool_input": {
+    "filePath": "/work/proj/src/a.rs",
+    "oldString": "a",
+    "newString": "b"
+  }
+}
