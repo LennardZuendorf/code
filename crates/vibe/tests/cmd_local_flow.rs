@@ -263,3 +263,52 @@ fn doctor_local_is_green_only_when_the_flow_data_resolves() {
         "{doc}"
     );
 }
+
+#[test]
+fn a_warn_only_verdict_reaches_the_next_prompt_in_embedded_mode() {
+    // The warnings relay must work with no repo-side data home: the log lives under
+    // `.vibe/run/flow/` and the guard's warning rides the next prompt's inject.
+    let (home, kit, repo) = bare("local-flow-relay");
+    install_local(&home, &kit, &repo);
+    fs::create_dir_all(repo.join(".vibe/run/flow")).unwrap();
+    fs::write(
+        repo.join(".vibe/run/flow/state.json"),
+        r#"{"flow":"feature","phase":"impl","feature":"demo"}"#,
+    )
+    .unwrap();
+    let (code, out, err) = hook(
+        "pre-tool",
+        "PreToolUse",
+        &repo,
+        &home,
+        write_tool(&repo, "docs/spec/features/x/tech.md"),
+    );
+    assert_eq!((code, out.as_str()), (0, ""), "warn-only: {err}");
+    assert!(repo.join(".vibe/run/flow/warnings.log").is_file());
+    assert!(!repo.join(".agents").exists());
+    let (code, out, err) = hook(
+        "prompt",
+        "UserPromptSubmit",
+        &repo,
+        &home,
+        serde_json::json!({"prompt": "hi"}),
+    );
+    assert_eq!(code, 0, "{err}");
+    let doc: Value = serde_json::from_str(&out).unwrap();
+    let text = doc["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(
+        text.contains("vibe-warn:") && text.contains("docs/spec/features"),
+        "{text}"
+    );
+    // Drained: the next prompt carries no relay line.
+    let (_, out, _) = hook(
+        "prompt",
+        "UserPromptSubmit",
+        &repo,
+        &home,
+        serde_json::json!({"prompt": "again"}),
+    );
+    assert!(!out.contains("vibe-warn:"), "{out}");
+}

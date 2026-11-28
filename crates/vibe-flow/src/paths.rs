@@ -183,8 +183,13 @@ impl FlowPaths {
         self.data.join("scripts").join("detect-context.sh")
     }
 
-    /// `<data>/warnings.log` — the warnings relay the inject hook drains.
+    /// `<data>/warnings.log` — the warnings relay the inject hook drains. With embedded data
+    /// there is no data home to hold it, so it lives with the cursor, under
+    /// `<root>/.vibe/run/flow/`.
     pub fn warnings_log(&self) -> PathBuf {
+        if self.uses_embedded() {
+            return self.root.join(".vibe/run/flow/warnings.log");
+        }
         self.data.join("warnings.log")
     }
 
