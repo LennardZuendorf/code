@@ -91,6 +91,8 @@ What each host gets:
 | OpenCode, OMP | a `vibe.ts` hook shim that calls `vibe hook` |
 | Hermes | config-only: hooks and skills in `config.yaml` |
 
+Choose one scope per host: Droid refuses a project install of a plugin already installed at user scope, so run `vibe uninstall --droid` before `vibe install --droid --local` (or the reverse).
+
 Every hook is `"<absolute vibe path>" hook <event> --host <id>`; rerun `vibe install`
 after moving the binary. `vibe doctor [hosts] [--local]` checks the wiring and names
 known gaps (for example OpenCode cannot force a Stop continue); it compares the hook
