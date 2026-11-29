@@ -232,25 +232,14 @@ fn status_names_a_feature_called_status_or_task() {
 #[test]
 fn the_other_ops_are_unsupported_until_their_task() {
     let p = project("ft-unsupported");
-    let revision = String::from("0");
     let ops = [
-        FeatureOp::Read {
-            feature: "alpha".into(),
-            path: "superpowers/plans/x.md".into(),
-        },
-        FeatureOp::Write {
-            feature: "alpha".into(),
-            path: "superpowers/plans/x.md".into(),
-            content: String::new(),
-            expected_revision: revision.clone(),
-        },
         FeatureOp::Check {
             feature: "alpha".into(),
         },
         FeatureOp::Close {
             feature: "alpha".into(),
             confirm: true,
-            expected_revision: revision,
+            expected_revision: "0".into(),
         },
     ];
     for op in ops {
@@ -559,4 +548,228 @@ fn task_in_a_global_store_commits_the_tick_and_says_so() {
     );
     // The stale revision is now refused in the global store too.
     assert_eq!(tick(2, &revision).unwrap_err().code, "revision_changed");
+}
+
+const BETA_PLAN_PATH: &str = "docs/spec/features/beta/plan.md";
+
+fn feature_op(p: &Path, op: FeatureOp) -> Result<Value, SpecError> {
+    api(p)
+        .execute(SpecRequest::FeatureOp(FeatureOpRequest {
+            selector: ContextSelector::default(),
+            op,
+        }))
+        .map(|r| r.data)
+}
+
+fn read(p: &Path, feature: &str, path: &str) -> Result<Value, SpecError> {
+    feature_op(
+        p,
+        FeatureOp::Read {
+            feature: feature.into(),
+            path: path.into(),
+        },
+    )
+}
+
+fn write_at(
+    p: &Path,
+    feature: &str,
+    path: &str,
+    content: &str,
+    revision: &str,
+) -> Result<Value, SpecError> {
+    feature_op(
+        p,
+        FeatureOp::Write {
+            feature: feature.into(),
+            path: path.into(),
+            content: content.into(),
+            expected_revision: revision.into(),
+        },
+    )
+}
+
+const ALPHA_LOGICAL: &str = "superpowers/plans/2026-01-15-alpha.md";
+
+#[test]
+fn read_returns_content_and_revision() {
+    let p = project("ft-read");
+    let data = read(&p, "alpha", ALPHA_LOGICAL).unwrap();
+    assert_eq!(data["v"], 1);
+    assert_eq!(data["feature"], "alpha");
+    assert_eq!(data["path"], ALPHA_LOGICAL);
+    assert_eq!(data["content"], ALPHA_PLAN);
+    assert_eq!(data["revision"], plan_revision(&p, "alpha"));
+    assert_eq!(data["store"], "repo");
+    assert_eq!(data["anchor"], p.join("docs/spec").to_str().unwrap());
+    assert!(data["branch"].is_null() || data["branch"].is_string());
+    // A fallback artifact reads the same way.
+    let beta = read(&p, "beta", "spec/features/beta/plan.md").unwrap();
+    assert_eq!(beta["content"], BETA_PLAN);
+    assert_eq!(beta["revision"], plan_revision(&p, "beta"));
+    // A bound design doc is readable too, not only the plan.
+    common::write(
+        &p,
+        "docs/superpowers/specs/2026-01-15-alpha-design.md",
+        "# Alpha design\n",
+    );
+    let design = read(&p, "alpha", "superpowers/specs/2026-01-15-alpha-design.md").unwrap();
+    assert_eq!(design["content"], "# Alpha design\n");
+}
+
+#[test]
+fn read_refuses_a_path_outside_the_feature() {
+    let p = project("ft-read-unbound");
+    for path in [
+        "spec/features/beta/plan.md",
+        "spec/product.md",
+        "superpowers/plans/2026-02-02-alpha.md",
+        "superpowers/plans/../../spec/product.md",
+        "",
+    ] {
+        assert_eq!(
+            read(&p, "alpha", path).unwrap_err().code,
+            "path_not_bound",
+            "{path:?}"
+        );
+    }
+    assert_eq!(
+        read(&p, "nope", ALPHA_LOGICAL).unwrap_err().code,
+        "feature_not_found"
+    );
+}
+
+#[test]
+fn write_updates_a_bound_artifact_with_the_expected_revision() {
+    let p = project("ft-write");
+    let before = plan_revision(&p, "alpha");
+    let next = "# Alpha plan\r\n\r\n### Task 1: First\r\n- [x] one\r\n- [x] two\r\n";
+    let data = write_at(&p, "alpha", ALPHA_LOGICAL, next, &before).unwrap();
+    assert_eq!(std::fs::read(p.join(PLAN)).unwrap(), next.as_bytes());
+    assert_eq!(data["v"], 1);
+    assert_eq!(data["feature"], "alpha");
+    assert_eq!(data["path"], ALPHA_LOGICAL);
+    assert_eq!(data["store"], "repo");
+    assert!(data.get("content").is_none());
+    let after = plan_revision(&p, "alpha");
+    assert_ne!(before, after);
+    assert_eq!(data["revision"], after);
+    assert_eq!(
+        data["revision"],
+        vibe_core::markers::hash_bytes(next.as_bytes())
+    );
+    // The new revision chains into the next write.
+    write_at(&p, "alpha", ALPHA_LOGICAL, ALPHA_PLAN, &after).unwrap();
+    assert_eq!(std::fs::read(p.join(PLAN)).unwrap(), ALPHA_PLAN.as_bytes());
+    // A fallback artifact is writable under its own revision.
+    let beta = plan_revision(&p, "beta");
+    write_at(&p, "beta", "spec/features/beta/plan.md", "# Beta\n", &beta).unwrap();
+    assert_eq!(
+        std::fs::read(p.join(BETA_PLAN_PATH)).unwrap(),
+        b"# Beta\n".to_vec()
+    );
+}
+
+#[test]
+fn write_with_a_stale_revision_is_refused() {
+    let p = project("ft-write-stale");
+    let seen = plan_revision(&p, "alpha");
+    let hand = "# Alpha plan\n\nhand edit\n";
+    common::write(&p, PLAN, hand);
+    let err = write_at(&p, "alpha", ALPHA_LOGICAL, "# lost\n", &seen).unwrap_err();
+    assert_eq!(err.code, "revision_changed");
+    assert_eq!(std::fs::read(p.join(PLAN)).unwrap(), hand.as_bytes());
+    // An edit to another bound file never gates this write (the revision is per file).
+    common::write(
+        &p,
+        "docs/superpowers/specs/2026-01-15-alpha-design.md",
+        "# Alpha design\n",
+    );
+    let fresh = plan_revision(&p, "alpha");
+    write_at(&p, "alpha", ALPHA_LOGICAL, "# ok\n", &fresh).unwrap();
+}
+
+#[test]
+fn write_refuses_creating_an_unbound_name() {
+    let p = project("ft-write-create");
+    let new = "docs/superpowers/plans/2026-02-01-gamma.md";
+    let err = write_at(
+        &p,
+        "gamma",
+        "superpowers/plans/2026-02-01-gamma.md",
+        "# G\n",
+        "0",
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "feature_not_found");
+    assert!(!p.join(new).exists());
+    // A known name does not create a new file either: only existing bound files write.
+    let err = write_at(
+        &p,
+        "alpha",
+        "superpowers/plans/2026-03-03-alpha.md",
+        "# A\n",
+        "0",
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "path_not_bound");
+    assert!(
+        !p.join("docs/superpowers/plans/2026-03-03-alpha.md")
+            .exists()
+    );
+    let before = std::fs::read(p.join(PLAN)).unwrap();
+    let err = write_at(&p, "alpha", "spec/product.md", "# P\n", "0").unwrap_err();
+    assert_eq!(err.code, "path_not_bound");
+    assert_eq!(std::fs::read(p.join(PLAN)).unwrap(), before);
+}
+
+#[test]
+fn write_refuses_a_name_bound_under_another_name() {
+    let p = project("ft-write-elsewhere");
+    let beta = std::fs::read(p.join(BETA_PLAN_PATH)).unwrap();
+    let err = write_at(
+        &p,
+        "alpha",
+        "spec/features/beta/plan.md",
+        "# renamed\n",
+        &plan_revision(&p, "beta"),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "feature_bound_elsewhere");
+    assert!(
+        err.message.contains("spec/features/beta/plan.md") && err.message.contains(ALPHA_LOGICAL),
+        "{}",
+        err.message
+    );
+    assert_eq!(std::fs::read(p.join(BETA_PLAN_PATH)).unwrap(), beta);
+}
+
+#[test]
+fn write_that_leaves_two_backends_holding_one_name_is_refused_before_any_byte_is_written() {
+    let p = project("ft-write-two-backends");
+    std::fs::create_dir_all(p.join("openspec/changes/alpha")).unwrap();
+    let revision = plan_revision_raw(&p);
+    let err = write_at(&p, "alpha", ALPHA_LOGICAL, "# changed\n", &revision).unwrap_err();
+    assert_eq!(err.code, "feature_ambiguous");
+    assert_eq!(std::fs::read(p.join(PLAN)).unwrap(), ALPHA_PLAN.as_bytes());
+    // An openspec-only name creates nothing either.
+    std::fs::create_dir_all(p.join("openspec/changes/gamma")).unwrap();
+    let err = write_at(
+        &p,
+        "gamma",
+        "superpowers/plans/2026-02-01-gamma.md",
+        "# G\n",
+        "0",
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "openspec_unreadable");
+    assert!(
+        !p.join("docs/superpowers/plans/2026-02-01-gamma.md")
+            .exists()
+    );
+}
+
+/// The plan's hash without going through `status` (which refuses an ambiguous name).
+fn plan_revision_raw(p: &Path) -> String {
+    vibe_core::markers::hash_bytes(&std::fs::read(p.join(PLAN)).unwrap())
 }

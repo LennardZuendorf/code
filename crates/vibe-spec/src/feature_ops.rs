@@ -1,5 +1,5 @@
-//! The `spec_feature` op set over the typed API: `status` and `task` today,
-//! the other ops as their tasks land. Every op resolves one feature name through
+//! The `spec_feature` op set over the typed API: `status`, `task`, `read` and
+//! `write` today, the other ops as their tasks land. Every op resolves one feature name through
 //! `query::feature_data` (`Lookup` refusals and miss), so the CLI, MCP and
 //! typed callers cannot disagree on routing.
 use std::collections::BTreeSet;
@@ -62,6 +62,14 @@ struct TaskCall {
     expected_revision: String,
 }
 
+/// The arguments of one `write` op.
+struct WriteCall {
+    feature: String,
+    path: String,
+    content: String,
+    expected_revision: String,
+}
+
 /// One resolved feature: its status entry and its task rows.
 struct Resolved {
     entry: Value,
@@ -85,6 +93,23 @@ impl SpecApi {
                     id,
                     step,
                     done,
+                    expected_revision,
+                },
+            ),
+            FeatureOp::Read { feature, path } => {
+                self.feature_read(&request.selector, &feature, &path)
+            }
+            FeatureOp::Write {
+                feature,
+                path,
+                content,
+                expected_revision,
+            } => self.feature_write(
+                &request.selector,
+                &WriteCall {
+                    feature,
+                    path,
+                    content,
                     expected_revision,
                 },
             ),
@@ -125,6 +150,96 @@ impl SpecApi {
                 }
             }
             Ok(data)
+        })
+    }
+
+    /// Read one bound artifact of a feature with its per-file revision.
+    fn feature_read(
+        &self,
+        selector: &ContextSelector,
+        feature: &str,
+        path: &str,
+    ) -> Result<SpecResponse, SpecError> {
+        self.read_domain(selector, |context, files| {
+            let layer = self.feature_layer(context, selector)?;
+            let project = self.project_dir(context, selector)?;
+            locate(files, feature, layer, project.as_deref())?;
+            ensure_bound(files, feature, path)?;
+            let bytes = files.get(path).map_or(&[][..], Vec::as_slice);
+            let content = std::str::from_utf8(bytes).map_err(|_| {
+                SpecError::new("invalid_document", "document is not UTF-8 Markdown")
+            })?;
+            let mut data = header(context);
+            if let Some(out) = data.as_object_mut() {
+                out.insert("feature".into(), json!(feature));
+                out.insert("path".into(), json!(path));
+                out.insert("content".into(), json!(content));
+                out.insert(
+                    "revision".into(),
+                    json!(vibe_core::markers::hash_bytes(bytes)),
+                );
+            }
+            Ok(data)
+        })
+    }
+
+    /// Replace one bound artifact. The name is looked up (miss, ambiguity and
+    /// openspec refusals), the path checked against the feature's bound files
+    /// and the caller's per-file revision compared with the file's hash, all
+    /// under the transaction lock and before any byte is planned: a hand edit
+    /// since `read` is `revision_changed` and the file is never touched. Only
+    /// existing files write, so a write never creates an artifact; creation
+    /// stays with the backend's writer. Size and UTF-8 limits are the document
+    /// layer's own, applied to the planned change.
+    fn feature_write(
+        &self,
+        selector: &ContextSelector,
+        call: &WriteCall,
+    ) -> Result<SpecResponse, SpecError> {
+        let token = self.resolve_context(selector)?.revision_token;
+        let mut written = None;
+        let response =
+            crate::transaction::apply_reported_planned(self, selector, &token, &[], |context| {
+                let files = documents::collect(context)?;
+                let layer = self.feature_layer(context, selector)?;
+                let project = self.project_dir(context, selector)?;
+                locate(&files, &call.feature, layer, project.as_deref())?;
+                ensure_bound(&files, &call.feature, &call.path)
+                    .map_err(|e| bound_elsewhere(e, &files, call))?;
+                let current = files.get(&call.path).map_or(&[][..], Vec::as_slice);
+                if vibe_core::markers::hash_bytes(current) != call.expected_revision {
+                    return Err(SpecError::new(
+                        "revision_changed",
+                        format!(
+                            "{} changed since it was read; read a fresh revision before retrying",
+                            call.path
+                        ),
+                    ));
+                }
+                let content = call.content.clone().into_bytes();
+                written = Some(json!({
+                    "feature": call.feature,
+                    "path": call.path,
+                    "revision": vibe_core::markers::hash_bytes(&content),
+                }));
+                Ok((
+                    vec![documents::Change {
+                        path: call.path.clone(),
+                        content: Some(content),
+                    }],
+                    crate::transaction::PlannedResponse::Receipt,
+                ))
+            })?;
+        let context = response
+            .context
+            .ok_or_else(|| SpecError::new("invalid_context", "write result has no context"))?;
+        let mut data = header(&context);
+        if let (Some(out), Some(Value::Object(fields))) = (data.as_object_mut(), written) {
+            out.extend(fields);
+        }
+        Ok(SpecResponse {
+            context: Some(context),
+            data,
         })
     }
 
@@ -219,6 +334,40 @@ impl SpecApi {
             data,
         })
     }
+}
+
+/// `path` must be one of the feature's bound files, else `path_not_bound`.
+fn ensure_bound(files: &Files, feature: &str, path: &str) -> Result<(), SpecError> {
+    if query::bound_files(files, feature).iter().any(|p| p == path) {
+        return Ok(());
+    }
+    Err(SpecError::new(
+        "path_not_bound",
+        format!("{path} is not a bound file of {feature}"),
+    ))
+}
+
+/// Sharpen `path_not_bound` when the path is an existing artifact filed under
+/// another feature name: there is no rename, so the write names both paths.
+fn bound_elsewhere(e: SpecError, files: &Files, call: &WriteCall) -> SpecError {
+    if e.code != "path_not_bound" {
+        return e;
+    }
+    let Some(bytes) = files.get(&call.path) else {
+        return e;
+    };
+    let alone = Files::from([(call.path.clone(), bytes.clone())]);
+    let Some(other) = crate::transaction::features(&alone).into_iter().next() else {
+        return e;
+    };
+    let own = query::bound_files(files, &call.feature).join(" and ");
+    SpecError::new(
+        "feature_bound_elsewhere",
+        format!(
+            "{} is filed under the name `{other}`, not `{}` ({own}); there is no rename, so a write never moves an artifact between names",
+            call.path, call.feature
+        ),
+    )
 }
 
 fn tick_error(e: &TickError, call: &TaskCall) -> SpecError {
