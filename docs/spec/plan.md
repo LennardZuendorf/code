@@ -3,7 +3,7 @@ type: hub
 scope: implementation
 covers: feature sequence, binary gates, validation criteria, open decisions
 children: [concepts/product-milestones.md, concepts/feature-sequence.md, concepts/shared-feature-sequence.md, parts/spec/concepts/spec-feature-sequence.md, parts/flow/concepts/flow-feature-sequence.md, parts/instruct/concepts/instruct-feature-sequence.md, parts/cli/concepts/cli-feature-sequence.md, concepts/issue-catalog.md, concepts/feature-boundaries.md, concepts/delivered-features.md, concepts/spec-vs-implementation.md, decisions/README.md, questions/resolved-open-items.md]
-updated: 2026-11-25
+updated: 2026-11-29
 ---
 
 # vibe — Implementation Plan
@@ -35,7 +35,7 @@ Rust Instruct is active planning again. The trusted Flow runner precedes TUI wor
 
 ## Decisions and questions
 
-- [Decisions](decisions/README.md) — D8 to D47, one note each
+- [Decisions](decisions/README.md) — D8 to D51, one note each
 - [Resolved open items](questions/resolved-open-items.md) — OPEN-2, OPEN-3, OPEN-4/OPEN-7, OPEN-6
 
 ## Branch work
@@ -46,3 +46,4 @@ Rust Instruct is active planning again. The trusted Flow runner precedes TUI wor
 | skill-revision | Tracks A/B/C/E delivered; reconcile Flow track D, the conditional tail and closeout in [#103](https://github.com/LennardZuendorf/vibe/issues/103) | IN PROGRESS |
 | config-namespace | [Seven shared-configuration operations under `vibe config`](tech/cli/cli-binary.md); old commands removed without aliases; merged and independently reviewed | DONE |
 | spec-projects-mcp | [Embedded spec, project storage and local Rust MCP](tech/spec/spec-projects-mcp.md); merged and independently reviewed | DONE |
+| spec-strategy-feature-tools | [Two spec op tools, strategy and feature, with `close`](tech/spec/spec-feature-tools.md); closes [#126](https://github.com/LennardZuendorf/vibe/issues/126), spec text only for #86 and #107, roadmap only for #52 and #118 | IN PROGRESS |

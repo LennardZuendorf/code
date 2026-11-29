@@ -1,6 +1,6 @@
 ---
 type: hub
-updated: 2026-11-26
+updated: 2026-11-29
 ---
 
 # Decisions
@@ -47,3 +47,4 @@ Index of the architecture decisions; each decision is its own note in this folde
 - [D48 — Global store and harness projection (v0.5)](d48-global-store-and-projection.md)
 - [D49 — The spec root stays the durable owner](d49-the-spec-root-stays-the-durable-owner.md)
 - [D50 — Unit-row forms are artifact-scoped, and no rows is an answer](d50-unit-row-forms-are-artifact-scoped.md)
+- [D51 — Two spec tools with an `op` discriminator, closed by `close`](d51-two-spec-tools-with-ops.md)

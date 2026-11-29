@@ -4,7 +4,7 @@ applies:
   - "crates/vibe-spec/**"
   - "crates/vibe/**"
   - "spec/**"
-updated: 2026-11-12
+updated: 2026-11-29
 ---
 
 # Spec projects and MCP
@@ -46,7 +46,7 @@ merge only with unique clean unchanged evidence for both sides. Squash/rebase,
 intervening history and missing/ambiguous evidence need explicit reconcile.
 There is no code-merge blocker, daemon, fetch or automatic artifact cleanup.
 
-MCP is local stdio over 28 typed tools, with immutable launch defaults and
+MCP is local stdio over 29 typed tools, including the `spec_strategy` and `spec_feature` op tools ([feature tools](spec-feature-tools.md)), with immutable launch defaults and
 per-call selection. Its reviewed rmcp/Tokio dependency closure is spec-only.
 Admission is bounded at 32 application operations. Documents have an 8 MiB
 UTF-8 bound; encoded frames/envelopes include newline in their separate 8 MiB

@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-11-20
+updated: 2026-11-29
 ---
 
 # Spec feature sequence
@@ -35,3 +35,10 @@ closure and a spec-only C1/F22 exception. General C1–C6, Flow, Instruct and
 F21/F22 remain unchanged. This repository keeps `docs/spec/` canonical.
 The root [branch-work row](../../../plan.md#branch-work) records completion;
 the [contract](spec-framework-contract.md) and live technology note retain scope.
+
+## Spec strategy and feature tools
+
+Back to [spec](../spec.md). Branch work `spec-strategy-feature-tools` is IN PROGRESS until the owner's final approval; it is not shipped.
+It adds the `spec_strategy` and `spec_feature` op tools with matching CLI commands, per-file revisions, store resolution and `close`.
+[Feature tools](../../../tech/spec/spec-feature-tools.md) records the contract and [D51](../../../decisions/d51-two-spec-tools-with-ops.md) the decision.
+It closes [#126](https://github.com/LennardZuendorf/vibe/issues/126). [#107](https://github.com/LennardZuendorf/vibe/issues/107) and [#86](https://github.com/LennardZuendorf/vibe/issues/86) stay spec text only and wait; [#52](https://github.com/LennardZuendorf/vibe/issues/52) and [#118](https://github.com/LennardZuendorf/vibe/issues/118) stay roadmap only.

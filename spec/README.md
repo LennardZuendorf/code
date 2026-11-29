@@ -193,8 +193,9 @@ vibe spec --project "$PROJECT" --branch "$FEATURE_BRANCH" mcp --stdio
 ```
 
 Selectors precede `mcp`. Launch selectors are immutable defaults; individual calls
-can select context without changing other calls' defaults. The 28 tools expose typed
-project, context, document, lifecycle, validation and reconciliation operations.
+can select context without changing other calls' defaults. The 29 tools expose typed
+project, context, document, lifecycle, validation and reconciliation operations,
+including the `spec_strategy` and `spec_feature` op tools.
 Use discovery for the required token classes and full input/output schemas.
 Only protocol messages use stdout; diagnostics use stderr. This launch does not
 configure a harness, start a remote server or synchronize another machine.
