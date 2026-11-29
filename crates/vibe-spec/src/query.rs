@@ -23,13 +23,10 @@ struct Row {
     title: Option<String>,
 }
 
-/// `^[a-z0-9][a-z0-9-]*$` (`feature-name` in the schema).
+/// `^[a-z0-9]([a-z0-9-]*[a-z0-9])?$` (`feature-name` in the schema): the same
+/// rule `validate` applies to a topic name (`text::slug`), so the two cannot drift.
 pub(crate) fn valid_name(name: &str) -> bool {
-    let b = name.as_bytes();
-    b.first()
-        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        && b.iter()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+    crate::text::slug(name.as_bytes())
 }
 
 fn checked<'a>(

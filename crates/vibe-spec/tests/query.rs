@@ -238,6 +238,34 @@ fn exit_codes_follow_the_contract() {
     assert_eq!(spec(&none, &["feature", "auth"], &[]).code, 3);
 }
 
+/// The slug has no trailing hyphen (contract, Feature identity). `validate`
+/// always said so; the queries served `auth-` anyway and handed back rows
+/// from `2026-01-01-auth-.md`, so one artifact had two identities.
+#[test]
+fn a_trailing_hyphen_is_refused_by_both_queries_and_never_served() {
+    let p = project("q-slug-edge");
+    std::fs::create_dir_all(p.join(".spec")).unwrap();
+    write(
+        &p,
+        "docs/superpowers/plans/2026-01-01-auth-.md",
+        "### Task 1: do it\n",
+    );
+    let plan = spec(&p, &["plan", "--feature", "auth-", "--json"], &[]);
+    assert_eq!(plan.code, 2, "plan served `auth-`: {}", plan.text());
+    let feature = spec(&p, &["feature", "auth-"], &[]);
+    assert_eq!(
+        feature.code,
+        2,
+        "feature served `auth-`: {}",
+        feature.text()
+    );
+    // `auth-` is no alias for `auth`: the artifact is named `-auth-.md`, which
+    // binds nothing, so `auth` is a plain miss and the refusal above is what
+    // keeps the file unreachable.
+    let miss = spec(&p, &["plan", "--feature", "auth", "--json"], &[]);
+    assert_eq!(miss.code, 1, "{}", miss.text());
+}
+
 #[test]
 fn a_root_outside_the_project_reports_absolute_paths() {
     let p = project("q-out-proj");
