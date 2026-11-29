@@ -319,6 +319,72 @@ fn a_directory_named_like_a_plan_is_skipped() {
     assert_eq!(got["layer"], "fallback");
 }
 
+// ── The superpowers read side (#126, D49, D50) ─────────────────────────────
+
+#[test]
+fn plan_returns_native_task_ids_verbatim() {
+    let p = project("q-ids-verbatim");
+    std::fs::create_dir_all(p.join(".spec")).unwrap();
+    let plan = "### Task 2: Two\n\n- [x] a\n\n### Task 10: Ten\n\n- [ ] b\n\n### Task 11: Eleven\n\n- [ ] c\n";
+    write(&p, "docs/superpowers/plans/2026-02-01-ids.md", plan);
+    let got = v(&spec(&p, &["plan", "--feature", "ids", "--json"], &[]));
+    let ids: Vec<&str> = got["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["Task 2", "Task 10", "Task 11"]);
+}
+
+#[test]
+fn a_superpowers_plan_ignores_a_unit_table_and_unit_headings() {
+    let p = project("q-one-grammar");
+    std::fs::create_dir_all(p.join(".spec")).unwrap();
+    let plan = "### Task 1: Only\n\n- [ ] a\n\n| Unit | Status |\n|---|---|\n| ids/1 | DONE |\n\n### ids/1 \u{2014} a unit heading\n\n- [x] ignored\n";
+    write(&p, "docs/superpowers/plans/2026-02-01-ids.md", plan);
+    let got = v(&spec(&p, &["plan", "--feature", "ids", "--json"], &[]));
+    assert_eq!(
+        got["rows"],
+        json!([{ "id": "Task 1", "status": "todo", "title": "Only" }])
+    );
+}
+
+#[test]
+fn an_unreadable_plan_is_exit_1_and_an_empty_plan_is_exit_0() {
+    let p = project("q-unreadable");
+    std::fs::create_dir_all(p.join(".spec")).unwrap();
+    // A plan with no `### Task <n>:` heading is a stated answer, not a failure.
+    write(
+        &p,
+        "docs/superpowers/plans/2026-02-01-empty.md",
+        "# Empty\n\nNothing planned yet.\n",
+    );
+    let empty = spec(&p, &["plan", "--feature", "empty", "--json"], &[]);
+    assert_eq!(empty.code, 0, "{}", empty.stderr);
+    assert_eq!(v(&empty)["rows"], json!([]));
+
+    // A plan that exists but cannot be read is exit 1 naming the path.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let rel = "docs/superpowers/plans/2026-02-01-locked.md";
+        write(&p, rel, SP_PLAN);
+        std::fs::set_permissions(p.join(rel), std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read(p.join(rel)).is_err() {
+            let locked = spec(&p, &["plan", "--feature", "locked"], &[]);
+            assert_eq!(locked.code, 1, "{}", locked.stderr);
+            assert!(locked.stdout.is_empty(), "{}", locked.text());
+            assert!(
+                locked.stderr.contains(rel),
+                "stderr was {:?}",
+                locked.stderr
+            );
+        }
+        std::fs::set_permissions(p.join(rel), std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+}
+
 // ── `.vibe/spec.json` `featureLayer` (D45, #125) ────────────────────────────
 // The key selects a layer and never switches silently: the selected layer
 // answers, or the read is refused naming the artifact the other layer holds.
