@@ -233,16 +233,11 @@ fn status_names_a_feature_called_status_or_task() {
 #[test]
 fn the_other_ops_are_unsupported_until_their_task() {
     let p = project("ft-unsupported");
-    let ops = [
-        FeatureOp::Check {
-            feature: "alpha".into(),
-        },
-        FeatureOp::Close {
-            feature: "alpha".into(),
-            confirm: true,
-            expected_revision: "0".into(),
-        },
-    ];
+    let ops = [FeatureOp::Close {
+        feature: "alpha".into(),
+        confirm: true,
+        expected_revision: "0".into(),
+    }];
     for op in ops {
         let err = api(&p)
             .execute(SpecRequest::FeatureOp(FeatureOpRequest {
@@ -1380,4 +1375,99 @@ fn strategy_refuses_a_case_variant_feature_path() {
     }
     assert_eq!(std::fs::read(p.join(BETA_PLAN_PATH)).unwrap(), beta);
     assert_eq!(dir_names(&p.join("docs/spec/features")), ["beta"]);
+}
+
+fn check(p: &Path, feature: &str) -> Result<Value, SpecError> {
+    api(p)
+        .execute(SpecRequest::FeatureOp(FeatureOpRequest {
+            selector: ContextSelector::default(),
+            op: FeatureOp::Check {
+                feature: feature.to_owned(),
+            },
+        }))
+        .map(|r| r.data)
+}
+
+#[test]
+fn check_reports_drift_for_a_feature_missing_from_the_sequence() {
+    let p = project("ft-check-drift");
+    common::write(&p, "docs/spec/plan.md", "# Plan\n\nNo rows yet.\n");
+    let data = check(&p, "beta").unwrap();
+    assert_eq!(data["v"], 1);
+    assert_eq!(data["feature"], "beta");
+    assert_eq!(data["store"], "repo");
+    let drift = &data["strategy"]["drift"];
+    assert!(drift["errors"].as_u64().unwrap() >= 1, "{drift}");
+    assert!(
+        drift["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["name"] == "beta"),
+        "{drift}"
+    );
+    // Control: a root plan row for the feature clears the error.
+    common::write(
+        &p,
+        "docs/spec/plan.md",
+        "# Plan\n\n| beta | scope | IN PROGRESS |\n",
+    );
+    let clean = check(&p, "beta").unwrap();
+    assert_eq!(clean["strategy"]["drift"]["errors"], 0, "{clean}");
+}
+
+#[test]
+fn check_without_code_has_null_trace() {
+    // A global-first project whose code checkout is gone: spec only.
+    let (owner, code, api) = global_fixture("ft-check-null-trace");
+    let ctx = api
+        .execute(SpecRequest::Context(ContextSelector::default()))
+        .unwrap()
+        .data;
+    let id = ctx["project_id"].as_str().unwrap().to_owned();
+    let artifacts = ctx["artifact_root"].as_str().unwrap().to_owned();
+    common::write(
+        Path::new(&artifacts),
+        "plans/2026-01-15-alpha.md",
+        ALPHA_PLAN,
+    );
+    std::fs::remove_dir_all(&code).unwrap();
+    let outside = SpecApi::new(runtime(&owner, &owner.join("store"))).unwrap();
+    let data = outside
+        .execute(SpecRequest::FeatureOp(FeatureOpRequest {
+            selector: ContextSelector {
+                project: Some(id.parse().unwrap()),
+                branch: Some("main".into()),
+                ..Default::default()
+            },
+            op: FeatureOp::Check {
+                feature: "alpha".into(),
+            },
+        }))
+        .unwrap()
+        .data;
+    assert_eq!(data["store"], "global");
+    assert_eq!(data["feature"], "alpha");
+    assert!(data["strategy"]["drift"].is_object(), "{data}");
+    assert!(data["strategy"]["trace"].is_null(), "{data}");
+}
+
+#[test]
+fn check_with_code_runs_trace() {
+    let p = project("ft-check-trace");
+    let data = check(&p, "alpha").unwrap();
+    let trace = &data["strategy"]["trace"];
+    assert!(trace["units"].is_number(), "{data}");
+    assert!(trace["uncited"].is_array(), "{data}");
+}
+
+#[test]
+fn check_of_an_ambiguous_name_is_refused() {
+    let p = project("ft-check-ambiguous");
+    std::fs::create_dir_all(p.join("openspec/changes/alpha")).unwrap();
+    assert_eq!(check(&p, "alpha").unwrap_err().code, "feature_ambiguous");
+    let q = project("ft-check-openspec");
+    std::fs::create_dir_all(q.join("openspec/changes/gamma")).unwrap();
+    assert_eq!(check(&q, "gamma").unwrap_err().code, "openspec_unreadable");
+    assert_eq!(check(&q, "nope").unwrap_err().code, "feature_not_found");
 }

@@ -135,7 +135,8 @@ impl SpecApi {
                     expected_revision,
                 },
             ),
-            _ => Err(SpecError::new(
+            FeatureOp::Check { feature } => self.feature_check(&request.selector, &feature),
+            FeatureOp::Close { .. } => Err(SpecError::new(
                 "unsupported_op",
                 "this feature op is not available yet",
             )),
@@ -232,6 +233,47 @@ impl SpecApi {
             if let Some(out) = data.as_object_mut() {
                 out.insert("validation".into(), validation);
                 out.insert("drift".into(), drift);
+            }
+            Ok(data)
+        })
+    }
+
+    /// Look the feature up (miss, ambiguity and openspec refusals), then run the
+    /// strategy-level `drift` and `trace` checks over the one resolved store.
+    /// Drift reports the whole root spec: its findings carry no feature field to
+    /// filter by. Trace needs the code checkout and is `null`, not an error,
+    /// without one.
+    fn feature_check(
+        &self,
+        selector: &ContextSelector,
+        feature: &str,
+    ) -> Result<SpecResponse, SpecError> {
+        self.read_domain(selector, |context, files| {
+            let layer = self.feature_layer(context, selector)?;
+            let project = self.project_dir(context, selector)?;
+            locate(files, feature, layer, project.as_deref())?;
+            let scope = if context.code_available {
+                crate::ValidationScope::WithCode
+            } else {
+                crate::ValidationScope::SpecOnly
+            };
+            let drift = crate::drift::data(
+                context,
+                &crate::DriftRequest {
+                    selector: selector.clone(),
+                    scope,
+                    pre_merge: false,
+                },
+            )?;
+            let trace = if context.code_available {
+                crate::trace::data(&self.runtime, context, None)?
+            } else {
+                Value::Null
+            };
+            let mut data = header(context);
+            if let Some(out) = data.as_object_mut() {
+                out.insert("feature".into(), json!(feature));
+                out.insert("strategy".into(), json!({"drift": drift, "trace": trace}));
             }
             Ok(data)
         })
