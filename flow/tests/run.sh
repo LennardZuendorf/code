@@ -373,7 +373,11 @@ assert_contains "skills-v2" "doctrine names vibe-flow policy decide" "$doctrine"
 doctrine_without_gates="$(printf '%s\n' "$doctrine" | sed '/^At non-gated edges/d')"
 doctrine_states="$(printf '%s\n' "$doctrine_without_gates" | grep -oE '(feature|strategy|setup|quick)\.[a-z]+' | sort -u)"
 assert_eq "skills-v2" "doctrine has no state-key write enumeration" "$doctrine_states" ""
-assert_eq "skills-v2" "doctrine stays within 700 bytes" "$([[ "$doctrine_bytes" -le 700 ]] && echo ok)" "ok"
+assert_eq "skills-v2" "doctrine stays within 1120 bytes" "$([[ "$doctrine_bytes" -le 1120 ]] && echo ok)" "ok"
+doctrine_lines="$(printf '%s\n' "$doctrine" | wc -l | tr -d ' ')"
+assert_eq "skills-v2" "doctrine delta is at most 4 lines" "$([[ "$doctrine_lines" -le 11 ]] && echo ok)" "ok"
+assert_contains "conductor/1.1" "doctrine states the conductor role" "$doctrine" "You conduct this flow"
+assert_contains "conductor/1.1" "doctrine names the quick fix exception in prose" "$doctrine" "quick fix"
 
 # Orders stay under the per-block cap; only gated sources carry confirmation.
 rm -f "$STATE"
@@ -412,6 +416,8 @@ assert_eq "skills-v2" "every vibe-flow state set target is a legal next" "$bad_t
 protocol="$(sed -n '/^## Delegation protocol$/,/^## Flows$/p' "$FLOW/SKILL.md")"
 assert_contains "skills-v2" "delegation protocol pins sonnet" "$protocol" "sonnet"
 assert_contains "skills-v2" "delegation protocol pins opus" "$protocol" "opus"
+assert_not_contains "conductor/1.1" "delegation protocol drops the self-execute escape hatch" "$protocol" "self-execute it if"
+assert_contains "conductor/1.1" "delegation protocol requires the user's explicit word" "$protocol" "explicit word"
 assert_contains "skills-v2" "orders pin sonnet" "$skill_body" "sonnet"
 assert_contains "skills-v2" "orders pin opus" "$skill_body" "opus"
 
