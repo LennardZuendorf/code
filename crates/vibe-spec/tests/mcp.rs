@@ -2005,10 +2005,6 @@ fn feature_repo() -> (
     for (rel, text) in [
         ("docs/spec/product.md", "# Product\n"),
         ("docs/superpowers/plans/2026-01-15-alpha.md", ALPHA_PLAN),
-        (
-            "docs/spec/features/beta/plan.md",
-            "# Beta plan\n\n### beta/1 - Unit\n- [x] a\n",
-        ),
     ] {
         let path = code.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -2259,6 +2255,28 @@ fn legacy_spec_feature_without_op_is_status() {
 }
 
 #[test]
+fn legacy_spec_feature_keeps_its_old_fields() {
+    let (_s, code, store) = feature_repo();
+    let mut c = Client::new(&code, &store, false, &[]);
+    // The old `spec_feature` answer was `{v, feature, layer, docs}`; it stays a subset.
+    for args in [
+        json!({"feature":"alpha"}),
+        json!({"op":"status","feature":"alpha"}),
+    ] {
+        let named = c.call("spec_feature", args);
+        let named = data(&named);
+        assert_eq!(named["v"], 1);
+        assert_eq!(named["feature"], "alpha");
+        assert_eq!(named["layer"], "superpowers");
+        assert_eq!(named["docs"], json!([{"kind":"plan","path":ALPHA_PATH}]));
+        assert_eq!(named["features"][0]["feature"], "alpha");
+    }
+    let listed = c.call("spec_feature", json!({"op":"status"}));
+    assert!(data(&listed).get("docs").is_none());
+    c.close();
+}
+
+#[test]
 fn spec_task_style_call_ticks_one_step_end_to_end() {
     let (_s, code, store) = feature_repo();
     let mut c = Client::new(&code, &store, true, &[]);
@@ -2304,8 +2322,10 @@ fn every_new_op_returns_a_result_inside_its_output_schema() {
         "spec_feature",
         json!({"op":"write","feature":"alpha","path":ALPHA_PATH,"content":ALPHA_PLAN,"expected_revision":revision}),
     ));
-    let checked = c.call("spec_feature", json!({"op":"check","feature":"beta"}));
+    let checked = c.call("spec_feature", json!({"op":"check","feature":"alpha"}));
     assert!(data(&checked)["strategy"]["drift"].is_object(), "{checked}");
+    assert!(data(&checked)["strategy"]["trace"].is_null(), "{checked}");
+    assert_eq!(data(&checked)["strategy"]["trace_note"], "no_units");
     data(&c.call("spec_strategy", json!({"op":"check"})));
     let read = c.call(
         "spec_strategy",

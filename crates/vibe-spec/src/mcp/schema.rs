@@ -759,7 +759,20 @@ fn data(name: &str) -> Value {
         }
         "spec_validate" => validation(),
         "spec_feature" => json!({"anyOf":[
-            shaped(&[("features", array(json!({}))), ("rows", array(json!({})))], &["features"]),
+            shaped(&[("features", array(json!({})))], &["features"]),
+            shaped(
+                &[
+                    ("feature", s()),
+                    ("layer", s()),
+                    (
+                        "docs",
+                        array(object(&[("kind", s()), ("path", s())], &["kind", "path"])),
+                    ),
+                    ("features", array(json!({}))),
+                    ("rows", array(json!({}))),
+                ],
+                &["feature", "layer", "docs", "features", "rows"],
+            ),
             shaped(&[("feature", s()), ("path", s()), ("content", s()), ("revision", s())], &["feature", "path", "content", "revision"]),
             shaped(&[("feature", s()), ("path", s()), ("revision", s())], &["feature", "path", "revision"]),
             shaped(

@@ -127,6 +127,8 @@ struct WriteCall {
 struct Resolved {
     entry: Value,
     rows: Vec<Value>,
+    layer: Value,
+    docs: Value,
 }
 
 impl SpecApi {
@@ -297,15 +299,29 @@ impl SpecApi {
                     pre_merge: false,
                 },
             )?;
+            // No `<f>/<n>` units (the default superpowers layer has none) is a
+            // trace with nothing to trace, not a failed check; any other error propagates.
+            let mut note = None;
             let trace = if context.code_available {
-                crate::trace::data(&self.runtime, context, None)?
+                match crate::trace::data(&self.runtime, context, None) {
+                    Ok(trace) => trace,
+                    Err(e) if e.code == "no_units" => {
+                        note = Some("no_units");
+                        Value::Null
+                    }
+                    Err(e) => return Err(e),
+                }
             } else {
                 Value::Null
             };
             let mut data = header(context);
             if let Some(out) = data.as_object_mut() {
                 out.insert("feature".into(), json!(feature));
-                out.insert("strategy".into(), json!({"drift": drift, "trace": trace}));
+                let mut strategy = json!({"drift": drift, "trace": trace});
+                if let Some(note) = note {
+                    strategy["trace_note"] = json!(note);
+                }
+                out.insert("strategy".into(), strategy);
             }
             Ok(data)
         })
@@ -374,6 +390,11 @@ impl SpecApi {
             match feature.as_deref() {
                 Some(name) => {
                     let found = resolve(files, name, layer, project.as_deref())?;
+                    // The old `spec_feature` answer `{v, feature, layer, docs}` stays a
+                    // subset of this one, so a caller that reads it keeps working.
+                    data["feature"] = json!(name);
+                    data["layer"] = found.layer;
+                    data["docs"] = found.docs;
                     data["features"] = json!([found.entry]);
                     data["rows"] = Value::Array(found.rows);
                 }
@@ -774,6 +795,7 @@ fn names(files: &Files) -> BTreeSet<String> {
 /// path) and the logical path of its plan, if any.
 struct Located {
     layer: Value,
+    docs: Value,
     source: Vec<(String, String)>,
     plan: Option<String>,
 }
@@ -804,6 +826,7 @@ fn locate(
         .map(str::to_owned);
     Ok(Located {
         layer: found["layer"].clone(),
+        docs: found["docs"].clone(),
         source,
         plan,
     })
@@ -864,6 +887,8 @@ fn resolve(
             "digest": digest(&located.source),
         }),
         rows: rows.into_iter().map(|r| r.0).collect(),
+        layer: located.layer,
+        docs: located.docs,
     })
 }
 

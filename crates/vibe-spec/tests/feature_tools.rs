@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use vibe_spec::{
-    ChangeEvent, ChangeSink, ContextSelector, FeatureOp, FeatureOpRequest, Runtime, SpecApi,
-    SpecError, SpecRequest, StrategyOp, StrategyOpRequest, WriteDocumentRequest,
+    ChangeEvent, ChangeSink, ContextSelector, FeatureOp, FeatureOpRequest, FeatureRequest, Runtime,
+    SpecApi, SpecError, SpecRequest, StrategyOp, StrategyOpRequest, WriteDocumentRequest,
 };
 
 const PLAN: &str = "docs/superpowers/plans/2026-01-15-alpha.md";
@@ -109,6 +109,31 @@ fn status_of_a_name_adds_rows() {
     let beta = status(&p, Some("beta")).unwrap();
     assert_eq!(beta["rows"][0]["id"], "beta/1");
     assert_eq!(beta["rows"][0]["status"], "done");
+}
+
+#[test]
+fn status_of_a_name_keeps_the_legacy_fields() {
+    let p = project("ft-status-legacy");
+    for name in ["alpha", "beta"] {
+        let old = api(&p)
+            .execute(SpecRequest::Feature(FeatureRequest {
+                selector: ContextSelector::default(),
+                feature: name.to_owned(),
+            }))
+            .unwrap()
+            .data;
+        let new = status(&p, Some(name)).unwrap();
+        for key in ["feature", "layer", "docs"] {
+            assert_eq!(new[key], old[key], "{name} {key}");
+        }
+        assert!(new["docs"].as_array().is_some_and(|d| !d.is_empty()));
+        assert_eq!(new["features"][0]["feature"], name);
+    }
+    // The listing form carries no single feature, so it carries none of the legacy fields.
+    let listed = status(&p, None).unwrap();
+    for key in ["feature", "layer", "docs"] {
+        assert!(listed.get(key).is_none(), "{key}");
+    }
 }
 
 #[test]
@@ -1441,6 +1466,33 @@ fn check_with_code_runs_trace() {
     let trace = &data["strategy"]["trace"];
     assert!(trace["units"].is_number(), "{data}");
     assert!(trace["uncited"].is_array(), "{data}");
+}
+
+#[test]
+fn check_with_only_superpowers_plans_has_null_trace() {
+    // A real git checkout whose spec holds one superpowers plan and no `<f>/<n>` units.
+    let p = vibe_core::testscratch::scratch("vibe-spec-test", "ft-check-no-units");
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&p)
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init", "-b", "main"]);
+    common::write(&p, "docs/spec/product.md", "# Product\n");
+    common::write(&p, PLAN, ALPHA_PLAN);
+    let data = check(&p, "alpha").unwrap();
+    assert_eq!(data["feature"], "alpha");
+    assert!(data["strategy"]["trace"].is_null(), "{data}");
+    assert_eq!(data["strategy"]["trace_note"], "no_units");
+    assert!(data["strategy"]["drift"].is_object(), "{data}");
 }
 
 #[test]
