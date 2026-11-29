@@ -2,20 +2,20 @@
 type: hub
 scope: technical
 children: [tech/contracts.md, tech/rust.md, tech/instruct.md, tech/spec.md, tech/cli.md]
-updated: 2026-11-12
+updated: 2026-11-29
 ---
 
 # vibe — Technical Architecture
 
-The target is three independently installable Rust tools — spec, flow and
-instruct — with separate plugins and release trains. Current source embeds the
+The target is three independent Rust tool crates — spec, flow and
+instruct — shipped as one `vibe` binary, with one embedded plugin payload per agent family and one release train. Current source embeds the
 shared spec library in `vibe`; its CLI and local MCP need no Node or peer binary.
 Global-first history and Git-aware code operations require Git. Flow and Instruct
 retain their stated delivery status and runtime requirements. Tools compose through
 file-based contracts. The sole approved tool-crate import is central
 `vibe -> vibe-spec` for the shared spec application layer; other tools remain
-independent and core stays spec-free. One repo, one installer, three
-release trains. **Current F5/F6 source:** the Rust `vibe-flow` CLI writes state
+independent and core stays spec-free. One repo, one installer, one
+release train. **Current F5/F6 source:** the Rust `vibe-flow` CLI writes state
 and implements guard/Stop behind the POSIX shim. The JS engine still provides
 injection while it ships. Rust writes `.vibe/run/flow/state.json`; active JS and
 shell readers/writers prefer that file once present and retain the legacy

@@ -2,34 +2,48 @@
 type: tech
 applies:
   - "install.sh"
+  - "scripts/package-release.sh"
   - ".github/**"
-  - "dist-workspace.toml"
-updated: 2026-10-19
+updated: 2026-11-29
 ---
 
 # Distribution
 
-cargo-dist targets: `{x86_64,aarch64}-unknown-linux-musl`,
-`{x86_64,aarch64}-apple-darwin`, `x86_64-pc-windows-msvc`; each artifact
-ships SHA256 + attestation. Independent tags per tool: `spec-v*`,
-`flow-v*`, `instruct-v*`; first Rust releases `flow-v0.4.0`,
-`spec-v0.4.0`, `instruct-v0.1.0`. `install.sh` steps: detect triple →
-fetch `vibe-<tool>-<ver>-<triple>.tar.gz` + `SHA256SUMS` from GitHub
-Releases → verify → install to `--bin-dir` (default `~/.local/bin`) → on
-failure, `cargo install --locked` → register the plugin (Claude:
-marketplace add + `claude plugin install <tool>@vibe --scope user`;
-OpenCode: link the shim into `~/.config/opencode/plugins/`).
-`~/.vibe/installed.json` records every action taken; `--uninstall`
-reverses only what it recorded — never a guess.
+One release train. Tag `v<Cargo workspace version>[-<prerelease>]` (prerelease tags
+publish as GitHub prereleases; the first is `v0.4.0-rc`). Hand-written matrix, not
+cargo-dist (R25): its `.tar.xz` and per-asset checksum defaults contradict the asset
+contract below. Targets: `{x86_64,aarch64}-apple-darwin`,
+`{x86_64,aarch64}-unknown-linux-musl`. No Windows.
+
+**Asset contract** (read by `install.sh`, written by `scripts/package-release.sh`):
+`vibe-<ver>-<triple>.tar.gz` holds an executable `vibe` (and `LICENSE`) at the archive
+root; `SHA256SUMS` is `sha256sum` format, one line per tarball. `<ver>` is the tag
+without `v`. The latest release is found through `releases/latest/download/SHA256SUMS`,
+not the GitHub API.
+
+`scripts/package-release.sh` owns packaging (`<ver> <triple> <bin> <outdir>`, `--merge`,
+`--version-of`, `--cargo-version`, `--plan`). The workflow calls it verbatim, so
+`tests/release-package.sh` tests the same code.
+
+`.github/workflows/release.yml`: `plan` validates the tag against `Cargo.toml`; a matrix
+builds and packages; a merge job writes `SHA256SUMS`; publish runs only for a tag push or
+`workflow_dispatch` with `dry_run=false` and an existing tag. Default dispatch is a dry run.
+
+`.github/workflows/clean-install.yml` (manual, `tag` input): on ubuntu and macos runners
+without Rust, install through the curl one-liner, then `vibe install --all --dry-run`
+and `vibe doctor`.
+
+`install.sh` never registers agents; `vibe install` does, and records every action so
+`vibe uninstall` reverses only what it recorded ([installer](../../areas/installer.md)).
 
 ## CI matrix
 
 | Job | Runs |
 |---|---|
 | `rust-check` | fmt, clippy `-D warnings`, `cargo-deny` (the bash job holds `check`) |
-| `rust-test` | unit + integration, 3 OS × stable + MSRV |
-| `parity` | `crates/vibe-parity` vs. the spec oracles only until F5, then both oracle sets (ubuntu + node, dev-only) |
-| `shellcheck` | `bin/hook.sh`, `bin/fallback/*.sh`, `install.sh` |
-| `cross-smoke` | build all 5 targets; `--version` under qemu for aarch64-linux |
+| `rust-test` | unit + integration, 3 OS x stable + MSRV |
+| `parity` | `crates/vibe-parity` vs. the frozen oracles |
+| `shellcheck` | `install.sh`, `scripts/package-release.sh` and the retained hook scripts |
+| `cross-smoke` | build all targets; `--version` under qemu for aarch64-linux |
 | `port-order` | fails while TUI/signals code exists ahead of `GREEN.hard` |
-| `release` | cargo-dist on tag, per tool |
+| `release` | `release.yml` on tag |

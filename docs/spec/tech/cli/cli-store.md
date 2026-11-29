@@ -2,7 +2,7 @@
 type: tech
 applies:
   - "crates/vibe/**"
-updated: 2026-11-03
+updated: 2026-11-29
 ---
 
 # Global store and projection
@@ -22,7 +22,7 @@ Decision: [D48](../../decisions/d48-global-store-and-projection.md). Local proje
 | OpenCode | plugin `vibe-store.js` (live) | plugin, set-if-absent | `~/.agents/skills` (native) |
 | Factory | copied block in `~/.factory/AGENTS.md` | owned keys in `mcp.json` | `~/.agents/skills` (native) |
 
-**Commands:** `store init|import-mcp|status`, `sync [--harness] [--dry-run] [--json]`, `hook session-start [--harness]`, `install [--harness] [--toolkit] [--dry-run]` (default: the detected harnesses, i.e. config dir present or CLI on `PATH`; an undetected one gets `note <h>: not detected — pass --harness <h> to wire it`; `--harness` forces), `uninstall [--dry-run]`, `doctor`, `spec …` (exec `vibe-spec`). Exit 0 ok, 1 findings or refused, 2 usage. The hook always exits 0.
+**Commands:** `store init|import-mcp|status`, `sync [--harness] [--dry-run] [--json]`, `hook session-start [--harness]`, `install [--claude|--codex|--droid|--opencode|--hermes|--omp|--all] [--global|--local [DIR]] [--dry-run]` (default: the detected hosts, i.e. config dir present or CLI on `PATH`; `--harness a,b` is a hidden alias; see [installer](../../areas/installer.md)), `uninstall [--dry-run]`, `doctor`, `spec …` (exec `vibe-spec`). Exit 0 ok, 1 findings or refused, 2 usage. The hook always exits 0.
 
 **State** (`$VIBE_STATE`, else XDG state, else `~/.local/state/vibe`; schemas in `contracts/`): `v`, `store_hash` (may be empty), `mcp_hash`, `targets` keyed `claude:instructions`, `codex:instructions`, `codex:mcp`, `droid:instructions`, `droid:mcp` with `{hash}`, `owned.{mcp,hooks,plugins,links,created}`. `store_hash` covers `store.json`, `AGENTS.md`, `mcp.json`, the sorted skill list and the binary version; the hook stops when it matches.
 
