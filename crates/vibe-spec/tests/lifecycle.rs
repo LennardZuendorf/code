@@ -1137,3 +1137,146 @@ fn registered_ordinary_consumers_ignore_completed_artifact_free_directories() {
         assert_eq!(out.code, 0, "{command}: {} {}", out.stderr, out.text());
     }
 }
+
+#[test]
+fn the_typed_api_honours_the_feature_layer_key() {
+    let f = Fixture::new(false);
+    f.root_fixture();
+    let context = f.api.resolve_context(&f.selector()).unwrap();
+    f.api
+        .execute(SpecRequest::Init(vibe_spec::InitRequest {
+            selector: f.selector(),
+            expected_revision: context.revision_token,
+        }))
+        .unwrap();
+    f.feature_fixture();
+    let feature = |api: &SpecApi| {
+        api.execute(SpecRequest::Feature(vibe_spec::FeatureRequest {
+            selector: ContextSelector::default(),
+            feature: "checkout".into(),
+        }))
+        .unwrap()
+        .data
+    };
+    let plan = |api: &SpecApi, name: &str| {
+        api.execute(SpecRequest::Plan(vibe_spec::PlanRequest {
+            selector: ContextSelector::default(),
+            feature: name.into(),
+        }))
+        .unwrap()
+        .data
+    };
+    // Both layers hold `checkout`, so the key is the only thing that decides.
+    assert_eq!(feature(&f.api)["layer"], "superpowers");
+    std::fs::create_dir_all(f.code.join(".vibe")).unwrap();
+    std::fs::write(
+        f.code.join(".vibe/spec.json"),
+        "{\"featureLayer\": \"vibe\"}\n",
+    )
+    .unwrap();
+    let data = feature(&f.api);
+    assert_eq!(data["layer"], "fallback");
+    assert!(
+        data["docs"].as_array().unwrap().iter().all(|d| d["path"]
+            .as_str()
+            .unwrap()
+            .starts_with("spec/features/checkout/")),
+        "{data}"
+    );
+    assert_eq!(
+        plan(&f.api, "checkout")["source"]["path"],
+        "spec/features/checkout/plan.md"
+    );
+    // The typed plan query reads a heading-only fallback plan the same way the
+    // CLI does; an empty row list there would be a parser divergence.
+    f.write(
+        "spec/features/heading/plan.md",
+        "---\ntype: feature-plan\nfeature: heading\nupdated: 2026-01-15\n---\n\n### heading/1 — Work\n\n- [x] done\n\n### heading/2 — More\n\n- [ ] open\n",
+    );
+    assert_eq!(
+        plan(&f.api, "heading")["rows"],
+        serde_json::json!([
+            { "id": "heading/1", "status": "done", "title": "Work" },
+            { "id": "heading/2", "status": "todo", "title": "More" }
+        ])
+    );
+}
+
+#[test]
+fn the_typed_api_refuses_a_name_both_backends_hold() {
+    let f = Fixture::new(false);
+    f.root_fixture();
+    let context = f.api.resolve_context(&f.selector()).unwrap();
+    f.api
+        .execute(SpecRequest::Init(vibe_spec::InitRequest {
+            selector: f.selector(),
+            expected_revision: context.revision_token,
+        }))
+        .unwrap();
+    f.feature_fixture();
+    common::write(
+        &f.code,
+        "openspec/changes/checkout/proposal.md",
+        "## Why\n\nx\n",
+    );
+    let calls = [
+        (
+            "plan",
+            SpecRequest::Plan(vibe_spec::PlanRequest {
+                selector: f.selector(),
+                feature: "checkout".into(),
+            }),
+        ),
+        (
+            "feature",
+            SpecRequest::Feature(vibe_spec::FeatureRequest {
+                selector: f.selector(),
+                feature: "checkout".into(),
+            }),
+        ),
+    ];
+    for (cmd, request) in calls {
+        let err = f
+            .api
+            .execute(request)
+            .expect_err("both backends hold checkout");
+        assert_eq!(err.code, "feature_ambiguous", "{cmd}: {err}");
+        assert!(
+            err.message
+                .contains("superpowers/plans/2026-01-15-checkout.md")
+                && err.message.contains("openspec/changes/checkout"),
+            "{cmd} names both candidates; message was {:?}",
+            err.message
+        );
+    }
+}
+
+#[test]
+fn the_typed_api_miss_names_both_candidate_roots() {
+    let f = Fixture::new(false);
+    f.root_fixture();
+    let context = f.api.resolve_context(&f.selector()).unwrap();
+    f.api
+        .execute(SpecRequest::Init(vibe_spec::InitRequest {
+            selector: f.selector(),
+            expected_revision: context.revision_token,
+        }))
+        .unwrap();
+    f.feature_fixture();
+    let err = f
+        .api
+        .execute(SpecRequest::Plan(vibe_spec::PlanRequest {
+            selector: f.selector(),
+            feature: "ghost".into(),
+        }))
+        .expect_err("neither backend holds ghost");
+    assert_eq!(err.code, "plan_not_found", "{err}");
+    assert!(
+        err.message.contains("ghost")
+            && err.message.contains("superpowers/plans")
+            && err.message.contains("openspec/changes")
+            && err.message.contains("spec/features/ghost"),
+        "the miss names the feature and both candidate roots; message was {:?}",
+        err.message
+    );
+}

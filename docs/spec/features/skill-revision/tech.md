@@ -3,7 +3,7 @@ type: feature-tech
 feature: skill-revision
 sibling: product.md
 parent: ../../tech.md
-updated: 2026-10-24
+updated: 2026-11-26
 ---
 
 # Feature: Skill Revision — Architecture
@@ -17,6 +17,17 @@ pressure runs. The Rust changes are small and sit in the named functions of
 **Parent:** [../../tech.md](../../tech.md)
 **Requirements:** [product.md](product.md)
 **Plan:** [plan.md](plan.md)
+
+> **Post-#57 status.** #57 replaced the six phase files with one `flow/SKILL.md`, and
+> #96 put the v2 runtime core on top of it (`vibe-flow state set`). Two sections here are
+> historical only: `§ Flow contract` describes `flow/contract.md`, which no longer exists
+> and which the plan now retires, and `§ Flow skill shape` describes the `SUBAGENT-STOP` /
+> `## Entry` / procedure-file layout the single-file skill replaced. `§ Doctrine`,
+> `§ Orders` and `§ Machine edits` still hold as fix text for units 21 and 22 — read their
+> `contract.md` citations as `flow/SKILL.md` `## Contract`, and their legacy
+> `set-state.sh` / `.agents/skills/vibe/state.json` paths as `vibe-flow state set` /
+> `.vibe/run/flow/state.json`. [plan.md](plan.md) § Reconciliation (#103) names, per unit,
+> the surviving target and the check that must go red first.
 
 ---
 
@@ -255,12 +266,13 @@ into the spec root; the main thread holds the approval.`
 ### Config (one file)
 
 `.vibe/spec.json` holds every key. `root.rs` rejects unknown keys only inside
-`migrate`, so new top-level keys parse today. No binary reads the three skill
-keys. The agent reads them.
+`migrate`, so new top-level keys parse today. `vibe-spec feature` and
+`vibe-spec plan` read `featureLayer`; `suggest` and `superpowers` are the agent's
+alone.
 
 | Key | Default | Effect |
 |---|---|---|
-| `featureLayer` | `"superpowers"` | `"vibe"` → fallback feature folders |
+| `featureLayer` | `"superpowers"` | `"vibe"` → fallback feature folders; `"superpowers"` pins the default; an unknown value is an error |
 | `suggest` | `true` | `false` → do not dispatch `feature-dev:code-explorer` or `feature-dev:code-architect` |
 | `superpowers` | `{}` | `{"<skill>": false}` → that delegate is unavailable; brainstorming or writing-plans false → fallback |
 

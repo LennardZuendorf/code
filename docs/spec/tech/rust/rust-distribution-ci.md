@@ -9,7 +9,8 @@ updated: 2026-11-29
 
 # Distribution
 
-One release train. Tag `v<Cargo workspace version>[-<prerelease>]` (prerelease tags
+Per [D52](../../decisions/d52-one-product-four-concerns.md) the product ships one `vibe`
+artifact: one release train. Tag `v<Cargo workspace version>[-<prerelease>]` (prerelease tags
 publish as GitHub prereleases; the first is `v0.4.0-rc`). Hand-written matrix, not
 cargo-dist (R25): its `.tar.xz` and per-asset checksum defaults contradict the asset
 contract below. Targets: `{x86_64,aarch64}-apple-darwin`,

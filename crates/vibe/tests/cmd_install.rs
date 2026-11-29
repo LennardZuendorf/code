@@ -575,8 +575,8 @@ fn install_without_claude_cli_leaves_claude_mcp_out_of_date() {
         "{}",
         out.text()
     );
-    let stale = "claude mcp: out of date \u{2014} run vibe sync";
-    let status = home.vibe(&["store", "status"], &[]);
+    let stale = "claude mcp: out of date \u{2014} run vibe config sync";
+    let status = home.vibe(&["config", "status"], &[]);
     assert!(
         status.text().lines().any(|l| l == stale),
         "{}",
@@ -584,7 +584,7 @@ fn install_without_claude_cli_leaves_claude_mcp_out_of_date() {
     );
 
     common::fake_claude(&home);
-    assert_ok(&home.vibe(&["sync"], &[]));
+    assert_ok(&home.vibe(&["config", "sync"], &[]));
     assert!(
         home.claude_calls()
             .iter()
@@ -592,7 +592,7 @@ fn install_without_claude_cli_leaves_claude_mcp_out_of_date() {
         "{:?}",
         home.claude_calls()
     );
-    let status = home.vibe(&["store", "status"], &[]);
+    let status = home.vibe(&["config", "status"], &[]);
     assert!(!status.text().contains("claude mcp:"), "{}", status.text());
 }
 

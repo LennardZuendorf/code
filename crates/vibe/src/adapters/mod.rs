@@ -39,7 +39,7 @@ pub struct Ctx<'a> {
 pub enum Mode {
     /// The session hook: files and links only.
     Hook,
-    /// `vibe sync`: everything.
+    /// `vibe config sync`: everything.
     Sync,
     /// `vibe install`: everything, with the install's own plans for the hosts that have one
     /// (Hermes plans its one file in the install step, so its projection stands down).

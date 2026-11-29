@@ -15,7 +15,12 @@ use vibe_core::exit;
 
 /// One global store, projected into every agent harness.
 #[derive(Parser)]
-#[command(name = "vibe", version, about, arg_required_else_help = true)]
+#[command(
+    name = "vibe",
+    version,
+    about = "Manage agent configuration and project specifications.",
+    arg_required_else_help = true
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -23,29 +28,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Manage the global store.
-    Store {
+    /// Manage shared agent configuration.
+    #[command(arg_required_else_help = true)]
+    Config {
         #[command(subcommand)]
-        action: StoreAction,
+        action: ConfigAction,
     },
-    /// Project the store into every harness.
-    Sync {
-        /// Harnesses to sync, comma separated.
-        #[arg(long, value_delimiter = ',')]
-        harness: Vec<String>,
-        /// Show the plan without writing.
-        #[arg(long)]
-        dry_run: bool,
-        /// Print JSON.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Run a harness hook.
-    Hook {
-        #[command(subcommand)]
-        event: HookEvent,
-    },
-    /// Wire vibe into the harnesses.
+    /// Wire vibe into the agents.
     Install {
         #[command(flatten)]
         hosts: HostArgs,
@@ -78,6 +67,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Run a harness hook.
+    Hook {
+        #[command(subcommand)]
+        event: HookEvent,
+    },
     /// The spec tool.
     Spec {
         /// Arguments passed to the spec tool.
@@ -89,6 +83,42 @@ enum Command {
         /// Arguments passed to the flow tool.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ConfigAction {
+    /// Create the store.
+    Init {
+        /// Seed the root instructions from this file.
+        #[arg(long, value_name = "FILE")]
+        instructions: Option<PathBuf>,
+    },
+    /// Import an MCP list into the store.
+    ImportMcp {
+        /// The file to import.
+        file: PathBuf,
+        /// Keep literal secrets instead of placeholders.
+        #[arg(long)]
+        keep_literals: bool,
+    },
+    /// Show the store's state.
+    Status {
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Project the store into every harness.
+    Sync {
+        /// Harnesses to sync, comma separated.
+        #[arg(long, value_delimiter = ',')]
+        harness: Vec<String>,
+        /// Show the plan without writing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -159,28 +189,10 @@ impl ScopeArgs {
     }
 }
 
-#[derive(Subcommand)]
 enum StoreAction {
-    /// Create the store.
-    Init {
-        /// Seed the root instructions from this file.
-        #[arg(long, value_name = "FILE")]
-        instructions: Option<PathBuf>,
-    },
-    /// Import an MCP list into the store.
-    ImportMcp {
-        /// The file to import.
-        file: PathBuf,
-        /// Keep literal secrets instead of placeholders.
-        #[arg(long)]
-        keep_literals: bool,
-    },
-    /// Show the store's state.
-    Status {
-        /// Print JSON.
-        #[arg(long)]
-        json: bool,
-    },
+    Init { instructions: Option<PathBuf> },
+    ImportMcp { file: PathBuf, keep_literals: bool },
+    Status { json: bool },
 }
 
 /// The host a hook event comes from.
@@ -467,6 +479,25 @@ fn doctor_command(hosts: &HostArgs, scope: &ScopeArgs, json: bool) -> ExitCode {
     ))
 }
 
+fn config_command(action: ConfigAction) -> ExitCode {
+    match action {
+        ConfigAction::Init { instructions } => store_command(StoreAction::Init { instructions }),
+        ConfigAction::ImportMcp {
+            file,
+            keep_literals,
+        } => store_command(StoreAction::ImportMcp {
+            file,
+            keep_literals,
+        }),
+        ConfigAction::Status { json } => store_command(StoreAction::Status { json }),
+        ConfigAction::Sync {
+            harness,
+            dry_run,
+            json,
+        } => sync_command(&harness, dry_run, json),
+    }
+}
+
 fn main() -> ExitCode {
     // Preserve the complete spec tail, including help, `--` and OS strings.
     let argv: Vec<OsString> = std::env::args_os().collect();
@@ -492,12 +523,7 @@ fn main() -> ExitCode {
         Err(e) => e.exit(),
     };
     match cli.command {
-        Command::Store { action } => store_command(action),
-        Command::Sync {
-            harness,
-            dry_run,
-            json,
-        } => sync_command(&harness, dry_run, json),
+        Command::Config { action } => config_command(action),
         Command::Hook { event } => hook_command(event),
         Command::Install {
             hosts,

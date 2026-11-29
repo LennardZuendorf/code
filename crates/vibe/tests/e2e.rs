@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #![cfg(unix)]
 //! Real-CLI acceptance: the real `codex`, `droid`, `claude` (and optionally `opencode`)
-//! accept the files `vibe install` / `vibe sync` generate. Gated by `VIBE_E2E=1`;
+//! accept the files `vibe install` / `vibe config sync` generate. Gated by `VIBE_E2E=1`;
 //! `VIBE_E2E_REQUIRE=1` turns a missing CLI into a failure. Every spawned process runs
 //! under `env_clear()` with every config location pointed into the scratch home.
 mod common;
@@ -283,16 +283,16 @@ fn e2e_claude_user_scope_has_servers() {
           "http-srv":{"type":"http","url":"https://mcp.example.com/mcp","headers":{"Authorization":"Bearer ${VIBE_HTTP_TOKEN}"}}
         }}"#,
     );
-    let sync = vibe_in(&home, &["sync"], CFG);
-    eprintln!("[vibe sync]\n{}", show(&sync));
+    let sync = vibe_in(&home, &["config", "sync"], CFG);
+    eprintln!("[vibe config sync]\n{}", show(&sync));
     assert_ok(&sync);
 
     let get = real_cli_in(&home, "claude", &["mcp", "get", "echo-srv"], CFG);
     assert_ok(&get);
     assert!(get.text().contains("node"), "{}", show(&get));
 
-    let again = vibe_in(&home, &["sync"], CFG);
-    eprintln!("[vibe sync again]\n{}", show(&again));
+    let again = vibe_in(&home, &["config", "sync"], CFG);
+    eprintln!("[vibe config sync again]\n{}", show(&again));
     assert_ok(&again);
     assert!(
         again.text().lines().any(|l| l == "nothing to do"),

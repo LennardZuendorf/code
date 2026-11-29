@@ -2,7 +2,7 @@
 type: tech
 applies:
   - "contracts/**"
-updated: 2026-10-19
+updated: 2026-11-29
 ---
 
 # `contracts/`
@@ -22,5 +22,5 @@ tools' rows.
 
 Additivity rule: a contract changes only by adding optional fields within a
 major version. Readers ignore unknown fields. A breaking change bumps the
-major and ships behind a new `v`; `doctor` warns when a peer's major differs
-from what this tool emits or expects.
+major and ships behind a new `v`; `doctor` warns when an installed component's
+major differs from what this build emits or expects.

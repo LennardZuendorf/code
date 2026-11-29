@@ -8,16 +8,23 @@ updated: 2026-11-29
 
 # The vibe binary
 
-`crates/vibe`, bin `vibe`, embeds the shared `vibe-spec` library. This sole
-approved tool-crate dependency does not permit other peer imports or spec
-vocabulary in `vibe-core`.
+`crates/vibe`, bin `vibe`, embeds the shared `vibe-spec` and `vibe-flow` libraries.
+These are the only tool-crate edges, enforced by the workspace graph test, and
+concern vocabulary stays out of `vibe-core`. This is the direction of
+[D52](../../decisions/d52-one-product-four-concerns.md); `vibe-instruct` joins when it exists.
 
 ## Implemented source surface
 
-Store, projection, sync, hook registration, install, uninstall, `store status`
-and doctor
-are described in [Global store and projection](cli-store.md). Embedded `vibe spec`
-needs no peer or Node; `VIBE_SPEC_BIN` is deprecated and ignored. Compatibility
+`vibe config` exposes four store operations: `init`, `import-mcp`, `status`, `sync`;
+see [Global store and projection](cli-store.md). Top-level commands are `config`,
+`install`, `uninstall`, `doctor`, `hook`, `spec`, `flow` and generated `help`.
+The installer release keeps `install`, `uninstall` and `doctor` at the top level
+(D48 amended); `config install|uninstall|doctor`, `store` and bare `sync` do not
+exist and exit 2 before effects. Bare `vibe config` shows usage and exits 2 without effects.
+`config store` and `config hook` do not exist.
+
+Embedded `vibe spec`
+needs no peer or Node; `VIBE_SPEC_BIN` is deprecated and ignored. Raw spec arguments preserve OS strings and `--`. Compatibility
 `vibe-spec` remains available for installed skills/hooks. Central source delivery
 does not change release/installer distribution.
 
@@ -40,8 +47,9 @@ retain their own hook ownership (D25).
 ## Planned C1–C6 surface
 
 C1–C6 remain NOT STARTED. Approved spec-projects-mcp is a spec-only C1/F22
-carve-out; it does not deliver general dispatch, Spaces or worktree lifecycle.
+carve-out; it does not deliver general dispatch, Spaces or the task lifecycle.
 See [Projects and MCP](../spec/spec-projects-mcp.md),
-[worktree lifecycle](cli-worktree.md) and [global spec space](cli-space.md).
-Independent tool installation/release trains remain; making the installer
-default to central `vibe` remains release/install work.
+[task lifecycle](cli-worktree.md) and [global spec space](cli-space.md).
+Independent tool installation and release trains are current behavior that
+[D52](../../decisions/d52-one-product-four-concerns.md) retires; moving the
+installer to the central `vibe` is release/install work.

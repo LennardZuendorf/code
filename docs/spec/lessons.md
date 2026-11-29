@@ -955,6 +955,17 @@ Tags make entries retrievable — scan for tags matching the work in hand.
 **Pattern:** Windows contention exceeded a bounded wait, bulk-data response tests hit a harness guard, and host Clippy found a test module before production items after the tests passed.
 **Rule:** After both writers finish, retry the original stale token; require revision_changed, one publication and unchanged winner content/history. Require a fresh coherent reader snapshot after the writer finishes. Label timing by test name and child PID; keep send time, actual response wait and queue-drain totals distinct. Use one bounded integration receive guard separate from direct responsiveness, acquisition and publication/cancellation deadlines. Increasing that guard establishes no production latency improvement. Run host Clippy after adding tests and place test modules after production items.
 **Tags:** concurrency, timing, tests, verification, clippy
+
+### Rename commands across subprocesses and abbreviated references
+**Pattern:** The config namespace migration updated public fixtures but missed a nested subprocess invoking the removed sync command. Full-suite execution caught usage exit 2 where the lock control expected exit 1. Final review also found abbreviated store-command spellings in current spec notes.
+**Rule:** Inventory direct argv arrays, helper-generated calls and nested executable scripts before renaming a CLI. Search both full executable spellings and abbreviated command names in current contracts. Run the complete package suite and inspect remaining hits by meaning; keep intentional rejection cases and stored-data literals unchanged.
+**Tags:** cli, migration, subprocesses, fixtures, documentation
+**Date:** 2026-11-12
+
+### Run plugin tests through their generated fixture contract
+**Pattern:** A direct Node invocation omitted the plugin paths that its Rust wrapper generates, so it failed before testing plugin behavior. The fixture-backed command and wrapper passed all 16 tests.
+**Rule:** Inspect the test wrapper before invoking an internal runner. Generate both raw and substituted plugin fixtures, set every required environment variable, and retain the exact successful command. Keep fixture setup failures distinct from product failures; never use live user configuration as the fixture.
+**Tags:** tests, node, plugins, fixtures, verification
 **Date:** 2026-11-12
 
 ### Keep plan Spec: lines repo-relative
@@ -997,4 +1008,59 @@ Tags make entries retrievable — scan for tags matching the work in hand.
 **Pattern:** Smoke fixtures used invented tool names, so the guard matched nothing and the hooks looked green while real Codex and Droid patch tools passed unchecked.
 **Rule:** Take smoke payload tool names and field names from the host's own hook list or docs. Mark any unverified field as a named gap in doctor and the spec.
 **Tags:** hooks, tests, hosts, smoke, guard
+**Date:** 2026-11-29
+
+### Keep early-exit consumers out of pipefail pipelines
+**Pattern:** On macOS, a successful `grep -q` closed the path-list pipe early. The producer received SIGPIPE, which made the coverage check report a scanned path as missing. A test revision passed vacuously when its oversized fixture was exported and prevented the filesystem walk from starting.
+**Rule:** Feed early-exit consumers by redirection. Keep large fixtures out of child environments and prove the regression fails against the original implementation. Use the command's help or the checked-in suite before assuming a subcommand or prerequisite. Resolve scratch roots before using them for managed storage fixtures.
+**Tags:** bash, ci, tests, portability
+**Date:** 2026-11-20
+
+### Separate roadmap gates from delivery evidence
+**Pattern:** The Flow register marked both F9 and F10 unblocked after F8 merged, even though F10 still required F9. The attached worktree could be read while its first cursor write needed write permission.
+**Rule:** Check each row's immediate prerequisites before changing its status. Record source, hosted CI, release artifacts and installed proof separately. Verify write access at the actual destination before advancing a flow.
+**Tags:** planning, dependencies, release, worktrees
+**Date:** 2026-11-20
+
+### Verify rendered and machine-readable planning views
+**Pattern:** A Markdown table ended before its new delivery rows. An initial plan probe counted unused JSON fields. The corrected probe showed that the legacy plan resolved correctly but still parsed zero rows.
+**Rule:** Check that inserted table rows belong to the rendered table. Inspect the actual response keys and assert the expected plan population.
+**Tags:** planning, documentation, cli, verification
+**Date:** 2026-11-20
+
+### Trace a roadmap change through every status mirror
+**Pattern:** Reopening Instruct in the product milestones left old deferral statements in a runtime note, the issue catalog and the roadmap index.
+**Rule:** Search for the superseded status after updating its source. Reconcile each live mirror and label earlier phases as historical. Keep edited notes inside their line budgets. Put exact test counts in verification receipts instead of durable spec prose.
+**Tags:** planning, documentation, issue-tracking
+**Date:** 2026-11-21
+
+### Reference status examples from their canonical grammar
+**Pattern:** The drift checker counted status words quoted in a live feature plan as pending units.
+**Rule:** Refer to the canonical status grammar in explanatory prose. Keep literal status tokens in real rows and executable fixtures.
+**Tags:** spec, planning, drift, documentation
+**Date:** 2026-11-21
+
+### Bind verification to the staged worktree
+**Pattern:** The skills suite failed in a fresh planning worktree because it expected the candidate binary under that worktree's target directory. The literal sweep had already built the same candidate in an isolated target.
+**Rule:** Check fixed executable paths before running a suite. Bridge the verified candidate build under an ignored target directory and verify the bridge is ignored.
+**Tags:** tests, verification, worktrees, skills
+**Date:** 2026-11-21
+
+### Parse every grammar the docs teach, and make an empty answer speak
+**Pattern:** `vibe-spec plan` read only the `| Unit | Status |` table of a fallback feature plan, while the plan reference teaches units as `### <feature>/<n>` headings. A plan written exactly as taught answered zero rows with exit 0 — indistinguishable from a finished plan, and the same silence that hid a milestone counter reading 0 while holding seven issues.
+**Rule:** A query over a documented format accepts every grammar its own reference teaches, and prefers the explicit form (a status table) over a derived one (headings plus checkboxes). When the answer is empty, name the file and the accepted grammars on stderr so "no rows" never reads as "nothing to do"; keep exit 0 for a genuinely empty plan and exit 1 only when the file cannot be read.
+**Tags:** spec, planning, query, drift, contracts
+**Date:** 2026-11-23
+
+
+### Merge a command-surface move by grepping every spelling, including split argv
+**Pattern:** Main moved `install`, `uninstall` and `doctor` under `vibe config` while the branch kept them top-level. After the textual merge, a one-line `sed` fixed `"config", "install"` pairs, but four tests that spelled the argv across lines (`"config",` then `"install",`) kept the old form and failed with `unrecognized subcommand`.
+**Rule:** When two sides disagree on a command tree, decide the tree first, then grep for each old spelling in single-line, multi-line and prose forms. Run the full workspace tests with `--no-fail-fast`: the first failing test binary otherwise hides the rest.
+**Tags:** merge, cli, tests, docs
+**Date:** 2026-11-29
+
+### A wall-time budget test depends on the checkout's live cursor
+**Pattern:** After the merge, `flow/tests/run.sh` failed `performance budget` (`doctor: 183ms > 150ms`) twice, while a clean checkout of main measured 100ms on the same load. The branch worktree held a live `.vibe/run/flow/state.json`; `doctor` validates a present cursor by spawning a subprocess. With the cursor moved aside the test passed (84ms) and `tests/run.sh` ended `ALL SUITES PASSED`.
+**Rule:** Compare a failing timing test against a clean checkout of the base on the same machine before calling it a regression. Run suites that time `doctor` with no live cursor in the worktree.
+**Tags:** tests, performance, flow, doctor, verification
 **Date:** 2026-11-29

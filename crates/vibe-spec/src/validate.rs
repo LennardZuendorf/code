@@ -416,8 +416,8 @@ pub struct Ctx<'a> {
     pub managed: bool,
     /// The root relative to the project, as the oracle spells `$SPEC_DIR` (`.spec`). // literal
     pub display: &'a str,
-    /// Under `--changed`: the changed files, project-relative. SF29 holds
-    /// those to today's date instead of the last commit's.
+    /// Under `--changed`: the changed files, project-relative. SF29 reads this
+    /// edit as a bump against the file at `HEAD` rather than as one commit.
     pub changed: Option<&'a BTreeSet<String>>,
 }
 
@@ -561,12 +561,10 @@ fn topic_of(name: &str) -> Option<&str> {
     })
 }
 
-/// `^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`.
+/// `^[a-z0-9]([a-z0-9-]*[a-z0-9])?$` — the same rule the feature queries use
+/// (`text::slug`), so a name is a slug or it is not, wherever it is read.
 fn topic_ok(t: &[u8]) -> bool {
-    let edge = |c: &u8| c.is_ascii_lowercase() || c.is_ascii_digit();
-    t.first().is_some_and(edge)
-        && t.last().is_some_and(edge)
-        && t.iter().all(|c| edge(c) || *c == b'-')
+    crate::text::slug(t)
 }
 
 /// "Validate entrypoint children exist" for one entrypoint.
