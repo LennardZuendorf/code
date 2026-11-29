@@ -211,6 +211,11 @@ fn feature_reports_its_layer_and_docs() {
             { "kind": "plan", "path": "spec/features/auth/plan.md" }
         ])
     );
+    #[cfg(unix)]
+    {
+        common::assert_spec_json("feature", &serde_json::to_string(&sp).unwrap());
+        common::assert_spec_json("feature", &serde_json::to_string(&fb).unwrap());
+    }
     let text = spec(&p, &["feature", "status", "auth"], &[]);
     let text = text.text();
     assert!(text.contains("layer\tfallback\n"), "{text}");
@@ -272,8 +277,6 @@ fn a_trailing_hyphen_is_refused_by_both_queries_and_never_served() {
 fn a_root_outside_the_project_reports_absolute_paths() {
     let p = project("q-out-proj");
     let outside = project("q-out-root");
-    // A spec root is a plain directory, not a repository of its own.
-    std::fs::remove_dir_all(outside.join(".git")).unwrap();
     write(&outside, "features/auth/plan.md", FALLBACK_PLAN);
     let root = outside.to_string_lossy().into_owned();
     let abs = outside
@@ -289,6 +292,10 @@ fn a_root_outside_the_project_reports_absolute_paths() {
     );
     let got = v(&out);
     assert_eq!(got["source"]["path"], json!(abs));
+    // `feature status` runs through the typed API, which reads every file under
+    // the root: a `.git` planted in a spec root is not a spec file there, so
+    // drop it (the `plan` check above kept the original layout).
+    std::fs::remove_dir_all(outside.join(".git")).unwrap();
     let out = spec(
         &p,
         &["--root", &root, "feature", "status", "auth", "--json"],
@@ -473,8 +480,11 @@ fn feature_layer_vibe_refuses_when_the_fallback_layer_holds_no_plan() {
     let out = spec(&p, &["feature", "status", "auth"], &[]);
     assert_eq!(out.code, 1, "{}", out.stderr);
     assert!(
-        out.stderr.contains("layer_empty") && out.stderr.contains("featureLayer"),
-        "stderr was {:?}",
+        out.stderr.contains("layer_empty")
+            && out.stderr.contains("featureLayer")
+            && out.stderr.contains("spec/features/auth/")
+            && out.stderr.contains("superpowers/plans/2026-02-01-auth.md"),
+        "the refusal names both candidates; stderr was {:?}",
         out.stderr
     );
 }
@@ -487,8 +497,10 @@ fn feature_layer_vibe_refuses_an_empty_fallback_folder() {
     let out = spec(&p, &["feature", "status", "auth", "--json"], &[]);
     assert_eq!(out.code, 1, "{}", out.stderr);
     assert!(
-        out.stderr.contains("layer_empty") && out.stderr.contains("featureLayer"),
-        "stderr was {:?}",
+        out.stderr.contains("layer_empty")
+            && out.stderr.contains("featureLayer")
+            && out.stderr.contains("spec/features/auth/"),
+        "the refusal names the candidate folder; stderr was {:?}",
         out.stderr
     );
     assert!(out.stdout.is_empty(), "{}", out.text());

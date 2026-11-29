@@ -673,10 +673,19 @@ pub(crate) fn feature_data(
         if docs.is_empty()
             && let Some(forced) = forced
         {
+            let held = bound_files(files, name)
+                .into_iter()
+                .filter(|p| p.starts_with("superpowers/"))
+                .collect::<Vec<_>>();
+            let other = if held.is_empty() {
+                String::new()
+            } else {
+                format!(" (the superpowers layer holds {})", held.join(" and "))
+            };
             return Err(crate::SpecError::new(
                 "layer_empty",
                 format!(
-                    "`.vibe/spec.json` sets `featureLayer` \"{}\" and the {} layer has no docs for {name}, and a selected layer never switches",
+                    "`.vibe/spec.json` sets `featureLayer` \"{}\" and the {} layer has no docs for {name} under {fallback}/{other}, and a selected layer never switches",
                     forced.key(),
                     forced.key()
                 ),

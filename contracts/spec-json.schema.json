@@ -270,7 +270,7 @@
       "required": ["kind", "path"],
       "properties": {
         "kind": { "enum": ["design", "plan", "product", "tech", "research"] },
-        "path": { "type": "string", "minLength": 1, "description": "Repo-relative path with forward slashes." }
+        "path": { "type": "string", "minLength": 1, "description": "Logical path with forward slashes, relative to the spec anchor (`spec/...`, `superpowers/...`), as `feature status` and the typed API report it; not a repository path." }
       }
     }
   }
