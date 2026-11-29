@@ -110,23 +110,31 @@ impl Fx {
     pub fn registered(&self, dir: &str, name: &str, flow: bool) -> PathBuf {
         let main = self.base.join("main").join(dir);
         init_repo(&main);
+        self.register(&main, name, flow, "repo-first");
+        main
+    }
+
+    /// Like [`Fx::registered`], with a README of its own (so the root commit is unique to the
+    /// repository, whatever the clock says) and an explicit vibe-spec storage `mode`.
+    pub fn registered_unique(&self, dir: &str, name: &str, flow: bool, mode: &str) -> PathBuf {
+        let main = self.base.join("main").join(dir);
+        fs::create_dir_all(&main).unwrap();
+        git(&main, &["init", "-q", "-b", "main"]);
+        fs::write(main.join("README.md"), format!("# {name}\n")).unwrap();
+        commit_all(&main, &format!("init {name}"));
+        self.register(&main, name, flow, mode);
+        main
+    }
+
+    fn register(&self, main: &Path, name: &str, flow: bool, mode: &str) {
         if flow {
-            add_flow_data(&main);
+            add_flow_data(main);
         }
         let out = self.vibe(
-            &main,
-            &[
-                "spec",
-                "project",
-                "init",
-                "--mode",
-                "repo-first",
-                "--name",
-                name,
-            ],
+            main,
+            &["spec", "project", "init", "--mode", mode, "--name", name],
         );
         assert_eq!(out.code, 0, "project init: {}", out.stderr);
-        main
     }
 
     /// Runs `vibe task start <id> <extra…>` from a plain directory and asserts success.
