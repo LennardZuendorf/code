@@ -17,10 +17,10 @@ use crate::text::{Fences, is_date, lines, lossy, trim_space, trim_start_space};
 /// Fallback feature docs, in report order (`doc.kind`).
 const FALLBACK_DOCS: [&str; 5] = ["product", "tech", "design", "plan", "research"];
 
-struct Row {
-    id: String,
-    status: String,
-    title: Option<String>,
+pub(crate) struct Row {
+    pub(crate) id: String,
+    pub(crate) status: String,
+    pub(crate) title: Option<String>,
 }
 
 /// `^[a-z0-9]([a-z0-9-]*[a-z0-9])?$` (`feature-name` in the schema): the same
@@ -424,7 +424,7 @@ fn no_rows(layer: FeatureLayer, feature: &str) -> String {
 
 /// Rows of a superpowers plan: one per `### Task <n>[: title]`, status from
 /// its checkboxes up to the next `##`/`###` heading.
-fn task_rows(text: &[u8]) -> Vec<Row> {
+pub(crate) fn task_rows(text: &[u8]) -> Vec<Row> {
     let mut rows: Vec<Row> = Vec::new();
     let mut counts: Option<(usize, usize)> = None;
     let mut fences = Fences::new();
@@ -455,7 +455,7 @@ fn task_rows(text: &[u8]) -> Vec<Row> {
 /// Rows of a fallback feature plan written as `### <feature>/<n>` headings
 /// (the format `spec/reference/plan.md` teaches): one row per unit, status
 /// from its checkboxes up to the next `##`/`###` heading.
-fn heading_rows(text: &[u8], feature: &str) -> Vec<Row> {
+pub(crate) fn heading_rows(text: &[u8], feature: &str) -> Vec<Row> {
     let mut rows: Vec<Row> = Vec::new();
     let mut counts: Option<(usize, usize)> = None;
     let mut fences = Fences::new();
@@ -484,7 +484,7 @@ fn heading_rows(text: &[u8], feature: &str) -> Vec<Row> {
 }
 
 /// Counts one `- [x]`/`- [ ]` checkbox line.
-fn count_box(line: &[u8], done: &mut usize, open: &mut usize) {
+pub(crate) fn count_box(line: &[u8], done: &mut usize, open: &mut usize) {
     let t = trim_start_space(line);
     if t.starts_with(b"- [x]") || t.starts_with(b"- [X]") {
         *done += 1;
@@ -493,7 +493,7 @@ fn count_box(line: &[u8], done: &mut usize, open: &mut usize) {
     }
 }
 
-fn close(rows: &mut [Row], counts: &mut Option<(usize, usize)>) {
+pub(crate) fn close(rows: &mut [Row], counts: &mut Option<(usize, usize)>) {
     if let (Some((done, open)), Some(last)) = (counts.take(), rows.last_mut()) {
         last.status = match (done, open) {
             (0, _) => "todo",
@@ -505,7 +505,7 @@ fn close(rows: &mut [Row], counts: &mut Option<(usize, usize)>) {
 }
 
 /// `### Task <n>[: <title>]` → (`Task <n>`, title).
-fn task_heading(line: &[u8]) -> Option<(String, Option<String>)> {
+pub(crate) fn task_heading(line: &[u8]) -> Option<(String, Option<String>)> {
     let rest = line.strip_prefix(b"### Task ")?;
     let n = rest.iter().take_while(|c| c.is_ascii_digit()).count();
     if n == 0 {
@@ -523,7 +523,7 @@ fn task_heading(line: &[u8]) -> Option<(String, Option<String>)> {
 }
 
 /// `### <feature>/<n>[ — <title>]` → (`<feature>/<n>`, title).
-fn unit_heading(line: &[u8], feature: &str) -> Option<(String, Option<String>)> {
+pub(crate) fn unit_heading(line: &[u8], feature: &str) -> Option<(String, Option<String>)> {
     let rest = line.strip_prefix(b"### ")?;
     let head = feature.as_bytes();
     if rest.len() <= head.len() || &rest[..head.len()] != head || rest[head.len()] != b'/' {

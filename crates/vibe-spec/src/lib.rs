@@ -48,6 +48,8 @@ mod scan_merges;
 mod setup;
 mod storage;
 mod superpowers;
+#[allow(dead_code, reason = "consumed by the spec_task op")]
+mod tasks;
 mod text;
 mod trace;
 mod transaction;
