@@ -54,6 +54,10 @@ enum Command {
         /// The state to resolve; defaults to the cursor.
         state: Option<String>,
     },
+    /// Print the conductor's position: state, next, delegate, tier, artifact.
+    Status,
+    /// Print the subagent prompt for the cursor's state.
+    Dispatch,
     /// Print the working-model doctrine.
     Doctrine,
     /// Report on the install (warn-only; always exits 0).
@@ -251,6 +255,8 @@ fn dispatch(paths: &FlowPaths, command: Command) -> Outcome {
             }
         }
         Command::Orders { state } => orders::run(paths, state.as_deref()),
+        Command::Status => crate::status::run(paths),
+        Command::Dispatch => crate::dispatch::run(paths),
         Command::Doctrine => doctrine::run(paths),
         Command::Doctor => doctor::run(paths, &doctor::Options::default()),
         Command::Emit => emit::run(paths),

@@ -1,0 +1,7 @@
+state: quick.triage
+feature: none
+next: quick.fix,feature.design,idle
+delegate: superpowers:systematic-debugging
+tier: opus
+artifact: n/a
+evidence: none

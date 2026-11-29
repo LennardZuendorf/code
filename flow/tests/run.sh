@@ -428,7 +428,7 @@ assert_contains "skills-v2" "delegation protocol pins sonnet" "$protocol" "sonne
 assert_contains "skills-v2" "delegation protocol pins opus" "$protocol" "opus"
 assert_not_contains "conductor/1.1" "delegation protocol drops the self-execute escape hatch" "$protocol" "self-execute it if"
 assert_contains "conductor/1.1" "delegation protocol requires the user's explicit word" "$protocol" "explicit word"
-assert_contains "conductor/2.4" "delegation protocol names the dispatch verb" "$protocol" "node .agents/skills/vibe/engine/cli.mjs dispatch"
+assert_contains "conductor/2.5" "delegation protocol names the dispatch verb" "$protocol" "vibe-flow dispatch"
 assert_not_contains "conductor/2.4" "delegation protocol drops the manual orders copy" "$protocol" "Copy the state's orders"
 assert_contains "skills-v2" "orders pin sonnet" "$skill_body" "sonnet"
 assert_contains "skills-v2" "orders pin opus" "$skill_body" "opus"

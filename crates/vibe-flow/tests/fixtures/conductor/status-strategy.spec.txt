@@ -1,0 +1,7 @@
+state: strategy.spec
+feature: none
+next: strategy.brainstorm,idle
+delegate: spec
+tier: sonnet
+artifact: absent
+evidence: none

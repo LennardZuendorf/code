@@ -1,0 +1,7 @@
+state: quick.verify
+feature: none
+next: quick.fix,idle
+delegate: superpowers:verification-before-completion
+tier: opus
+artifact: absent
+evidence: none

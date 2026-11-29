@@ -1,0 +1,7 @@
+state: feature.verify
+feature: widget
+next: feature.compound,feature.impl,feature.plan,idle
+delegate: superpowers:verification-before-completion
+tier: opus
+artifact: absent
+evidence: none

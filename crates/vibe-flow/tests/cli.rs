@@ -369,3 +369,129 @@ fn help_and_version_keep_exit_zero() {
     let (code, _stdout, stderr) = run_argv(&root, &argv, &MapEnv::new(&[]));
     assert_eq!(code, 0, "{stderr}");
 }
+
+// conductor-role Task 2.5: `status` and `dispatch` read the same golden files
+// as the JS suites (`flow/engine/tests/{status,dispatch}.test.mjs`).
+mod conductor {
+    use super::*;
+
+    const STATES: [&str; 13] = [
+        "idle",
+        "setup.detect",
+        "setup.apply",
+        "strategy.brainstorm",
+        "strategy.spec",
+        "feature.design",
+        "feature.plan",
+        "feature.impl",
+        "feature.verify",
+        "feature.compound",
+        "quick.triage",
+        "quick.fix",
+        "quick.verify",
+    ];
+
+    fn fixture(name: &str) -> String {
+        let path = support::manifest()
+            .join("tests/fixtures/conductor")
+            .join(name);
+        fs::read_to_string(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()))
+    }
+
+    fn sandbox(name: &str) -> std::path::PathBuf {
+        let root = support::root(name);
+        let skill = root.join(".agents").join("skills").join("vibe");
+        fs::create_dir_all(&skill).expect("skill dir");
+        fs::copy(support::manifest().join("../../flow/SKILL.md"), skill.join("SKILL.md"))
+            .expect("copy SKILL.md");
+        root
+    }
+
+    fn at(root: &Path, state: &str) {
+        let (flow, phase) = state.split_once('.').unwrap_or(("idle", "idle"));
+        let feature = if flow == "feature" { "\"widget\"" } else { "null" };
+        write_cursor(
+            root,
+            &format!(
+                "{{\"flow\":\"{flow}\",\"phase\":\"{phase}\",\"feature\":{feature},\"updated\":\"2026-01-01T00:00:00Z\"}}\n"
+            ),
+        );
+    }
+
+    #[test]
+    fn status_matches_the_golden_for_every_state() {
+        for state in STATES {
+            let root = sandbox("status-golden");
+            at(&root, state);
+            let (code, stdout, stderr) = run(&root, &["status"]);
+            assert_eq!(code, 0, "{state}");
+            assert!(stderr.is_empty(), "{state}: {stderr}");
+            assert_eq!(stdout, fixture(&format!("status-{state}.txt")), "{state}");
+        }
+    }
+
+    #[test]
+    fn dispatch_matches_the_golden_for_every_state() {
+        for state in STATES {
+            let root = sandbox("dispatch-golden");
+            at(&root, state);
+            let (code, stdout, stderr) = run(&root, &["dispatch"]);
+            assert_eq!(code, 0, "{state}");
+            assert!(stderr.is_empty(), "{state}: {stderr}");
+            assert_eq!(stdout, fixture(&format!("dispatch-{state}.txt")), "{state}");
+        }
+    }
+
+    #[test]
+    fn an_absent_cursor_reads_as_idle() {
+        let root = sandbox("status-absent");
+        let (code, stdout, _) = run(&root, &["status"]);
+        assert_eq!(code, 0);
+        assert_eq!(stdout, fixture("status-idle.txt"));
+        let (code, stdout, _) = run(&root, &["dispatch"]);
+        assert_eq!(code, 0);
+        assert_eq!(stdout, fixture("dispatch-idle.txt"));
+    }
+
+    #[test]
+    fn a_present_invalid_cursor_is_reported_not_read_as_idle() {
+        let root = sandbox("status-invalid");
+        write_cursor(&root, "{not json");
+        let (code, stdout, stderr) = run(&root, &["status"]);
+        assert_eq!(code, 0);
+        assert!(stderr.is_empty());
+        assert!(stdout.starts_with("state: invalid\nreason: "), "{stdout}");
+        assert!(stdout.contains("is malformed: "), "{stdout}");
+        assert!(!stdout.contains("state: idle"), "{stdout}");
+        let (code, stdout, _) = run(&root, &["dispatch"]);
+        assert_eq!(code, 0);
+        assert!(stdout.starts_with("cannot dispatch: invalid cursor: "), "{stdout}");
+    }
+
+    #[test]
+    fn artifact_flips_to_present_once_the_design_doc_exists() {
+        let root = sandbox("status-artifact");
+        at(&root, "feature.design");
+        assert!(run(&root, &["status"]).1.contains("artifact: absent\n"));
+        let dir = root.join("docs/superpowers/specs");
+        fs::create_dir_all(&dir).expect("specs dir");
+        fs::write(dir.join("2026-01-01-widget-design.md"), "# d\n").expect("write design");
+        assert!(run(&root, &["status"]).1.contains("artifact: present\n"));
+    }
+
+    #[test]
+    fn evidence_reports_the_receipt_verdict_in_feature_verify() {
+        let root = sandbox("status-evidence");
+        at(&root, "feature.verify");
+        let dir = root.join(".vibe/run/flow/evidence");
+        fs::create_dir_all(&dir).expect("evidence dir");
+        fs::write(
+            dir.join("feature-widget.md"),
+            "---\nverdict: gaps_found\n---\nbody\n",
+        )
+        .expect("write receipt");
+        let (_, stdout, _) = run(&root, &["status"]);
+        assert!(stdout.contains("artifact: present\n"), "{stdout}");
+        assert!(stdout.contains("evidence: gaps_found\n"), "{stdout}");
+    }
+}

@@ -5,12 +5,16 @@
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { copyFileSync } from 'node:fs';
+import { copyFileSync, readFileSync } from 'node:fs';
 import { test, assert, assertEqual, assertIncludes, makeHookSandbox, runCommand } from './run.mjs';
 import { runDispatch } from '../commands/dispatch.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const STAMP = '2026-01-01T00:00:00Z';
+// Shared with crates/vibe-flow/tests/cli.rs (conductor-role Task 2.5): one set
+// of golden bytes, read by both suites.
+const FIXTURES = path.join(REPO_ROOT, 'crates', 'vibe-flow', 'tests', 'fixtures', 'conductor');
+const fixture = (name) => readFileSync(path.join(FIXTURES, name), 'utf8');
 
 // state -> [feature, tier, write surface with <feature> interpolated]
 const GOLDEN = {
@@ -50,6 +54,7 @@ for (const [state, [feature, tier, writes]] of Object.entries(GOLDEN)) {
       assertEqual(lines[lines.length - 2], `write surface: ${writes}`);
       assertEqual(lines[lines.length - 1], '');
       assertEqual(lines.length, 5, 'one orders line between the labels');
+      assertEqual(out, fixture(`dispatch-${state}.txt`), 'shared golden');
     } finally {
       sb.cleanup();
     }
@@ -61,6 +66,7 @@ test('conductor/2.4: idle and delegate-less states print "no delegate for <state
     const sb = sandboxFor(state, null);
     try {
       assertEqual(dispatchOf(sb), `no delegate for ${state}\n`);
+      assertEqual(dispatchOf(sb), fixture(`dispatch-${state}.txt`), 'shared golden');
     } finally {
       sb.cleanup();
     }

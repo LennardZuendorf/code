@@ -5,12 +5,16 @@
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { test, assert, assertEqual, assertIncludes, makeHookSandbox, runCommand } from './run.mjs';
 import { runStatus } from '../commands/status.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const STAMP = '2026-01-01T00:00:00Z';
+// Shared with crates/vibe-flow/tests/cli.rs (conductor-role Task 2.5): one set
+// of golden bytes, read by both suites.
+const FIXTURES = path.join(REPO_ROOT, 'crates', 'vibe-flow', 'tests', 'fixtures', 'conductor');
+const fixture = (name) => readFileSync(path.join(FIXTURES, name), 'utf8');
 
 // state -> [feature, next, delegate, tier, artifact]; evidence is `none` in a
 // fresh sandbox for every state.
@@ -56,6 +60,7 @@ for (const [state, [feature, next, delegate, tier, artifact]] of Object.entries(
         '',
       ].join('\n');
       assertEqual(statusOf(sb), want);
+      assertEqual(statusOf(sb), fixture(`status-${state}.txt`), 'shared golden');
     } finally {
       sb.cleanup();
     }
@@ -66,7 +71,7 @@ test('conductor/2.3: an absent cursor prints state: idle', () => {
   const sb = makeHookSandbox();
   try {
     rmSync(sb.cursorPath);
-    assertIncludes(statusOf(sb), 'state: idle\nfeature: none\n');
+    assertEqual(statusOf(sb), fixture('status-idle.txt'), 'shared golden');
   } finally {
     sb.cleanup();
   }

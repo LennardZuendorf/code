@@ -1,0 +1,7 @@
+state: feature.design
+feature: widget
+next: feature.plan,idle
+delegate: superpowers:brainstorming
+tier: opus
+artifact: absent
+evidence: none
