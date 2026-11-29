@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-11-04
+updated: 2026-11-29
 ---
 
 # Carrier model and front door
@@ -13,8 +13,8 @@ shared `install.sh` and one marketplace list all three; each keeps its own
 release train and version.
 
 **Front door (v0.5 target).** One `vibe` CLI ships all three tools together and
-adds the cross-tool capabilities no single tool can own — worktree lifecycle
-(`vibe worktree`), global spec management (`vibe space`), and global
+adds the cross-tool capabilities no single tool can own — the task lifecycle
+(`vibe task`, [D51](../decisions/d51-the-task-is-the-work-unit.md)), global spec management (`vibe space`), and global
 instruction sharing — while each tool stays independently installable; the CLI
 is the convenience, never the requirement.
 

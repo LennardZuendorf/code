@@ -1,6 +1,6 @@
 ---
 type: platform
-updated: 2026-10-19
+updated: 2026-11-29
 ---
 
 # Layers
@@ -14,4 +14,4 @@ updated: 2026-10-19
 | Core | root resolution, atomic writes, marker grammar, hook parsing | crate (`vibe-core`, internal) |
 | Contracts | payload v1, marker grammar v1, spec JSON v1, provider manifest v1 | `contracts/` schemas + goldens |
 | Carriers | hook shims, plugin manifests, `install.sh` | `bin/hook.sh`, `.claude-plugin/` |
-| Front door (v0.5) | tool dispatch, worktree lifecycle, global spec space, global blocks | crate (`vibe`, plugin `vibe/`) |
+| Front door (v0.5) | tool dispatch, task lifecycle, global spec space, global blocks | crate (`vibe`, plugin `vibe/`) |

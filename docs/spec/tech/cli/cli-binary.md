@@ -3,7 +3,7 @@ type: tech
 applies:
   - "crates/vibe/**"
   - "vibe/**"
-updated: 2026-11-12
+updated: 2026-11-29
 ---
 
 # The vibe binary
@@ -34,8 +34,8 @@ retain their own hook ownership (D25).
 ## Planned C1–C6 surface
 
 C1–C6 remain NOT STARTED. Approved spec-projects-mcp is a spec-only C1/F22
-carve-out; it does not deliver general dispatch, Spaces or worktree lifecycle.
+carve-out; it does not deliver general dispatch, Spaces or the task lifecycle.
 See [Projects and MCP](../spec/spec-projects-mcp.md),
-[worktree lifecycle](cli-worktree.md) and [global spec space](cli-space.md).
+[task lifecycle](cli-worktree.md) and [global spec space](cli-space.md).
 Independent tool installation/release trains remain; making the installer
 default to central `vibe` remains release/install work.

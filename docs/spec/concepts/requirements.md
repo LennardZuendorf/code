@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-10-19
+updated: 2026-11-29
 ---
 
 # Requirements
@@ -23,5 +23,5 @@ At a project level, vibe must:
 14. **Signals never gate.** Progress signals are advisory by construction.
 15. **Ported code proves itself.** Frozen oracles, differential parity, and blast-radius order — highest-risk units port first.
 16. **One front door (v0.5).** The `vibe` CLI dispatches to installed tools and owns the cross-tool capabilities; a missing peer degrades to one advice line, never a failure.
-17. **Isolated feature workspaces (v0.5).** `vibe worktree` provisions a git worktree per feature with its own runtime state, a bootstrapped harness, and compound-time cleanup.
+17. **Isolated tasks (v0.5).** `vibe task` provisions a git worktree per repo for each feature or quick fix, with its own runtime state, a bootstrapped harness, headless independent review and compound-time cleanup.
 18. **Personal memory travels (v0.5).** A global lessons library and global instruction blocks follow the user across repos and machines; repo-owned memory always wins on conflict.

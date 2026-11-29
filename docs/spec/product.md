@@ -2,14 +2,15 @@
 type: hub
 scope: product
 children: [concepts/milestone-spec-workflow.md, concepts/milestone-autonomous-flow.md, concepts/milestone-rust-instruct.md, concepts/milestone-feature-workspaces.md, concepts/milestone-cli-installation.md, concepts/story.md, concepts/carrier-model.md, concepts/requirements.md, concepts/product-principles.md, concepts/target-user.md, concepts/non-goals.md, parts/spec/spec.md, parts/flow/flow.md, parts/instruct/instruct.md, parts/cli/cli.md, areas/contracts-schemas.md, areas/installer.md, questions/resolved-questions.md]
-updated: 2026-11-21
+updated: 2026-11-29
 ---
 
 # vibe — Product
 
 Vibe is a CLI for spec-driven agent work. One install sets up supported agent
-hosts. A feature workspace can contain worktrees from several repositories.
-Agents work from an approved plan and stop at human gates.
+hosts. A task is one unit of work and can contain worktrees from several
+repositories. Agents work from an approved plan, a headless reviewer checks the
+result, and agents stop at human gates.
 
 Spec keeps durable project knowledge and supports selectable feature
 workflows. Flow runs and verifies approved work. Rust Instruct supplies

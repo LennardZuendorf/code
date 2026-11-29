@@ -1,6 +1,6 @@
 ---
 type: hub
-updated: 2026-11-12
+updated: 2026-11-29
 ---
 
 # Part: cli
@@ -19,4 +19,4 @@ C0 shared configuration and embedded spec are implemented; the remaining v0.5 fr
 
 ## Tech
 
-- [vibe CLI — Tech](../../tech/cli.md) — binary, registry, worktree, space, degrade rules
+- [vibe CLI — Tech](../../tech/cli.md) — binary, registry, task, space, degrade rules
