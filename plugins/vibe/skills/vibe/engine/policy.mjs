@@ -27,7 +27,9 @@
 // to forget on a new rule. A GLOB pattern gets the same suffix treatment: it
 // is tested against every boundary suffix, not just the whole path.
 //
-// `arms` is an ORDERED list of `{states, verdict, reason}`. `states` is
+// `arms` is an ORDERED list of `{states, verdict, reason}` plus an optional
+// `actor: "root"`, which restricts the arm to a root caller (see decide()'s
+// `actor`; an unknown value makes the rule malformed). `states` is
 // either an array of state keys or the literal string `"*"` — an else/
 // catch-all arm, admitted regardless of state. The FIRST arm whose `states`
 // admits the queried state wins (mirrors a bash `case "$state" in ... esac`
@@ -51,6 +53,9 @@ const VERDICTS = new Set(['allow', 'warn', 'block']);
 const SUPPORTED_VERSION = 1;
 const CATCH_ALL = '*';
 const STATE_TOKEN = '{state}';
+// An arm may be restricted to one kind of caller. Only `root` exists; a caller
+// that is not the root (a delegate, or one that does not say) never matches it.
+const ACTORS = new Set(['root']);
 
 // ---------------------------------------------------------------------------
 // loadPolicy — read + validate. Every per-rule (and per-arm) defect is
@@ -72,6 +77,7 @@ function normalizeArms(value, id, errors) {
     return [];
   }
   const arms = [];
+  let malformed = false;
   value.forEach((entry, idx) => {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
       errors.push(`policy: rule '${id}' arms[${idx}] is not an object`);
@@ -88,9 +94,14 @@ function normalizeArms(value, id, errors) {
       errors.push(`policy: rule '${id}' arms[${idx}] has an unknown verdict '${entry.verdict}' — defaulting to 'block'`);
     }
     const reason = typeof entry.reason === 'string' ? entry.reason : '';
-    arms.push({ states, verdict, reason });
+    if (entry.actor !== undefined && !ACTORS.has(entry.actor)) {
+      errors.push(`policy: rule '${id}' arms[${idx}] has an unknown actor ${JSON.stringify(entry.actor)} — the rule is malformed`);
+      malformed = true;
+      return;
+    }
+    arms.push(entry.actor === undefined ? { states, verdict, reason } : { states, actor: entry.actor, verdict, reason });
   });
-  return arms;
+  return malformed ? [] : arms;
 }
 
 export function loadPolicy(vibeDir) {
@@ -256,7 +267,12 @@ function interpolateReason(reason, state) {
   return reason.split(STATE_TOKEN).join(state);
 }
 
-function armAdmitsState(arm, state) {
+function armAdmitsActor(arm, actor) {
+  return arm.actor === undefined || (arm.actor === 'root' && actor === 'root');
+}
+
+function armAdmitsState(arm, state, actor) {
+  if (!armAdmitsActor(arm, actor)) return false;
   if (arm.states === CATCH_ALL) return true;
   return Array.isArray(arm.states) && arm.states.includes(state);
 }
@@ -267,11 +283,11 @@ function armAdmitsState(arm, state) {
 // (or a rule id, or a match path) spelled '__proto__'/'constructor' is just
 // a string being compared, never a property access that could resolve
 // something inherited.
-function ruleVerdict(rule, state) {
+function ruleVerdict(rule, state, actor) {
   const ruleId = typeof rule.id === 'string' ? rule.id : null;
   const arms = Array.isArray(rule.arms) ? rule.arms : [];
   for (const arm of arms) {
-    if (!armAdmitsState(arm, state)) continue;
+    if (!armAdmitsState(arm, state, actor)) continue;
     const verdict = VERDICTS.has(arm.verdict) ? arm.verdict : 'block';
     const reason = typeof arm.reason === 'string' ? interpolateReason(arm.reason, state) : '';
     return { verdict, reason, ruleId };
@@ -288,7 +304,7 @@ function ruleVerdict(rule, state) {
 
 const ALLOW_UNMATCHED = { verdict: 'allow', reason: '', ruleId: null };
 
-export function decide(policy, relPath, state) {
+export function decide(policy, relPath, state, actor) {
   const rules = policy && Array.isArray(policy.rules) ? policy.rules : [];
   if (rules.length === 0) return ALLOW_UNMATCHED;
 
@@ -309,10 +325,10 @@ export function decide(policy, relPath, state) {
   // test — see policy.test.mjs's "known divergence" case, which fails if the
   // divergence ever disappears silently.
   for (const rule of rules) {
-    if (ruleMatchesExact(rule, suffixes)) return ruleVerdict(rule, stateKey);
+    if (ruleMatchesExact(rule, suffixes)) return ruleVerdict(rule, stateKey, actor);
   }
   for (const rule of rules) {
-    if (ruleMatchesGlob(rule, suffixes)) return ruleVerdict(rule, stateKey);
+    if (ruleMatchesGlob(rule, suffixes)) return ruleVerdict(rule, stateKey, actor);
   }
   return ALLOW_UNMATCHED;
 }
@@ -341,7 +357,8 @@ function humanizeReason(reason) {
 function armDisplay(arm) {
   const verdict = VERDICTS.has(arm.verdict) ? arm.verdict : 'block';
   const reason = verdict !== 'allow' && arm.reason ? ` — ${humanizeReason(arm.reason)}` : '';
-  return `${armStatesDisplay(arm.states)}: ${verdict}${reason}`;
+  const actor = arm.actor === 'root' ? ' (root)' : '';
+  return `${armStatesDisplay(arm.states)}${actor}: ${verdict}${reason}`;
 }
 
 export function renderInvariants(policy) {

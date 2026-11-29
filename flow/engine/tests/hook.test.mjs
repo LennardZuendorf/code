@@ -2151,3 +2151,163 @@ test('receipt name: dot component cannot turn a basename decoy into current evid
     assertIncludes(result.stderr,'receipt is stale');assertIncludes(result.stderr,'src.txt');
   } finally {sb.cleanup();}
 });
+
+// ---------------------------------------------------------------------------
+// Task 3.2 — the guard passes the actor: no `agent_id` in the PreToolUse
+// payload is the root, a present one is a delegate (spike S1: GO).
+// ---------------------------------------------------------------------------
+
+const ACTOR_POLICY = {
+  version: 1,
+  rules: [
+    {
+      id: 'src-actor',
+      match: ['src/*', 'tests/*'],
+      arms: [
+        { states: ['feature.impl'], actor: 'root', verdict: 'warn', reason: 'root conducts; dispatch a delegate (current: {state})' },
+        { states: '*', verdict: 'allow', reason: '' },
+      ],
+    },
+  ],
+};
+
+function makeActorSandbox(state = { flow: 'feature', phase: 'impl', feature: 'x' }) {
+  const sb = makeHookSandbox({ cursor: { ...state, updated: '2026-01-01T00:00:00Z' } });
+  mkdirSync(path.join(sb.vibeDir, 'content'), { recursive: true });
+  writeFileSync(path.join(sb.vibeDir, 'content', 'policy.json'), `${JSON.stringify(ACTOR_POLICY)}\n`);
+  return sb;
+}
+
+function guardPayload(tool, file, extra = {}) {
+  const key = tool === 'NotebookEdit' ? 'notebook_path' : 'file_path';
+  return JSON.stringify({ tool_name: tool, tool_input: { [key]: file }, ...extra });
+}
+
+test('Task 3.2 guard: a file-tool payload with no agent_id on src in feature.impl warns (root)', () => {
+  const sb = makeActorSandbox();
+  try {
+    for (const tool of ['Edit', 'Write', 'MultiEdit']) {
+      const result = runGuardHook(sb.root, guardPayload(tool, 'src/a.js'), {});
+      assertEqual(result.code, 0);
+      assertIncludes(result.stderr, 'vibe-guard: warn');
+      assertIncludes(result.stderr, 'dispatch a delegate (current: feature.impl)');
+    }
+    const nb = runGuardHook(sb.root, guardPayload('NotebookEdit', 'tests/n.ipynb'), {});
+    assertIncludes(nb.stderr, 'vibe-guard: warn');
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('Task 3.2 guard: the same payload with agent_id yields no verdict (delegate)', () => {
+  const sb = makeActorSandbox();
+  try {
+    for (const extra of [{ agent_id: 'a1', agent_type: 'general-purpose' }, { agent_id: 'a1' }, { agent_id: '' }]) {
+      const result = runGuardHook(sb.root, guardPayload('Write', 'src/a.js', extra), {});
+      assertEqual(result.code, 0);
+      assertEqual(result.stderr, '');
+    }
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('Task 3.2 guard: agent_id null reads as root (the host omits the field for the main session)', () => {
+  const sb = makeActorSandbox();
+  try {
+    const result = runGuardHook(sb.root, guardPayload('Write', 'src/a.js', { agent_id: null }), {});
+    assertIncludes(result.stderr, 'vibe-guard: warn');
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('Task 3.2 guard: quick.fix and other states do not warn the root (arm is feature.impl only)', () => {
+  for (const state of [
+    { flow: 'quick', phase: 'fix', feature: 'x' },
+    { flow: 'feature', phase: 'verify', feature: 'x' },
+  ]) {
+    const sb = makeActorSandbox(state);
+    try {
+      const result = runGuardHook(sb.root, guardPayload('Write', 'src/a.js'), {});
+      assertEqual(result.stderr, '');
+    } finally {
+      sb.cleanup();
+    }
+  }
+});
+
+test('Task 3.2 guard: evasion — path spellings of src/ still reach the root warn', () => {
+  const sb = makeActorSandbox();
+  try {
+    for (const file of ['./src/a.js', path.join(sb.root, 'src', 'a.js'), 'src//a.js', 'src/sub/../a.js', '../x/src/a.js']) {
+      const result = runGuardHook(sb.root, guardPayload('Write', file), {});
+      assertIncludes(result.stderr, 'vibe-guard: warn', `spelling ${file} escaped the root warn`);
+    }
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('Task 3.2 guard: evasion not-covered — a symlink alias and a path outside src/tests do not warn', () => {
+  const sb = makeActorSandbox();
+  try {
+    symlinkSync(path.join(sb.root, 'src'), path.join(sb.root, 'alias'));
+    for (const file of ['alias/a.js', 'flow/engine/x.mjs', 'crates/x/src.rs', 'lib/a.js']) {
+      const result = runGuardHook(sb.root, guardPayload('Write', file), {});
+      assertEqual(result.stderr, '', `${file} is documented as not covered`);
+    }
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('Task 3.2 guard: Bash is actor-blind — root and delegate get identical sniffer output', () => {
+  const sb = makeActorSandbox();
+  try {
+    const cmd = 'echo x >> .spec/lessons.md';
+    const root = runGuardHook(sb.root, JSON.stringify({ tool_name: 'Bash', tool_input: { command: cmd } }), {});
+    const delegate = runGuardHook(
+      sb.root,
+      JSON.stringify({ tool_name: 'Bash', tool_input: { command: cmd }, agent_id: 'a1', agent_type: 'general-purpose' }),
+      {},
+    );
+    assertIncludes(root.stderr, 'a bash command looks like it writes');
+    assertEqual(delegate.code, root.code);
+    assertEqual(delegate.stderr, root.stderr);
+    assertEqual(delegate.stdout, root.stdout);
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('Task 3.2 guard: evasion not-covered — Bash writes to src/tests never warn, for root or delegate', () => {
+  const sb = makeActorSandbox();
+  try {
+    const commands = [
+      'echo x > src/a.js',
+      'echo x >> src/a.js',
+      'echo x | tee src/a.js',
+      'cp /tmp/x src/a.js',
+      'mv /tmp/x src/a.js',
+      "sed -i 's/a/b/' src/a.js",
+      'git apply /tmp/p.diff',
+      'git checkout -- src/a.js',
+      "node -e \"require('fs').writeFileSync('src/a.js','x')\"",
+      "python -c \"open('src/a.js','w').write('x')\"",
+      'perl -pi -e "s/a/b/" src/a.js',
+      'patch -p0 < /tmp/p.diff',
+      'dd if=/tmp/x of=src/a.js',
+      'install -m 644 /tmp/x tests/a.js',
+    ];
+    for (const command of commands) {
+      for (const extra of [{}, { agent_id: 'a1' }]) {
+        const result = runGuardHook(sb.root, JSON.stringify({ tool_name: 'Bash', tool_input: { command }, ...extra }), {});
+        assertEqual(result.code, 0);
+        assertEqual(result.stderr, '', `${command} is documented as not covered`);
+      }
+    }
+  } finally {
+    sb.cleanup();
+  }
+});

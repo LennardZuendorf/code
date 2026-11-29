@@ -7,7 +7,7 @@
 use crate::cmd::Outcome;
 use crate::cursor::read_cursor;
 use crate::paths::FlowPaths;
-use crate::policy::{Arm, Rule, States, Verdict, decide, load_policy, render_invariants};
+use crate::policy::{Actor, Arm, Rule, States, Verdict, decide_as, load_policy, render_invariants};
 
 const USAGE: &str = "vibe policy decide: usage: vibe policy decide <path> [state]";
 
@@ -30,15 +30,37 @@ pub enum Sub {
 
 /// Runs one policy subcommand.
 pub fn run(paths: &FlowPaths, sub: Sub, args: &[String]) -> Outcome {
+    run_with_actor(paths, sub, args, None)
+}
+
+/// [`run`] with `--actor <root|delegate>`; any other value is a usage error.
+pub fn run_with_actor(
+    paths: &FlowPaths,
+    sub: Sub,
+    args: &[String],
+    actor: Option<&str>,
+) -> Outcome {
+    let actor = match actor {
+        None => None,
+        Some("root") => Some(Actor::Root),
+        Some("delegate") => Some(Actor::Delegate),
+        Some(_) => {
+            return Outcome::new(
+                1,
+                String::new(),
+                line("vibe policy decide: --actor takes root or delegate"),
+            );
+        }
+    };
     match sub {
-        Sub::Decide => verdict(paths, args, 2),
-        Sub::Check => verdict(paths, args, 1),
+        Sub::Decide => verdict(paths, args, 2, actor),
+        Sub::Check => verdict(paths, args, 1, actor),
         Sub::List => list(paths),
         Sub::Render => render(paths),
     }
 }
 
-fn verdict(paths: &FlowPaths, args: &[String], refused_code: u8) -> Outcome {
+fn verdict(paths: &FlowPaths, args: &[String], refused_code: u8, actor: Option<Actor>) -> Outcome {
     let target = args.first().map(String::as_str).unwrap_or("");
     if target.is_empty() {
         return Outcome::new(1, String::new(), line(USAGE));
@@ -63,7 +85,12 @@ fn verdict(paths: &FlowPaths, args: &[String], refused_code: u8) -> Outcome {
         Some(state) => state.clone(),
         None => current_state(paths),
     };
-    let decision = decide(&loaded.policy, strip_leading_dot_slash(target), &state);
+    let decision = decide_as(
+        &loaded.policy,
+        strip_leading_dot_slash(target),
+        &state,
+        actor,
+    );
     Outcome::new(
         0,
         line(&verdict_line(&decision.verdict, &decision.reason)),
@@ -146,7 +173,7 @@ fn render(paths: &FlowPaths) -> Outcome {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
-    use super::{Sub, run};
+    use super::{Sub, run, run_with_actor};
     use crate::paths::{Env, FlowPaths};
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -184,6 +211,30 @@ mod tests {
         .expect("copy policy");
         let paths = FlowPaths::resolve(Some(&root), None, &root, &NoEnv);
         (root, paths)
+    }
+
+    #[test]
+    fn task_3_2_decide_takes_an_actor_and_rejects_a_bad_one() {
+        let (root, paths) = root_with_policy("decide-actor");
+        let content = root.join(".agents").join("flow").join("content");
+        fs::write(
+            content.join("policy.json"),
+            r#"{"version":1,"rules":[{"id":"s","match":["src/*"],"arms":[
+                {"states":["feature.impl"],"actor":"root","verdict":"warn","reason":"root in {state}"},
+                {"states":"*","verdict":"allow","reason":""}]}]}"#,
+        )
+        .expect("actor policy");
+        let args = vec!["src/a.js".to_string(), "feature.impl".to_string()];
+        let root_out = run_with_actor(&paths, Sub::Decide, &args, Some("root"));
+        assert_eq!(root_out.code, 0);
+        assert_eq!(root_out.stdout, "warn:root in feature.impl\n");
+        let delegate = run_with_actor(&paths, Sub::Decide, &args, Some("delegate"));
+        assert_eq!(delegate.stdout, "allow\n");
+        let none = run_with_actor(&paths, Sub::Decide, &args, None);
+        assert_eq!(none.stdout, "allow\n");
+        let bad = run_with_actor(&paths, Sub::Decide, &args, Some("robot"));
+        assert_eq!(bad.code, 1);
+        assert!(bad.stdout.is_empty());
     }
 
     #[test]

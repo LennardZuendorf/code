@@ -512,13 +512,13 @@ function stripLeadingRoot(p, root) {
 // construction, whatever the cwd or the ambient environment. The state comes
 // from that directory's cursor for the same reason: two resolvers would be two
 // chances to disagree about where we are.
-function inProcessVerdict(root, relPath) {
+function inProcessVerdict(root, relPath, actor) {
   try {
     const dir = vibeLogDir(root);
     const { rules, errors } = loadPolicy(dir);
     if (errors.length > 0 || rules.length === 0) return undefined;
     const { state } = cursorStateFeature(dir);
-    const { verdict, reason } = decide({ rules }, relPath, state);
+    const { verdict, reason } = decide({ rules }, relPath, state, actor);
     if (verdict === 'allow') return 'allow';
     if (!reason) return undefined;
     return `${verdict}:${reason}`;
@@ -568,7 +568,14 @@ export function runGuardHook(root, stdinText, opts = {}) {
   // refuses to let a shipped module hold one it cannot resolve.
   pathIn = pathIn.replace(/^\.\//, '');
 
-  let verdict = inProcessVerdict(root, pathIn);
+  // The host sets `agent_id` only on a subagent's tool calls (spike S1); the
+  // model cannot name one. Absent or null is the root. The bash fallback below
+  // never sees the actor and so never answers an `actor` arm: it degrades to no
+  // warn, never to a block.
+  const aid = parsed && typeof parsed === 'object' ? parsed.agent_id : undefined;
+  const actor = aid === undefined || aid === null ? 'root' : 'delegate';
+
+  let verdict = inProcessVerdict(root, pathIn, actor);
   if (verdict === undefined) {
     const spawnDecide =
       opts.spawnDecide || ((args) => spawnSync('bash', args, { encoding: 'utf8' }));

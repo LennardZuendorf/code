@@ -1508,3 +1508,97 @@ test('shipped block flow.invariants states the same writable-state set the enfor
   });
   assert(checked >= 3, `only ${checked} rule(s) carried a state-gated allow arm — the parity check examined almost nothing`);
 });
+
+// ---------------------------------------------------------------------------
+// Task 3.2 — actor-aware decision (D4, G6): an arm may carry `actor: "root"`.
+// ---------------------------------------------------------------------------
+
+const ACTOR_RULE = () =>
+  ARMS_RULE('src-actor', ['src/*'], [
+    { states: ['feature.impl'], actor: 'root', verdict: 'warn', reason: 'root writes in {state}' },
+    { states: '*', verdict: 'allow', reason: '' },
+  ]);
+
+test('Task 3.2 actor: an arm with actor "root" matches only a root caller', () => {
+  const policy = { rules: [ACTOR_RULE()] };
+  const hit = decide(policy, 'src/a.js', 'feature.impl', 'root');
+  assertEqual(hit.verdict, 'warn');
+  assertEqual(hit.reason, 'root writes in feature.impl');
+  assertEqual(decide(policy, 'src/a.js', 'feature.impl', 'delegate').verdict, 'allow');
+});
+
+test('Task 3.2 actor: with no actor given the actor arm is skipped (existing callers unchanged)', () => {
+  const policy = { rules: [ACTOR_RULE()] };
+  assertEqual(decide(policy, 'src/a.js', 'feature.impl').verdict, 'allow');
+  assertEqual(decide(policy, 'src/a.js', 'feature.impl', undefined).verdict, 'allow');
+});
+
+test('Task 3.2 actor: an arm without actor still applies to every caller, first matching arm wins', () => {
+  const policy = {
+    rules: [
+      ARMS_RULE('r', ['src/*'], [
+        { states: ['feature.impl'], verdict: 'warn', reason: 'any caller' },
+        { states: ['feature.impl'], actor: 'root', verdict: 'block', reason: 'never reached' },
+      ]),
+    ],
+  };
+  for (const actor of ['root', 'delegate', undefined]) {
+    assertEqual(decide(policy, 'src/a.js', 'feature.impl', actor).reason, 'any caller');
+  }
+});
+
+test('Task 3.2 actor: an unknown actor value makes the rule malformed and is reported, not ignored', () => {
+  const sb = makePolicySandbox({
+    version: 1,
+    rules: [
+      ARMS_RULE('bad', ['src/*'], [{ states: '*', actor: 'robot', verdict: 'warn', reason: 'x' }]),
+      ALWAYS_RULE('ok', 'a.md', 'block'),
+    ],
+  });
+  try {
+    const { rules, errors } = loadPolicy(sb.vibeDir);
+    assertEqual(rules.length, 1);
+    assertEqual(rules[0].id, 'ok');
+    assert(
+      errors.some((e) => e.includes("rule 'bad'") && e.includes('actor "robot"')),
+      `expected an actor error, got ${JSON.stringify(errors)}`,
+    );
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('Task 3.2 actor: a valid actor survives loadPolicy', () => {
+  const sb = makePolicySandbox({ version: 1, rules: [ACTOR_RULE()] });
+  try {
+    const { rules, errors } = loadPolicy(sb.vibeDir);
+    assertEqual(errors.length, 0);
+    assertEqual(rules[0].arms[0].actor, 'root');
+    assertEqual(rules[0].arms[1].actor, undefined);
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('Task 3.2 actor: renderInvariants names the actor on an actor arm', () => {
+  const text = renderInvariants({ rules: [ACTOR_RULE()] });
+  assertEqual(text, '- `src/*` — `feature.impl` (root): warn — root writes in the current state; otherwise: allow');
+});
+
+test('Task 3.2 actor: `vibe policy decide --actor root` passes the actor; a bad value is a usage error', () => {
+  const sb = makePolicySandbox({ version: 1, rules: [ACTOR_RULE()] });
+  try {
+    const root = runDecide(sb.vibeDir, ['--actor', 'root', 'src/a.js', 'feature.impl']);
+    assertEqual(root.code, 0);
+    assertEqual(root.stdout, 'warn:root writes in feature.impl\n');
+    const delegate = runDecide(sb.vibeDir, ['--actor=delegate', 'src/a.js', 'feature.impl']);
+    assertEqual(delegate.stdout, 'allow\n');
+    const none = runDecide(sb.vibeDir, ['src/a.js', 'feature.impl']);
+    assertEqual(none.stdout, 'allow\n');
+    const bad = runDecide(sb.vibeDir, ['--actor', 'robot', 'src/a.js', 'feature.impl']);
+    assertEqual(bad.code, 1);
+    assertEqual(bad.stdout, '');
+  } finally {
+    sb.cleanup();
+  }
+});

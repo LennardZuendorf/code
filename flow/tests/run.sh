@@ -794,6 +794,16 @@ out="$(bash "$DETECT" decide src/app.js feature.impl)"
 assert_eq "flow-mvp/3" "decide src still allows under feature.impl" "$out" "allow"
 out="$(bash "$DETECT" decide src/app.js quick.fix)"
 assert_eq "flow-mvp/3" "decide src still allows under quick.fix" "$out" "allow"
+# Task 3.2 (G7): the bash guard is actor-blind. It answers the actor-less verdict for
+# src in feature.impl (allow), through the engine and with node and jq both stripped,
+# so a node-less target loses the root-write warn (graceful degrade) and never blocks.
+bash_only="$(mktemp -d)"
+for t in dirname sed head; do ln -sf "$(command -v "$t")" "$bash_only/$t"; done
+out="$(PATH="$bash_only" "$BASH_BIN" "$DETECT" decide src/app.js feature.impl)"
+assert_eq "conductor-role/3.2" "bash fallback decide src feature.impl stays allow (actor-blind, no root warn)" "$out" "allow"
+out="$(PATH="$bash_only" "$BASH_BIN" "$DETECT" decide tests/app_test.js feature.impl)"
+assert_eq "conductor-role/3.2" "bash fallback decide tests feature.impl stays allow (actor-blind, no root warn)" "$out" "allow"
+rm -rf "$bash_only"
 
 # Feature specs are frozen once impl/fix begins: decide warns instead of silently
 # allowing (the flow skill freezes spec edits during impl). Design/plan (and setup) still author.

@@ -35,7 +35,7 @@ use serde_json::Value;
 use crate::cmd::Outcome;
 use crate::cursor::read_cursor;
 use crate::paths::FlowPaths;
-use crate::policy::{Verdict, decide, load_policy};
+use crate::policy::{Actor, Verdict, decide_as, load_policy};
 
 /// The `PreToolUse` event name, as the engine spells it.
 pub const GUARD: &str = "pre-tool-use-guard";
@@ -170,8 +170,14 @@ pub fn guard(paths: &FlowPaths, stdin: &[u8]) -> Outcome {
     };
     let stripped = strip_leading_root(&raw, paths.root());
     let relative = stripped.strip_prefix("./").unwrap_or(&stripped).to_string();
-    let verdict =
-        in_process_verdict(paths, &relative).unwrap_or_else(|| spawned_verdict(paths, &relative));
+    // The host sets `agent_id` only on a subagent's calls; absent or null is the
+    // root. The script fallback never sees the actor, so it degrades to no warn.
+    let actor = match payload.get("agent_id") {
+        None | Some(Value::Null) => Actor::Root,
+        Some(_) => Actor::Delegate,
+    };
+    let verdict = in_process_verdict(paths, &relative, actor)
+        .unwrap_or_else(|| spawned_verdict(paths, &relative));
     if let Some(reason) = verdict.strip_prefix("block:") {
         append_event(paths, &format!("guard: blocked {relative} — {reason}"));
         return Outcome::new(
@@ -230,13 +236,13 @@ fn strip_leading_root(path: &str, root: &Path) -> String {
 /// **data** is unusable (absent, unreadable, refused, or a warn/block with no
 /// reason) — the one case that falls back to the script, because answering
 /// `allow` from an empty rule set would make every hard block vanish.
-fn in_process_verdict(paths: &FlowPaths, relative: &str) -> Option<String> {
+fn in_process_verdict(paths: &FlowPaths, relative: &str, actor: Actor) -> Option<String> {
     let loaded = load_policy(paths.data_dir());
     if !loaded.errors.is_empty() || loaded.policy.rules.is_empty() {
         return None;
     }
     let state = read_cursor(paths).map_or_else(|_| "idle".to_string(), |cursor| cursor.state);
-    let decision = decide(&loaded.policy, relative, &state);
+    let decision = decide_as(&loaded.policy, relative, &state, Some(actor));
     if decision.verdict == Verdict::Allow {
         return Some("allow".to_string());
     }
@@ -1061,6 +1067,150 @@ mod tests {
         );
         assert_eq!(out.code, 0);
         assert!(out.stderr.is_empty(), "{}", out.stderr);
+    }
+
+    const ACTOR_POLICY: &str = r#"{"version":1,"rules":[{"id":"src-actor","match":["src/*","tests/*"],"arms":[
+        {"states":["feature.impl"],"actor":"root","verdict":"warn","reason":"root conducts; dispatch a delegate (current: {state})"},
+        {"states":"*","verdict":"allow","reason":""}]}]}"#;
+
+    fn actor_root(name: &str, state: &str) -> (PathBuf, FlowPaths) {
+        let (root, paths) = root_with_policy(name);
+        let vibe = root.join(".agents").join("skills").join("vibe");
+        fs::write(vibe.join("content").join("policy.json"), ACTOR_POLICY).expect("actor policy");
+        set_cursor(&root, state, Some("x"));
+        (root, paths)
+    }
+
+    fn payload_with(tool: &str, input: &str, extra: &str) -> Vec<u8> {
+        let extra = if extra.is_empty() {
+            String::new()
+        } else {
+            format!(",{extra}")
+        };
+        format!("{{\"tool_name\":\"{tool}\",\"tool_input\":{input}{extra}}}").into_bytes()
+    }
+
+    #[test]
+    fn task_3_2_a_file_tool_without_agent_id_is_the_root_and_warns_in_impl() {
+        let (_root, paths) = actor_root("actor-root", "feature.impl");
+        for tool in ["Edit", "Write", "MultiEdit"] {
+            let out = guard(&paths, &payload(tool, r#"{"file_path":"src/a.js"}"#));
+            assert_eq!(out.code, 0, "{tool}");
+            assert_eq!(
+                out.stderr,
+                "vibe-guard: warn — root conducts; dispatch a delegate (current: feature.impl)\n",
+                "{tool}"
+            );
+        }
+        let out = guard(
+            &paths,
+            &payload("NotebookEdit", r#"{"notebook_path":"tests/n.ipynb"}"#),
+        );
+        assert!(out.stderr.starts_with("vibe-guard: warn"), "{}", out.stderr);
+    }
+
+    #[test]
+    fn task_3_2_a_present_agent_id_is_a_delegate_and_gets_no_verdict() {
+        let (_root, paths) = actor_root("actor-delegate", "feature.impl");
+        for extra in [
+            r#""agent_id":"a1","agent_type":"general-purpose""#,
+            r#""agent_id":"a1""#,
+            r#""agent_id":"""#,
+        ] {
+            let out = guard(
+                &paths,
+                &payload_with("Write", r#"{"file_path":"src/a.js"}"#, extra),
+            );
+            assert_eq!(out.code, 0);
+            assert!(out.stderr.is_empty(), "{extra}: {}", out.stderr);
+        }
+    }
+
+    #[test]
+    fn task_3_2_a_null_agent_id_reads_as_root() {
+        let (_root, paths) = actor_root("actor-null", "feature.impl");
+        let out = guard(
+            &paths,
+            &payload_with("Write", r#"{"file_path":"src/a.js"}"#, r#""agent_id":null"#),
+        );
+        assert!(out.stderr.starts_with("vibe-guard: warn"), "{}", out.stderr);
+    }
+
+    #[test]
+    fn task_3_2_other_states_never_warn_the_root() {
+        for state in ["quick.fix", "feature.verify"] {
+            let (_root, paths) = actor_root("actor-state", state);
+            let out = guard(&paths, &payload("Write", r#"{"file_path":"src/a.js"}"#));
+            assert!(out.stderr.is_empty(), "{state}: {}", out.stderr);
+        }
+    }
+
+    #[test]
+    fn task_3_2_path_spellings_of_src_still_reach_the_root_warn() {
+        let (root, paths) = actor_root("actor-spelling", "feature.impl");
+        let absolute = format!("{}/src/a.js", root.display());
+        for file in [
+            "./src/a.js",
+            absolute.as_str(),
+            "src//a.js",
+            "src/sub/../a.js",
+            "../x/src/a.js",
+        ] {
+            let out = guard(
+                &paths,
+                &payload("Write", &format!("{{\"file_path\":\"{file}\"}}")),
+            );
+            assert!(
+                out.stderr.starts_with("vibe-guard: warn"),
+                "{file}: {}",
+                out.stderr
+            );
+        }
+    }
+
+    #[test]
+    fn task_3_2_paths_outside_src_and_tests_are_not_covered() {
+        let (_root, paths) = actor_root("actor-outside", "feature.impl");
+        for file in ["flow/engine/x.mjs", "crates/x/src.rs", "lib/a.js"] {
+            let out = guard(
+                &paths,
+                &payload("Write", &format!("{{\"file_path\":\"{file}\"}}")),
+            );
+            assert!(out.stderr.is_empty(), "{file}: {}", out.stderr);
+        }
+    }
+
+    #[test]
+    fn task_3_2_bash_is_actor_blind_and_never_warns_about_src() {
+        let (_root, paths) = actor_root("actor-bash", "feature.impl");
+        let guarded = r#"{"command":"echo hi >> docs/spec/lessons.md"}"#;
+        let root_out = guard(&paths, &payload("Bash", guarded));
+        let delegate_out = guard(&paths, &payload_with("Bash", guarded, r#""agent_id":"a1""#));
+        assert!(
+            root_out
+                .stderr
+                .contains("a bash command looks like it writes")
+        );
+        assert_eq!(root_out.stderr, delegate_out.stderr);
+        assert_eq!(root_out.code, delegate_out.code);
+        for command in [
+            "echo x > src/a.js",
+            "echo x | tee src/a.js",
+            "cp /tmp/x src/a.js",
+            "mv /tmp/x src/a.js",
+            "sed -i s/a/b/ src/a.js",
+            "git apply /tmp/p.diff",
+            "git checkout -- src/a.js",
+            "node -e 1 > src/a.js",
+            "python -c 1 > src/a.js",
+            "patch -p0 < /tmp/p.diff",
+        ] {
+            for extra in ["", r#""agent_id":"a1""#] {
+                let input = format!("{{\"command\":\"{command}\"}}");
+                let out = guard(&paths, &payload_with("Bash", &input, extra));
+                assert!(out.stderr.is_empty(), "{command}: {}", out.stderr);
+            }
+        }
     }
 
     #[test]

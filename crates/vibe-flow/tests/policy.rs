@@ -17,7 +17,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use vibe_flow::machine::Machine;
-use vibe_flow::policy::{Loaded, Verdict, decide, load_policy};
+use vibe_flow::policy::{
+    Actor, Loaded, Verdict, decide, decide_as, load_policy, render_invariants,
+};
 
 const TOKEN: &str = "@LEGACY@";
 const LEGACY: &str = ".spec";
@@ -474,5 +476,87 @@ fn the_shipped_rules_answer_the_guarded_paths() {
     assert_eq!(
         decide(policy, "unmatched/x", "idle").verdict,
         Verdict::Allow
+    );
+}
+
+const ACTOR_POLICY: &str = r#"{"version":1,"rules":[{"id":"src-actor","match":["src/*"],"arms":[
+    {"states":["feature.impl"],"actor":"root","verdict":"warn","reason":"root writes in {state}"},
+    {"states":"*","verdict":"allow","reason":""}]}]}"#;
+
+#[test]
+fn task_3_2_an_actor_arm_matches_only_a_root_caller() {
+    let loaded = load(ACTOR_POLICY, "actor-root");
+    assert!(loaded.errors.is_empty(), "{:?}", loaded.errors);
+    let hit = decide_as(
+        &loaded.policy,
+        "src/a.js",
+        "feature.impl",
+        Some(Actor::Root),
+    );
+    assert_eq!(hit.verdict, Verdict::Warn);
+    assert_eq!(hit.reason, "root writes in feature.impl");
+    assert_eq!(
+        decide_as(
+            &loaded.policy,
+            "src/a.js",
+            "feature.impl",
+            Some(Actor::Delegate)
+        )
+        .verdict,
+        Verdict::Allow
+    );
+}
+
+#[test]
+fn task_3_2_no_actor_given_skips_the_actor_arm_for_existing_callers() {
+    let loaded = load(ACTOR_POLICY, "actor-none");
+    assert_eq!(
+        decide(&loaded.policy, "src/a.js", "feature.impl").verdict,
+        Verdict::Allow
+    );
+    assert_eq!(
+        decide_as(&loaded.policy, "src/a.js", "feature.impl", None).verdict,
+        Verdict::Allow
+    );
+}
+
+#[test]
+fn task_3_2_an_arm_without_actor_applies_to_every_caller() {
+    let text = r#"{"version":1,"rules":[{"id":"r","match":["src/*"],"arms":[
+        {"states":["feature.impl"],"verdict":"warn","reason":"any caller"},
+        {"states":["feature.impl"],"actor":"root","verdict":"block","reason":"never reached"}]}]}"#;
+    let loaded = load(text, "actor-any");
+    for actor in [Some(Actor::Root), Some(Actor::Delegate), None] {
+        assert_eq!(
+            decide_as(&loaded.policy, "src/a.js", "feature.impl", actor).reason,
+            "any caller"
+        );
+    }
+}
+
+#[test]
+fn task_3_2_an_unknown_actor_makes_the_rule_malformed_and_is_reported() {
+    let text = r#"{"version":1,"rules":[
+        {"id":"bad","match":["src/*"],"arms":[{"states":"*","actor":"robot","verdict":"warn","reason":"x"}]},
+        {"id":"ok","match":["a.md"],"arms":[{"states":"*","verdict":"block","reason":"r"}]}]}"#;
+    let loaded = load(text, "actor-bad");
+    assert_eq!(loaded.policy.rules.len(), 1);
+    assert_eq!(loaded.policy.rules[0].id, "ok");
+    assert!(
+        loaded
+            .errors
+            .iter()
+            .any(|err| err.contains("rule 'bad'") && err.contains("actor \"robot\"")),
+        "{:?}",
+        loaded.errors
+    );
+}
+
+#[test]
+fn task_3_2_render_names_the_actor_on_an_actor_arm() {
+    let loaded = load(ACTOR_POLICY, "actor-render");
+    assert_eq!(
+        render_invariants(&loaded.policy),
+        "- `src/*` — `feature.impl` (root): warn — root writes in the current state; otherwise: allow"
     );
 }

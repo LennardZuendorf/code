@@ -53,9 +53,21 @@ pub enum States {
     List(Vec<String>),
 }
 
+/// Who is writing. A caller that does not say is `None` and never matches an
+/// arm restricted to the root.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Actor {
+    /// The main session: its payload carries no `agent_id`.
+    Root,
+    /// A subagent: its payload carries an `agent_id`.
+    Delegate,
+}
+
 /// One arm of a rule.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Arm {
+    /// `Some(Actor::Root)` restricts the arm to the root; `None` admits anyone.
+    pub actor: Option<Actor>,
     /// The states this arm admits.
     pub states: States,
     /// The verdict for those states.
@@ -223,6 +235,7 @@ fn normalize_arms(value: Option<&Value>, id: &str, errors: &mut Vec<String>) -> 
         return Vec::new();
     };
     let mut arms = Vec::new();
+    let mut malformed = false;
     for (idx, entry) in list.iter().enumerate() {
         let Some(arm) = entry.as_object() else {
             errors.push(format!("policy: rule '{id}' arms[{idx}] is not an object"));
@@ -256,13 +269,26 @@ fn normalize_arms(value: Option<&Value>, id: &str, errors: &mut Vec<String>) -> 
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
+        let actor = match arm.get("actor") {
+            None => None,
+            Some(Value::String(text)) if text == "root" => Some(Actor::Root),
+            Some(other) => {
+                errors.push(format!(
+                    "policy: rule '{id}' arms[{idx}] has an unknown actor {} — the rule is malformed",
+                    serde_json::to_string(other).unwrap_or_default()
+                ));
+                malformed = true;
+                continue;
+            }
+        };
         arms.push(Arm {
+            actor,
             states,
             verdict,
             reason,
         });
     }
-    arms
+    if malformed { Vec::new() } else { arms }
 }
 
 /// The JSON spelling of a value, as JS string interpolation would render it.
@@ -278,6 +304,12 @@ fn json_text(value: &Value) -> String {
 
 /// Answers `allow|warn|block` for writing `rel_path` in `state`.
 pub fn decide(policy: &Policy, rel_path: &str, state: &str) -> Decision {
+    decide_as(policy, rel_path, state, None)
+}
+
+/// [`decide`] for a named caller: an arm restricted to the root is admitted
+/// only for `Some(Actor::Root)`.
+pub fn decide_as(policy: &Policy, rel_path: &str, state: &str, actor: Option<Actor>) -> Decision {
     if policy.rules.is_empty() {
         return unmatched();
     }
@@ -290,12 +322,12 @@ pub fn decide(policy: &Policy, rel_path: &str, state: &str) -> Decision {
     let suffixes = boundary_suffixes(&normalized);
     for rule in &policy.rules {
         if matches_exact(rule, &suffixes) {
-            return rule_verdict(rule, state_key);
+            return rule_verdict(rule, state_key, actor);
         }
     }
     for rule in &policy.rules {
         if matches_glob(rule, &suffixes) {
-            return rule_verdict(rule, state_key);
+            return rule_verdict(rule, state_key, actor);
         }
     }
     unmatched()
@@ -309,9 +341,9 @@ fn unmatched() -> Decision {
     }
 }
 
-fn rule_verdict(rule: &Rule, state: &str) -> Decision {
+fn rule_verdict(rule: &Rule, state: &str, actor: Option<Actor>) -> Decision {
     for arm in &rule.arms {
-        if admits(&arm.states, state) {
+        if admits_actor(arm.actor, actor) && admits(&arm.states, state) {
             return Decision {
                 verdict: arm.verdict,
                 reason: arm.reason.replace(STATE_TOKEN, state),
@@ -324,6 +356,10 @@ fn rule_verdict(rule: &Rule, state: &str) -> Decision {
         reason: String::new(),
         rule_id: Some(rule.id.clone()),
     }
+}
+
+fn admits_actor(arm: Option<Actor>, caller: Option<Actor>) -> bool {
+    arm.is_none() || arm == caller
 }
 
 fn admits(states: &States, state: &str) -> bool {
@@ -518,8 +554,13 @@ fn arm_display(arm: &Arm) -> String {
     } else {
         String::new()
     };
+    let actor = if arm.actor == Some(Actor::Root) {
+        " (root)"
+    } else {
+        ""
+    };
     format!(
-        "{}: {}{reason}",
+        "{}{actor}: {}{reason}",
         states_display(&arm.states),
         arm.verdict.as_str()
     )

@@ -134,6 +134,9 @@ enum PolicyCommand {
         path: Option<String>,
         /// The state to check against; defaults to the cursor.
         state: Option<String>,
+        /// The caller: `root` or `delegate`; an `actor` arm needs one.
+        #[arg(long)]
+        actor: Option<String>,
     },
     /// The same verdict as `decide`, but a refusal exits 1.
     Check {
@@ -141,6 +144,9 @@ enum PolicyCommand {
         path: Option<String>,
         /// The state to check against; defaults to the cursor.
         state: Option<String>,
+        /// The caller: `root` or `delegate`; an `actor` arm needs one.
+        #[arg(long)]
+        actor: Option<String>,
     },
     /// Print the loaded rules.
     List,
@@ -234,12 +240,18 @@ fn dispatch(paths: &FlowPaths, command: Command) -> Outcome {
             } => cmd::state::run_set(paths, target.as_deref(), feature.as_deref(), confirm),
         },
         Command::Policy { command } => match command {
-            PolicyCommand::Decide { path, state } => {
-                cmd::policy::run(paths, cmd::policy::Sub::Decide, &operands(path, state))
-            }
-            PolicyCommand::Check { path, state } => {
-                cmd::policy::run(paths, cmd::policy::Sub::Check, &operands(path, state))
-            }
+            PolicyCommand::Decide { path, state, actor } => cmd::policy::run_with_actor(
+                paths,
+                cmd::policy::Sub::Decide,
+                &operands(path, state),
+                actor.as_deref(),
+            ),
+            PolicyCommand::Check { path, state, actor } => cmd::policy::run_with_actor(
+                paths,
+                cmd::policy::Sub::Check,
+                &operands(path, state),
+                actor.as_deref(),
+            ),
             PolicyCommand::List => cmd::policy::run(paths, cmd::policy::Sub::List, &[]),
             PolicyCommand::Render => cmd::policy::run(paths, cmd::policy::Sub::Render, &[]),
         },

@@ -1,8 +1,10 @@
 // engine/commands/policy.mjs — `vibe policy`, the CLI surface for the write
 // invariants (policy.mjs).
 //
-//   vibe policy decide <path> [state]   allow|warn|block for writing <path>
-//                                        now (state defaults to the cursor)
+//   vibe policy decide [--actor root|delegate] <path> [state]
+//                                       allow|warn|block for writing <path>
+//                                        now (state defaults to the cursor);
+//                                        --actor picks the arms an `actor` rule admits
 //   vibe policy list                    the loaded rules, one per line
 //   vibe policy render                  {{invariants}} prose (renderInvariants)
 //
@@ -44,7 +46,7 @@ import { readCursor } from '../cursor.mjs';
 import { loadPolicy, decide, renderInvariants } from '../policy.mjs';
 
 const USAGE = [
-  'usage: vibe policy [--vibe-dir <dir>] decide <path> [state] | list | render',
+  'usage: vibe policy [--vibe-dir <dir>] decide [--actor root|delegate] <path> [state] | list | render',
   '',
   '  decide <path> [state]   print allow | warn:<reason> | block:<reason> for',
   '                           writing <path> now (state defaults to the cursor)',
@@ -108,7 +110,38 @@ function verdictLine(result) {
 
 export const DECIDE_REFUSED = 2;
 
-export function runDecide(vibeDir, args) {
+const ACTOR_FLAG = '--actor';
+const ACTOR_VALUES = new Set(['root', 'delegate']);
+
+// A leading `--actor <root|delegate>` / `--actor=<...>` on decide's operands.
+// An unknown value is a usage error: silently dropping it would answer as if no
+// caller were named, and a typo would then read as "delegate: allow".
+function parseActor(args) {
+  const rest = [...args];
+  let actor;
+  while (rest.length > 0) {
+    const head = rest[0];
+    let value;
+    if (head === ACTOR_FLAG) {
+      rest.shift();
+      value = rest.shift();
+    } else if (typeof head === 'string' && head.startsWith(`${ACTOR_FLAG}=`)) {
+      rest.shift();
+      value = head.slice(ACTOR_FLAG.length + 1);
+    } else {
+      break;
+    }
+    if (!ACTOR_VALUES.has(value)) return { rest, bad: true };
+    actor = value;
+  }
+  return { rest, actor, bad: false };
+}
+
+export function runDecide(vibeDir, rawArgs) {
+  const { rest: args, actor, bad } = parseActor(rawArgs);
+  if (bad) {
+    return { code: 1, stdout: '', stderr: line('vibe policy decide: --actor takes root or delegate') };
+  }
   const [target, stateArg] = args;
   if (!target) {
     // A usage error, not a verdict — nothing to print on stdout.
@@ -129,7 +162,7 @@ export function runDecide(vibeDir, args) {
   }
 
   const state = typeof stateArg === 'string' && stateArg ? stateArg : currentState(vibeDir);
-  const result = decide({ rules }, target, state);
+  const result = decide({ rules }, target, state, actor);
   return { code: 0, stdout: line(verdictLine(result)), stderr };
 }
 
