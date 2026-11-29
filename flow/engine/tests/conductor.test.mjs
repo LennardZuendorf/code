@@ -4,10 +4,10 @@
 // change around it.
 
 import path from 'node:path';
-import { cpSync } from 'node:fs';
+import { cpSync, mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { test, assertEqual, makeHookSandbox } from './run.mjs';
-import { renderChannel } from '../content.mjs';
+import { test, assert, assertEqual, makeHookSandbox } from './run.mjs';
+import { renderChannel, loadContent } from '../content.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
@@ -40,4 +40,48 @@ test('conductor/1.1: level channel is byte-identical for idle, feature.impl, qui
   for (const state of Object.keys(LEVEL_BASELINE)) {
     assertEqual(renderLevel(state), LEVEL_BASELINE[state], `level channel drifted for ${state}`);
   }
+});
+
+const RUBRIC = 'conduct: dispatch → accept → advance';
+
+function renderEdge(state, lessons = 0) {
+  const sb = makeHookSandbox({ cursor: CURSORS[state] });
+  try {
+    cpSync(path.join(REPO_ROOT, 'flow', 'content'), path.join(sb.vibeDir, 'content'), { recursive: true });
+    if (lessons > 0) {
+      mkdirSync(path.join(sb.dir, 'docs', 'spec'), { recursive: true });
+      let body = '';
+      for (let i = 0; i < lessons; i += 1) body += `### Lesson ${i}\n**Tags:** ${state}\n\n`;
+      writeFileSync(path.join(sb.dir, 'docs', 'spec', 'lessons.md'), body);
+    }
+    const ctx = { root: sb.dir, vibeDir: sb.vibeDir, skillsDir: sb.skillsDir };
+    return renderChannel('user-prompt.edge', ctx);
+  } finally {
+    sb.cleanup();
+  }
+}
+
+const lineCount = (text) => text.replace(/\n$/, '').split('\n').length;
+
+test('conductor/2.2: the edge channel carries the conduct rubric after the orders, in at most 15 lines', () => {
+  const result = renderEdge('feature.impl');
+  assertEqual(result.errors, [], result.errors.join('; '));
+  assert(result.text.includes(RUBRIC), 'the edge payload must carry the conduct rubric');
+  assert(lineCount(result.text) <= 15, `edge payload is ${lineCount(result.text)} lines`);
+  assert(result.text.indexOf('skill=vibe') < result.text.indexOf(RUBRIC), 'orders come before the rubric');
+  assert(!/(feature|strategy|setup|quick)\.[a-z]+/.test(result.text.slice(result.text.indexOf(RUBRIC))), 'the rubric names no state key');
+});
+
+test('conductor/2.2: the rubric survives the maximum lessons the 15-line budget admits', () => {
+  const full = renderEdge('feature.impl', 12);
+  assertEqual(full.errors, [], full.errors.join('; '));
+  assert(lineCount(full.text) <= 15, `edge payload with 12 lessons is ${lineCount(full.text)} lines`);
+  assert(full.text.includes(RUBRIC), 'the rubric survives 12 tagged lessons');
+  assert(renderEdge('feature.impl', 30).text.includes(RUBRIC), 'the rubric is never truncated away by lessons');
+});
+
+test('conductor/2.2: level channel config is untouched and the edge channel lists both blocks', () => {
+  const content = loadContent(REPO_ROOT, path.join(REPO_ROOT, 'flow'));
+  assertEqual(content.channels['user-prompt.level'].blocks, ['flow.level']);
+  assertEqual(content.channels['user-prompt.edge'].blocks, ['flow.edge', 'flow.conduct']);
 });

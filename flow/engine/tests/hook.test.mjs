@@ -267,6 +267,33 @@ test('inject: the turn AFTER a transition carries the edge payload exactly once'
   }
 });
 
+test('conductor/2.2: the conduct rubric rides the edge turn once and not on a quiet turn', () => {
+  const sb = makeContentSandbox({
+    defaults: {
+      version: 1,
+      channels: {
+        'user-prompt.level': { render: 'summary', trigger: 'level', budget: 2, blocks: ['flow.level'] },
+        'user-prompt.edge': { render: 'summary', trigger: 'edge', budget: 15, blocks: ['flow.edge', 'flow.conduct'] },
+      },
+    },
+    blocks: {
+      ...TRIGGER_BLOCKS,
+      'flow/conduct.md': '---\nid: flow.conduct\nchannels: [user-prompt.edge]\n---\nRUBRIC conduct line\n',
+    },
+  });
+  try {
+    quietTurn(sb);
+    assert(!quietTurn(sb).stdout.includes('RUBRIC'), 'precondition: the cursor is settled');
+    writeCursor(sb, { flow: 'feature', phase: 'impl', feature: 'demo', updated: '2026-01-02T00:00:00Z' });
+    const moved = quietTurn(sb);
+    assertEqual(countOccurrences(moved.stdout, 'RUBRIC'), 1, 'the rubric rides the turn after the move, once');
+    assert(moved.stdout.indexOf('EDGE ') < moved.stdout.indexOf('RUBRIC'), 'orders first, rubric after');
+    assert(!quietTurn(sb).stdout.includes('RUBRIC'), 'and not again while the cursor sits still');
+  } finally {
+    sb.cleanup();
+  }
+});
+
 test('inject: the recorded key is the cursor the payload was composed FOR, written once per turn', () => {
   const sb = makeTriggerSandbox({ flow: 'feature', phase: 'impl', feature: 'demo', updated: '2026-01-01T00:00:00Z' });
   try {
