@@ -110,3 +110,71 @@ fn doctor_silent_when_cwd_is_not_in_git_or_target_is_not_a_worktree() {
     assert_eq!(out.code, 0, "{}\n{}", out.text(), out.stderr);
     assert!(misrouted(&out.text()).is_empty(), "{}", out.text());
 }
+
+fn lock_lines(text: &str) -> Vec<&str> {
+    text.lines()
+        .filter(|l| l.starts_with("workspace lock "))
+        .collect()
+}
+
+#[test]
+fn doctor_lists_workspace_lock_files_with_their_age() {
+    let fx = Fx::new("doctor-ws-locks");
+    let store = fx.store();
+    fs::create_dir_all(&store).unwrap();
+    // A killed `task start` leaves its per-workspace lock; a killed registry writer, the registry's.
+    fs::write(store.join("workspace-login-fix.lock"), "4242:1:0").unwrap();
+    fs::write(store.join("workspaces.lock"), "4243:1:0").unwrap();
+    let old = store.join("workspace-old-one.lock");
+    fs::write(&old, "4244:1:0").unwrap();
+    let hours_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 3600);
+    fs::File::options()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(hours_ago)
+        .unwrap();
+    // Not a workspace lock: left out.
+    fs::write(store.join("unrelated.lock"), "1:1:1").unwrap();
+
+    let out = doctor(&fx, &fx.plain_dir(), &[]);
+    assert_eq!(
+        out.code,
+        0,
+        "a lock file is a report, not a problem: {}",
+        out.text()
+    );
+    let text = out.text();
+    let lines = lock_lines(&text);
+    assert_eq!(lines.len(), 3, "{text}");
+    let find = |name: &str| {
+        lines
+            .iter()
+            .find(|l| l.contains(&store.join(name).display().to_string()))
+            .copied()
+            .unwrap_or_else(|| panic!("{name} is named: {text}"))
+    };
+    let fresh = find("workspace-login-fix.lock");
+    assert!(
+        fresh.contains("held by 4242") && fresh.contains("age "),
+        "{fresh}"
+    );
+    assert!(find("workspaces.lock").contains("held by 4243"), "{text}");
+    let stale = find("workspace-old-one.lock");
+    assert!(
+        stale.contains("old")
+            && stale.contains("age 3h")
+            && stale.contains("owner liveness unverified")
+            && stale.contains("verify the holder stopped"),
+        "{stale}"
+    );
+    assert!(!text.contains("unrelated.lock"), "{text}");
+}
+
+#[test]
+fn doctor_prints_no_workspace_lock_line_when_there_are_none() {
+    let fx = Fx::new("doctor-ws-no-locks");
+    let out = doctor(&fx, &fx.plain_dir(), &[]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    assert!(lock_lines(&out.text()).is_empty(), "{}", out.text());
+}

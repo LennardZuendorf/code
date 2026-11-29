@@ -418,3 +418,127 @@ fn two_repo_task_runs_to_ship_gate() {
     );
     eprintln!("evidence: {}", path.display());
 }
+
+/// Waits until `path` exists; panics with `what` after `within`.
+fn wait_for(path: &Path, within: Duration, what: &str) {
+    let began = Instant::now();
+    while !path.exists() {
+        assert!(began.elapsed() < within, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A real `vibe task start` is SIGKILLed while it holds its workspace lock. Git's
+/// `post-checkout` hook is the seam: it runs inside `git worktree add`, which `task start` runs
+/// under the lock, and blocks until the test lets it go, so the kill lands at a known point and
+/// not on a race. Proves the lock outlives the process, `vibe doctor` names it, and removing it
+/// by hand lets `task start` resume the `creating` workspace.
+#[test]
+fn killed_start_leaves_a_lock_that_doctor_names_and_removing_it_resumes() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::Stdio;
+
+    if !gate_open() {
+        return;
+    }
+    let mut f = Facts::default();
+    let fx = Fx::new("e2e-kill");
+    let main = fx.registered_unique("a", "a", true, "repo-first");
+    let plain = fx.plain_dir();
+    let ws = fx.ws(ID);
+    let lock = fx.store().join(format!("workspace-{ID}.lock"));
+
+    let gates = fx.base.join("gates");
+    fs::create_dir_all(&gates).unwrap();
+    let (entered, release, done) = (
+        gates.join("entered"),
+        gates.join("release"),
+        gates.join("done"),
+    );
+    let hook = main.join(".git/hooks/post-checkout");
+    fs::write(
+        &hook,
+        format!(
+            "#!/bin/sh\n: > '{}'\nwhile [ ! -e '{}' ]; do sleep 0.05; done\n: > '{}'\n",
+            entered.display(),
+            release.display(),
+            done.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let start_args = ["task", "start", ID, "--repo", "a", "--brief", "Kill proof"];
+    let mut cmd = fx.command(&plain);
+    cmd.args(start_args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = common::spawn_guarded(&mut cmd).unwrap();
+    wait_for(&entered, Duration::from_secs(60), "the start to reach git");
+
+    // The start is inside `git worktree add`, under both its locks' protection.
+    f.check(
+        "the running start holds workspace-<id>.lock",
+        fs::read_to_string(&lock).is_ok_and(|t| t.starts_with(&format!("{}:", child.id()))),
+        || format!("{:?}", fs::read_to_string(&lock)),
+    );
+    child.kill().unwrap();
+    let status = child.wait().unwrap();
+    f.check(
+        "the start died from SIGKILL, so it released nothing",
+        status.signal() == Some(9),
+        || format!("{status:?}"),
+    );
+    // Let the orphaned hook, and so git, finish; the resume must not block on it.
+    fs::write(&release, "").unwrap();
+    wait_for(
+        &done,
+        Duration::from_secs(60),
+        "the orphaned hook to finish",
+    );
+    fs::remove_file(&hook).unwrap();
+
+    f.check("the lock remains after the kill", lock.is_file(), || {
+        format!("{} is gone", lock.display())
+    });
+    f.check(
+        "the interrupted start left a `creating` entry",
+        entry_state(&fx, ID).as_deref() == Some("creating"),
+        || fx.registry().to_string(),
+    );
+
+    let out = fx.vibe(&plain, &["doctor"]);
+    let text = out.text();
+    let named = text
+        .lines()
+        .find(|l| l.starts_with("workspace lock ") && l.contains(lock.to_str().unwrap()));
+    f.check(
+        "doctor names the lock file with its holder and age",
+        named.is_some_and(|l| l.contains(&format!("held by {}", child.id())) && l.contains("age ")),
+        || detail(&out),
+    );
+
+    fs::remove_file(&lock).unwrap();
+    let out = fx.vibe(&plain, &start_args);
+    f.check("the resumed start exits 0", out.code == 0, || detail(&out));
+    f.check(
+        "the resume completed the workspace: ready, worktree on the branch, cursor seeded",
+        entry_state(&fx, ID).as_deref() == Some("ready")
+            && git(&ws.join("a"), &["rev-parse", "--abbrev-ref", "HEAD"]).trim() == "task/feat"
+            && cursor_state(&ws) == "feature.design",
+        || fx.registry().to_string(),
+    );
+    f.check("the resume released its own lock", !lock.exists(), || {
+        format!("{} is back", lock.display())
+    });
+    f.check(
+        "doctor no longer lists a workspace lock",
+        !fx.vibe(&plain, &["doctor"])
+            .text()
+            .lines()
+            .any(|l| l.starts_with("workspace lock ")),
+        || "still listed".into(),
+    );
+}

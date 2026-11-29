@@ -64,6 +64,55 @@ fn lock_line(path: &Path) -> String {
     )
 }
 
+/// An age as `45s`, `7m` or `3h`; the unit is the largest that fits whole.
+fn age_text(age: std::time::Duration) -> String {
+    let secs = age.as_secs();
+    match secs {
+        0..=119 => format!("{secs}s"),
+        120..=7199 => format!("{}m", secs / 60),
+        _ => format!("{}h", secs / 3600),
+    }
+}
+
+/// One line per lock file `vibe task` left in the store (`workspaces.lock` and
+/// `workspace-<id>.lock`), sorted by name; none when there are none. A run that was killed
+/// leaves its lock behind and every later `task start|remove|archive` of that workspace waits
+/// on it, so doctor names the file and how old it is. Liveness of the holder cannot be proved
+/// from here, so an old lock says to verify before removing it, as [`lock_line`] does.
+fn workspace_lock_lines(store: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(store) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n == "workspaces.lock" || (n.starts_with("workspace-") && n.ends_with(".lock")))
+        .collect();
+    names.sort();
+    names
+        .into_iter()
+        .filter_map(|name| {
+            let path = store.join(&name);
+            let meta = fs::symlink_metadata(&path).ok().filter(|m| m.is_file())?;
+            let age = meta
+                .modified()
+                .ok()
+                .and_then(|m| SystemTime::now().duration_since(m).ok())
+                .unwrap_or_default();
+            let pid = fs::read_to_string(&path).unwrap_or_default();
+            let pid = pid.trim().split(':').next().unwrap_or_default().to_string();
+            let shown = format!("workspace lock {} (age {})", path.display(), age_text(age));
+            Some(if age > STALE {
+                format!(
+                    "{shown} old; held by {pid}; owner liveness unverified; verify the holder stopped before removing this file, then retry"
+                )
+            } else {
+                format!("{shown} held by {pid}")
+            })
+        })
+        .collect()
+}
+
 /// The git work-tree root of `dir`, canonical; `None` when `dir` is not inside a work tree.
 fn worktree_root(dir: &Path) -> Option<PathBuf> {
     let top = git::toplevel(dir).ok()?;
@@ -147,5 +196,8 @@ pub fn doctor(
     }
     problems += misrouted_context(env, cwd, out);
     let _ = writeln!(out, "{}", lock_line(&paths.lock_file()));
+    for line in workspace_lock_lines(&paths.store) {
+        let _ = writeln!(out, "{line}");
+    }
     u8::from(problems > 0)
 }
