@@ -84,6 +84,7 @@ Replace the `SKILL.md` Delegation protocol sentence with:
 > missing. Self-execution by choice needs the user's explicit word.
 
 `quick.triage` keeps "self-scope": triage is read and classify, not build.
+`quick.fix` keeps self-fix within its 3-file bound (see Decisions).
 
 ### D4. Enforcement through the guard verdict, gated on a spike
 
@@ -150,10 +151,19 @@ Each step ships on its own and can be measured before the next.
 - A standing-orders store, a dashboard, or any UI.
 - Replacing `/flow` or the GSD aliases.
 
+## Decisions (from review)
+
+1. **D4 severity:** warn for one release, then block. Applies only if spike S1
+   finds an agent identity in the hook payload.
+2. **`quick.fix`:** the root may fix up to 3 files itself, with no unknowns
+   (the existing quick-flow bound). It dispatches when scope grows.
+   Consequence: the `root-write` rule in D4 applies to `feature.impl` only.
+   `quick.fix` is exempt, and D1's doctrine line needs the same exception:
+   "…except in `quick.fix`, within its 3-file bound".
+3. **D5 scope:** wire `SubagentStop` in every host adapter that supports an
+   equivalent hook. Hosts without one skip D5; the engine side stays
+   host-neutral data. `doctor` reports which hosts have it.
+
 ## Open questions
 
-1. D4 severity: warn for one release, then block (recommended), or warn only?
-2. `quick.fix`: dispatch every time (recommended for consistency) or let the
-   root fix ≤3 files itself?
-3. Is `SubagentStop` available in every host the adapter targets, or is D5
-   Claude Code only?
+None blocking. Spike S1 outcome decides whether D4 ships.
