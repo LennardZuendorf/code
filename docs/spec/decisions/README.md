@@ -48,3 +48,5 @@ Index of the architecture decisions; each decision is its own note in this folde
 - [D49 — The spec root stays the durable owner](d49-the-spec-root-stays-the-durable-owner.md)
 - [D50 — Unit-row forms are artifact-scoped, and no rows is an answer](d50-unit-row-forms-are-artifact-scoped.md)
 - [D51 — The task is the work unit (v0.5)](d51-the-task-is-the-work-unit.md)
+- [D52 — One product, four concerns](d52-one-product-four-concerns.md)
+- [D53 — One orchestrator session, guided not replaced](d53-one-orchestrator-session-guided.md)

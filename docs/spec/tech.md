@@ -7,26 +7,26 @@ updated: 2026-11-29
 
 # vibe — Technical Architecture
 
-Spec owns documents, feature artifact backends, and validation. Flow owns
-execution state, scoped authority, checkpoints and human approval edges.
-Instruct owns layered, budgeted instruction composition and managed lesson
-projection. The planned provider boundary is versioned and supports the
-reference host before other host adapters.
+Vibe is one product with four concerns, kept apart by narrow interfaces
+([D52](decisions/d52-one-product-four-concerns.md)); part and tech notes say
+"tool" for "concern". Memory (spec) owns documents, feature artifact backends and
+validation. Flow owns execution state, scoped authority, evidence and the human
+approval edges. Steering (instruct) owns layered, budgeted instruction
+composition and managed lesson projection. Tasks (cli) own isolated working
+copies. Host adapters carry all four.
 
-The central `vibe` binary already embeds Spec. Its approved direct
-`vibe -> vibe-spec` dependency stays in place. Global-first Spec history
-requires Git. Rust Flow F5–F8 and the opt-in v2 core are merged. Trusted v2
-verification remains pending. Shell and JS fallback surfaces remain
-available until their replacement and migration are proven.
+One orchestrator session does the work and Flow guides it
+([D53](decisions/d53-one-orchestrator-session-guided.md)). Flow starts a process
+itself only for an independent check.
 
-The product target is one installation entry point. The current independent
-tool and release-train decisions remain documented. The reference installer
-and task APIs can be designed in their own slices. See
-[product milestones](concepts/product-milestones.md).
+The product target is one installation entry point; release mechanics follow
+[D52](decisions/d52-one-product-four-concerns.md) in the installer slice. Shell
+and JS fallbacks remain until their replacements are proven. Delivery status lives
+in [plan.md](plan.md) and the [product milestones](concepts/product-milestones.md).
 
 ## Concepts
 
-- [Design Philosophy](concepts/design-philosophy.md) — nine architecture principles
+- [Design Philosophy](concepts/design-philosophy.md) — ten architecture principles
 - [Architecture Overview](concepts/architecture-overview.md) — the component graph
 - [Cross-Tool Contracts](concepts/cross-tool-contracts.md) — four versioned contracts
 - [Engine Module Boundaries](concepts/engine-module-boundaries.md) — the core crate and its limits

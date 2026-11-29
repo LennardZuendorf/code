@@ -3,26 +3,26 @@ type: concept
 updated: 2026-11-29
 ---
 
-# Autonomous Flow execution
+# Guided Flow execution
 
-A maintainer can approve a scoped plan, let agents work unattended within that scope and return to an intelligible verification result.
+A maintainer can approve a scoped plan, let one orchestrator session work through it under Flow's guidance and return to an intelligible verification result. The file keeps its old name for link stability ([D53](../decisions/d53-one-orchestrator-session-guided.md)).
 
 ## Requirements
 
-### Requirement: MS-FLOW-01 — Run bounded approved work
-Flow SHALL dispatch eligible units (plan rows) from an approved plan on the reference host. It SHALL track results, bound retries and report progress, blockers and remaining work.
+### Requirement: MS-FLOW-01 — Guide bounded approved work
+Flow SHALL give the orchestrator session its current orders and approved scope for each step. It SHALL record the unit (plan row) results the session reports, bound retries and report progress, blockers and remaining work.
 
 #### Scenario: Retry a fixable failure
-- **GIVEN** a unit fails a configured check without exhausting its retry budget
+- **GIVEN** the session reports a unit failed a configured check without exhausting its retry budget
 - **WHEN** Flow classifies the failure as retryable within the approved scope
-- **THEN** it records the failure and retries the unit while retaining its attempt history
+- **THEN** it records the failure and directs a retry while retaining the unit's attempt history
 
 ### Requirement: MS-FLOW-02 — Resume safely
-Flow SHALL persist enough state to resume interrupted runs. It SHALL reconcile unresolved work or effects before dispatching a duplicate attempt.
+Flow SHALL persist enough state for a new session to resume interrupted work. It SHALL reconcile unresolved work or effects before directing a duplicate attempt.
 
-#### Scenario: Recovery after an interrupted worker
-- **GIVEN** a worker was interrupted after writing a result or starting an effect
-- **WHEN** the run resumes
+#### Scenario: Recovery after an interrupted session
+- **GIVEN** a session was interrupted after a unit wrote a result or started an effect
+- **WHEN** a new session resumes the task
 - **THEN** Flow checks the recorded attempt and candidate, reuses a valid result, and escalates an effect whose status remains uncertain
 
 ### Requirement: MS-FLOW-03 — Enforce verification and approval
@@ -43,6 +43,6 @@ Flow SHALL run an independent review of each candidate through a fresh, read-onl
 
 ## Acceptance scope
 
-Show start, dispatch, retry, recovery, verification, headless review and stop for human ship approval on one host and one repo. TUI and advisory signals do not supply enforcement authority.
+Show start, orders, unit delegation, retry, recovery, verification, headless review and stop for human ship approval on one host and one repo. The session, not Flow, delegates the work. TUI and advisory signals do not supply enforcement authority.
 
 [Milestones](product-milestones.md) · [Technical contract](../tech/milestone-flow-runner-contract.md)

@@ -35,7 +35,7 @@ Rust Instruct is active planning again. The trusted Flow runner precedes TUI wor
 
 ## Decisions and questions
 
-- [Decisions](decisions/README.md) — D8 to D51, one note each
+- [Decisions](decisions/README.md) — D8 to D53, one note each
 - [Resolved open items](questions/resolved-open-items.md) — OPEN-2, OPEN-3, OPEN-4/OPEN-7, OPEN-6
 
 ## Branch work

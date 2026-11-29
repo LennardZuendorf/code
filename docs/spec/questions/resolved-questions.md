@@ -13,4 +13,4 @@ updated: 2026-11-29
 6. **Engine language.** Rust, static binaries, zero runtime deps — supersedes the Node engine.
 7. **Spec root.** Default `docs/spec/`, `.spec/` legacy still resolves; configurable via `.vibe/spec.json` or `$VIBE_SPEC_ROOT`. <!-- literal -->
 8. **OpenSpec.** Adopt the Requirement/Scenario grammar for interchange; the strategic layout is vibe's layered vault (D44), the feature layer is superpowers-first (D45).
-9. **Umbrella (v0.5).** The `vibe` CLI becomes the front door that ships all three tools plus task and global-spec capabilities. D18's core survives — the three tools stay independent and alone-installable — but "no umbrella ever" retires at v0.5.
+9. **Umbrella (v0.5).** The `vibe` CLI becomes the front door that ships all three tools plus task and global-spec capabilities. D18's independence half was later superseded by [D52](../decisions/d52-one-product-four-concerns.md) — one product, four concerns — and "no umbrella ever" retired at v0.5.

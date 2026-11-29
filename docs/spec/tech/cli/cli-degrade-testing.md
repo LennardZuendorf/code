@@ -11,7 +11,8 @@ updated: 2026-11-29
 The following dispatch, registry and lifecycle rules govern queued C1–C6.
 Current C0 configuration and embedded spec behavior is in [the binary contract](cli-binary.md).
 
-- No peers installed → dispatch subcommands print one advice line, exit 0.
+- A host lacks a carrier (hooks, MCP) → the adapter degrades to files and
+  `doctor` names the missing capability; no command fails.
 - Not a git repo → `task` subcommands exit 1 with one line.
 - No registry / empty registry → `space list` prints "no repos registered",
   exit 0.

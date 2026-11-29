@@ -7,11 +7,12 @@ updated: 2026-11-29
 
 | Layer | Owns | Carrier |
 |---|---|---|
-| Memory | `docs/spec/` (`.spec/` legacy), AGENTS.md managed blocks, `.vibe/*.json`, `.vibe/blocks/` | repo, committed | <!-- literal -->
-| Spec | spec tree, templates, validation, OpenSpec interchange | plugin (`spec/`) |
-| Flow | state machine, cursor, guard, ledger, signals, TUI | plugin (`flow/`) |
-| Instruct | tiers, blocks, channels, budgets, sources | plugin (`instruct/`) |
-| Core | root resolution, atomic writes, marker grammar, hook parsing | crate (`vibe-core`, internal) |
-| Contracts | payload v1, marker grammar v1, spec JSON v1, provider manifest v1 | `contracts/` schemas + goldens |
-| Carriers | hook shims, plugin manifests, `install.sh` | `bin/hook.sh`, `.claude-plugin/` |
-| Front door (v0.5) | tool dispatch, task lifecycle, global spec space, global blocks | crate (`vibe`, plugin `vibe/`) |
+| Memory | The spec root, feature artifacts, lessons, managed instruction blocks, project config | Repo, committed; personal tier in the user store |
+| Flow | State machine, cursor, writer, gates, evidence, review | The `vibe` CLI |
+| Steering | Configuration projection, root instructions, injected guidance, budgets | The `vibe` CLI and host files |
+| Tasks | Worktrees, per-repo cursors, the registry, bootstrap and cleanup | The `vibe` CLI |
+| Core | Root resolution, atomic writes, marker grammar, hook input parsing | Internal to the CLI |
+| Contracts | Versioned formats for persisted state, payloads and the host boundary | Schemas and golden fixtures |
+| Hosts | Adapters, hook shims, plugin manifests, the installer | Per-host files and the installer |
+
+Each row maps to a concern in [concern boundaries](../concepts/feature-boundaries.md), except Core, Contracts and Hosts, which serve all concerns.

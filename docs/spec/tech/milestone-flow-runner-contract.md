@@ -7,8 +7,12 @@ updated: 2026-11-29
 # Trusted Flow runner contract
 
 Build on the existing [v2 runtime](rust/rust-flow-runtime.md). The Flow writer
-owns legal edges and gated transitions. The runner and all UI entry points use
-that owner. Reference-host execution capability must be proven before enabling it.
+owns legal edges and gated transitions. The orchestrator session and all UI entry
+points use that owner. Per [D53](../decisions/d53-one-orchestrator-session-guided.md)
+the session delegates the work to its host's subagents and Flow records, bounds and
+gates it; Flow spawns a process itself only for an independent check. "Runner"
+below means that record-and-gate loop. Reference-host capability for independent
+checks must be proven before enabling them.
 
 ## Contracts
 
