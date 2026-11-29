@@ -1244,3 +1244,74 @@ fn an_explicit_project_selection_outranks_the_repo_spec() {
     assert_eq!(explicit["store"], "global");
     assert_ne!(explicit["content"], "# Repo product\n");
 }
+
+#[test]
+fn strategy_refuses_a_feature_fallback_path() {
+    let p = project("ft-strategy-fallback-path");
+    let api = api(&p);
+    let beta = std::fs::read(p.join(BETA_PLAN_PATH)).unwrap();
+    let revision = vibe_core::markers::hash_bytes(&beta);
+    for path in [
+        "spec/features/beta/plan.md",
+        "spec/features/beta/product.md",
+        "spec/features/new/tech.md",
+        "spec/features/notes.md",
+    ] {
+        assert_eq!(
+            strategy_read(&api, path).unwrap_err().code,
+            "path_not_strategy",
+            "read {path}"
+        );
+        assert_eq!(
+            strategy_write(&api, path, "# x\n", &revision)
+                .unwrap_err()
+                .code,
+            "path_not_strategy",
+            "write {path}"
+        );
+    }
+    assert_eq!(std::fs::read(p.join(BETA_PLAN_PATH)).unwrap(), beta);
+    assert!(!p.join("docs/spec/features/new").exists());
+    assert!(!p.join("docs/spec/features/notes.md").exists());
+    // Every other `spec/...` path still works, the archive and lookalike names included.
+    for path in [
+        "spec/archive/old.md",
+        "spec/features.md",
+        "spec/featuresx/a.md",
+        "spec/areas/features/a.md",
+    ] {
+        let created = strategy_write(&api, path, "# ok\n", &absent()).unwrap();
+        assert_eq!(created["path"], path);
+        assert_eq!(strategy_read(&api, path).unwrap()["content"], "# ok\n");
+    }
+}
+
+#[test]
+fn strategy_write_creates_a_missing_file_only_with_the_empty_revision() {
+    let p = project("ft-strategy-create");
+    let api = api(&p);
+    let stale = vibe_core::markers::hash_bytes(b"something else");
+    assert_eq!(
+        strategy_write(&api, "spec/design.md", "# D\n", &stale)
+            .unwrap_err()
+            .code,
+        "revision_changed"
+    );
+    assert!(!p.join("docs/spec/design.md").exists());
+    let created = strategy_write(&api, "spec/design.md", "# D\n", &absent()).unwrap();
+    assert_eq!(
+        created["revision"],
+        vibe_core::markers::hash_bytes(b"# D\n")
+    );
+    assert_eq!(
+        std::fs::read(p.join("docs/spec/design.md")).unwrap(),
+        b"# D\n"
+    );
+    // The empty revision no longer matches once the file exists.
+    assert_eq!(
+        strategy_write(&api, "spec/design.md", "# E\n", &absent())
+            .unwrap_err()
+            .code,
+        "revision_changed"
+    );
+}

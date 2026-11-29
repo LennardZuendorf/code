@@ -470,15 +470,18 @@ impl SpecApi {
     }
 }
 
-/// A strategy path is a logical `spec/...` path; the superpowers tree and any
-/// other spelling belong to the feature ops or are not documents at all.
+/// A strategy path is a logical `spec/...` path outside the feature layer:
+/// the superpowers tree and the fallback `spec/features/` folder belong to the
+/// feature ops (bound-file checks, `feature_bound_elsewhere`), never to strategy.
 fn ensure_strategy(path: &str) -> Result<(), SpecError> {
-    if path.starts_with("spec/") {
+    if path.starts_with("spec/") && !path.starts_with("spec/features/") {
         return Ok(());
     }
     Err(SpecError::new(
         "path_not_strategy",
-        format!("{path} is not a strategy path; strategy paths are logical `spec/...` paths"),
+        format!(
+            "{path} is not a strategy path; strategy paths are logical `spec/...` paths outside `spec/features/`"
+        ),
     ))
 }
 
