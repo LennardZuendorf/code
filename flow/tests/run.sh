@@ -1096,9 +1096,12 @@ gnojq="$(mktemp -d)"
 # `node` included (js-core/7): the hook is node-first now, so a farm that
 # omits it would test the unrelated "Node absent" degrade (R4, always exit 0)
 # instead of the jq-absent path this fixture means to exercise.
-for _t in dirname sed head cat grep git node; do
+for _t in dirname sed head cat grep git node uname tr; do
   _p="$(command -v "$_t" 2>/dev/null)" && ln -sf "$_p" "$gnojq/$_t"
 done
+# A version-manager `node` shim (mise, asdf) only works when it can re-find its
+# manager, which this farm hides; link the real binary the shim resolves to.
+_real_node="$(node -p 'process.execPath' 2>/dev/null)" && [[ -x "$_real_node" ]] && ln -sf "$_real_node" "$gnojq/node"
 run_gate_nojq() { printf '%s' "$2" | PATH="$gnojq" CLAUDE_PROJECT_DIR="$1" "$BASH_BIN" "$GATE" 2>&1; echo "rc=$?"; }
 
 # block-missing-receipt (git repo)
