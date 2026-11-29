@@ -1791,3 +1791,385 @@ fn a_feature_write_emits_one_event_without_an_id() {
     .unwrap();
     assert_eq!(events(&sink).len(), 1);
 }
+
+// ---- CLI surface: `vibe-spec strategy|feature <op>` (process level) ----
+
+fn cli(cwd: &Path, args: &[&str]) -> common::Out {
+    let store = cwd.join("store");
+    common::spec(cwd, args, &[("VIBE_STORE", store.to_str().unwrap())])
+}
+
+fn cli_in(cwd: &Path, store: &Path, args: &[&str]) -> common::Out {
+    common::spec(cwd, args, &[("VIBE_STORE", store.to_str().unwrap())])
+}
+
+fn json_of(out: &common::Out) -> Value {
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", out.text()))
+}
+
+#[test]
+fn feature_status_json_matches_the_typed_api() {
+    let p = project("ft-cli-status-json");
+    for name in [Some("alpha"), Some("beta"), None] {
+        let mut args = vec!["feature", "status"];
+        args.extend(name);
+        args.push("--json");
+        let out = cli(&p, &args);
+        assert_eq!(json_of(&out), status(&p, name).unwrap(), "{name:?}");
+    }
+    // Human text is the default and is not JSON.
+    let text = cli(&p, &["feature", "status", "alpha"]);
+    assert_eq!(text.code, 0, "{}", text.stderr);
+    let text = text.text();
+    assert!(serde_json::from_str::<Value>(&text).is_err(), "{text}");
+    assert!(text.contains("Task 1\tin-progress\tFirst"), "{text}");
+}
+
+#[test]
+fn feature_task_ticks_and_prints_the_new_status() {
+    let p = project("ft-cli-task");
+    let revision = plan_revision(&p, "alpha");
+    let out = cli(
+        &p,
+        &[
+            "feature", "task", "alpha", "--id", "Task 1", "--step", "2", "--done", "--expect",
+            &revision,
+        ],
+    );
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let text = out.text();
+    assert!(text.contains("Task 1\tdone"), "{text}");
+    assert_eq!(
+        std::fs::read_to_string(p.join(PLAN)).unwrap(),
+        ALPHA_PLAN.replace("- [ ] two", "- [x] two")
+    );
+    // The stale revision is refused with exit 1 and the file stays as it is.
+    let stale = cli(
+        &p,
+        &[
+            "feature", "task", "alpha", "--id", "Task 1", "--step", "2", "--undone", "--expect",
+            &revision,
+        ],
+    );
+    assert_eq!(stale.code, 1);
+    assert!(
+        stale.stderr.contains("revision_changed"),
+        "{}",
+        stale.stderr
+    );
+    // `--undone` with the fresh revision, as JSON.
+    let fresh = plan_revision(&p, "alpha");
+    let out = cli(
+        &p,
+        &[
+            "feature", "task", "alpha", "--id", "Task 1", "--step", "2", "--undone", "--expect",
+            &fresh, "--json",
+        ],
+    );
+    let data = json_of(&out);
+    assert_eq!(data["status"], "in-progress");
+    assert_eq!(data["id"], "Task 1");
+    assert_eq!(data["revision"], plan_revision(&p, "alpha"));
+    assert_eq!(std::fs::read_to_string(p.join(PLAN)).unwrap(), ALPHA_PLAN);
+}
+
+#[test]
+fn feature_write_and_read_roundtrip_with_content_file_and_stdin() {
+    let p = project("ft-cli-write");
+    let read = cli(&p, &["feature", "read", "alpha", ALPHA_LOGICAL, "--json"]);
+    let data = json_of(&read);
+    assert_eq!(data["content"], ALPHA_PLAN);
+    let revision = data["revision"].as_str().unwrap().to_owned();
+    common::write(
+        &p,
+        "next.md",
+        "# Alpha plan\n\n### Task 1: First\n- [ ] one\n",
+    );
+    let out = cli(
+        &p,
+        &[
+            "feature",
+            "write",
+            "alpha",
+            ALPHA_LOGICAL,
+            "--expect",
+            &revision,
+            "--content-file",
+            "next.md",
+            "--json",
+        ],
+    );
+    let wrote = json_of(&out);
+    assert_eq!(wrote["path"], ALPHA_LOGICAL);
+    assert_eq!(
+        std::fs::read_to_string(p.join(PLAN)).unwrap(),
+        "# Alpha plan\n\n### Task 1: First\n- [ ] one\n"
+    );
+    // Human `read` prints the document and nothing else on stdout.
+    let human = cli(&p, &["feature", "read", "alpha", ALPHA_LOGICAL]);
+    assert_eq!(human.code, 0, "{}", human.stderr);
+    assert_eq!(
+        human.text(),
+        "# Alpha plan\n\n### Task 1: First\n- [ ] one\n"
+    );
+    // Stdin when no --content-file.
+    let store = p.join("store");
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_vibe-spec"))
+        .args(["strategy", "write", "spec/product.md", "--expect"])
+        .arg(vibe_core::markers::hash_bytes(b"# Product\n"))
+        .arg("--json")
+        .current_dir(&p)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", &*p)
+        .env("VIBE_STORE", &store)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), b"# From stdin\n").unwrap();
+    let done = child.wait_with_output().unwrap();
+    assert_eq!(
+        done.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&done.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(p.join("docs/spec/product.md")).unwrap(),
+        "# From stdin\n"
+    );
+}
+
+#[test]
+fn strategy_read_and_check_over_the_cli() {
+    let p = project("ft-cli-strategy");
+    let read = cli(&p, &["strategy", "read", "spec/product.md", "--json"]);
+    let data = json_of(&read);
+    assert_eq!(data["content"], "# Product\n");
+    assert_eq!(data["store"], "repo");
+    // Exit 1 exactly when validation or drift reports an error.
+    for strict in [false, true] {
+        let mut args = vec!["strategy", "check", "--json"];
+        if strict {
+            args.push("--strict");
+        }
+        let check = cli(&p, &args);
+        let data: Value = serde_json::from_slice(&check.stdout).unwrap();
+        assert_eq!(data["validation"]["strict"], strict, "{data}");
+        assert!(data["drift"].is_object());
+        let errors = data["validation"]["errors"].as_u64().unwrap()
+            + data["drift"]["errors"].as_u64().unwrap();
+        assert_eq!(check.code, i32::from(errors > 0), "{data}");
+    }
+    let human = cli(&p, &["strategy", "check"]);
+    assert!(
+        human.text().contains("validation\terrors="),
+        "{}",
+        human.text()
+    );
+}
+
+#[test]
+fn feature_check_over_the_cli() {
+    let p = project("ft-cli-check");
+    let out = cli(&p, &["feature", "check", "alpha", "--json"]);
+    assert!(out.code == 0 || out.code == 1, "{}", out.stderr);
+    let parsed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(parsed["feature"], "alpha");
+    assert!(parsed["strategy"]["drift"].is_object());
+    // A missing name is a refusal, not a pass.
+    assert_eq!(cli(&p, &["feature", "check", "nope"]).code, 1);
+}
+
+#[test]
+fn feature_close_without_confirm_exits_1() {
+    let p = project("ft-cli-close");
+    let out = cli(&p, &["feature", "close", "alpha", "--expect", "x"]);
+    assert_eq!(out.code, 1);
+    assert!(out.stderr.contains("confirm_required"), "{}", out.stderr);
+    assert!(out.stdout.is_empty());
+    assert!(p.join(PLAN).exists());
+}
+
+#[test]
+fn a_feature_named_task_is_reachable_with_status_name_argument() {
+    let p = project("ft-cli-op-names");
+    for word in ["status", "task", "check", "close", "read", "write"] {
+        let path = format!("docs/superpowers/plans/2026-02-01-{word}.md");
+        common::write(&p, &path, "# P\n\n### Task 1: One\n- [ ] a\n");
+        let out = cli(&p, &["feature", "status", word, "--json"]);
+        let data = json_of(&out);
+        assert_eq!(data["feature"], word);
+        assert_eq!(data["rows"][0]["id"], "Task 1", "{word}");
+        let revision = plan_revision(&p, word);
+        let tick = cli(
+            &p,
+            &[
+                "feature", "task", word, "--id", "Task 1", "--step", "1", "--done", "--expect",
+                &revision, "--json",
+            ],
+        );
+        assert_eq!(json_of(&tick)["status"], "done", "{word}");
+        let read = cli(
+            &p,
+            &[
+                "feature",
+                "read",
+                word,
+                &format!("superpowers/plans/2026-02-01-{word}.md"),
+            ],
+        );
+        assert_eq!(read.code, 0, "{word}: {}", read.stderr);
+    }
+}
+
+#[test]
+fn plan_feature_is_still_an_alias_of_feature_status() {
+    let p = project("ft-cli-plan-alias");
+    for name in ["alpha", "beta"] {
+        let plan = json_of(&cli(&p, &["plan", "--feature", name, "--json"]));
+        let named = json_of(&cli(&p, &["feature", "status", name, "--json"]));
+        let strip = |rows: &Value| -> Vec<(String, String)> {
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .map(|r| {
+                    (
+                        r["id"].as_str().unwrap().to_owned(),
+                        r["status"].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect()
+        };
+        assert_eq!(strip(&plan["rows"]), strip(&named["rows"]), "{name}");
+    }
+    // `plan` keeps its own output.
+    let text = cli(&p, &["plan", "--feature", "alpha"]);
+    assert_eq!(text.code, 0, "{}", text.stderr);
+    assert!(text.text().contains("Task 1"), "{}", text.text());
+}
+
+/// What the three dispatch paths must agree on for one feature.
+fn comparable(v: &Value) -> Value {
+    serde_json::json!({
+        "feature": v["feature"], "layer": v["layer"], "features": v["features"],
+        "rows": v["rows"],
+    })
+}
+
+fn git_project(name: &str, mode: &str) -> (vibe_core::testscratch::Scratch, std::path::PathBuf) {
+    let owner = common::project(name);
+    let code = owner.join("code");
+    std::fs::create_dir(&code).unwrap();
+    let date = "2026-01-01T00:00:00Z";
+    common::git(&code, date, &["init", "-b", "main"]);
+    common::git(&code, date, &["commit", "--allow-empty", "-m", "initial"]);
+    let init = cli_in(
+        &code,
+        &owner.join("store"),
+        &["project", "init", "--mode", mode],
+    );
+    assert_eq!(init.code, 0, "{}", init.stderr);
+    (owner, code)
+}
+
+#[test]
+fn each_dispatch_path_answers_feature_status_json_identically() {
+    // 1. Plain repo: no registry at all.
+    let plain = project("ft-cli-paths-plain");
+    let plain_out = json_of(&cli(&plain, &["feature", "status", "alpha", "--json"]));
+    assert_eq!(plain_out["store"], "repo");
+    assert_eq!(plain_out["rows"][0]["id"], "Task 1");
+    // 2. Repo with a registered repo-first project.
+    let (owner, code) = git_project("ft-cli-paths-repo", "repo-first");
+    common::write(&code, PLAN, ALPHA_PLAN);
+    common::write(&code, "docs/spec/features/beta/plan.md", BETA_PLAN);
+    let repo_out = json_of(&cli_in(
+        &code,
+        &owner.join("store"),
+        &["feature", "status", "alpha", "--json"],
+    ));
+    assert_eq!(repo_out["store"], "repo");
+    // 3. Managed global project.
+    let (gowner, gcode) = git_project("ft-cli-paths-global", "global-first");
+    let api = SpecApi::new(runtime(&gcode, &gowner.join("store"))).unwrap();
+    let token = api
+        .resolve_context(&ContextSelector::default())
+        .unwrap()
+        .revision_token;
+    api.execute(SpecRequest::WriteDocument(WriteDocumentRequest {
+        selector: ContextSelector::default(),
+        path: ALPHA_LOGICAL.into(),
+        content: ALPHA_PLAN.into(),
+        expected_revision: token,
+    }))
+    .unwrap();
+    let global_out = json_of(&cli_in(
+        &gcode,
+        &gowner.join("store"),
+        &["feature", "status", "alpha", "--json"],
+    ));
+    assert_eq!(global_out["store"], "global");
+    assert_eq!(comparable(&plain_out), comparable(&repo_out));
+    assert_eq!(comparable(&plain_out), comparable(&global_out));
+    // The strategy group reaches the same three paths.
+    for (cwd, store, want) in [
+        (&*plain, plain.join("store"), "repo"),
+        (&*code, owner.join("store"), "repo"),
+        (&*gcode, gowner.join("store"), "global"),
+    ] {
+        let out = json_of(&cli_in(
+            cwd,
+            &store,
+            &["strategy", "read", "spec/product.md", "--json"],
+        ));
+        assert_eq!(out["store"], want);
+    }
+}
+
+#[test]
+fn no_spec_root_exits_3() {
+    let bare = common::project("ft-cli-no-root");
+    for args in [
+        vec!["strategy", "read", "spec/product.md"],
+        vec!["strategy", "check"],
+        vec!["feature", "status"],
+        vec!["feature", "status", "alpha", "--json"],
+        vec!["feature", "check", "alpha"],
+    ] {
+        let out = cli(&bare, &args);
+        assert_eq!(out.code, 3, "{args:?}: {}", out.stderr);
+        assert!(
+            out.stderr.contains("no_spec_root"),
+            "{args:?}: {}",
+            out.stderr
+        );
+        assert!(out.stdout.is_empty(), "{args:?}");
+    }
+}
+
+#[test]
+fn a_missing_global_spec_root_exits_3_too() {
+    let (owner, code) = git_project("ft-cli-root-unavailable", "global-first");
+    let store = owner.join("store");
+    let ctx = json_of(&cli_in(&code, &store, &["context"]));
+    let anchor = std::path::PathBuf::from(ctx["spec_root"].as_str().unwrap_or_else(|| {
+        panic!("no spec_root in {ctx}");
+    }));
+    std::fs::remove_dir_all(&anchor).unwrap();
+    for args in [
+        vec!["strategy", "read", "spec/product.md"],
+        vec!["feature", "status"],
+    ] {
+        let out = cli_in(&code, &store, &args);
+        assert_eq!(out.code, 3, "{args:?}: {}", out.stderr);
+        assert!(
+            out.stderr.contains("spec_root_unavailable"),
+            "{args:?}: {}",
+            out.stderr
+        );
+    }
+}

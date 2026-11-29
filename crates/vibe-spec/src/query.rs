@@ -1,5 +1,6 @@
-//! `vibe-spec plan --feature <f>` and `vibe-spec feature <f>`: the Spec
-//! JSON v1 `plan` and `feature` queries (contracts/spec-json.schema.json).
+//! `vibe-spec plan --feature <f>`: the Spec JSON v1 `plan` query
+//! (contracts/spec-json.schema.json). `feature status <f>` runs through the
+//! typed API (`feature_ops`), which shares this module's lookup.
 //!
 //! superpowers artifacts come first (D45): the newest
 //! `docs/superpowers/plans/YYYY-MM-DD-<f>.md` and
@@ -11,7 +12,7 @@ use serde_json::{Value, json};
 use vibe_core::exit;
 
 use crate::root::{FeatureLayer, Miss, Root};
-use crate::superpowers::{PLANS, SPECS};
+use crate::superpowers::PLANS;
 use crate::text::{Fences, is_date, lines, lossy, trim_space, trim_start_space};
 
 /// Fallback feature docs, in report order (`doc.kind`).
@@ -63,18 +64,6 @@ fn newest(dir: &Path, feature: &str, suffix: &str) -> Option<PathBuf> {
         .collect();
     hits.sort();
     hits.pop().map(|n| dir.join(n))
-}
-
-/// The superpowers artifacts bound to `<name>`, in report order.
-fn superpowers_docs(project: &Path, name: &str) -> Vec<(&'static str, PathBuf)> {
-    let mut docs = Vec::new();
-    if let Some(p) = newest(&project.join(SPECS), name, "-design.md") {
-        docs.push(("design", p));
-    }
-    if let Some(p) = newest(&project.join(PLANS), name, ".md") {
-        docs.push(("plan", p));
-    }
-    docs
 }
 
 /// `path` relative to `project`, `/`-joined; the absolute path when it lies
@@ -585,120 +574,6 @@ pub(crate) fn table_rows(text: &[u8]) -> Vec<Row> {
             })
         })
         .collect()
-}
-
-/// `vibe-spec feature <f> [--json]`.
-pub fn feature(
-    cx: &crate::api::Execution<'_>,
-    found: &Result<Root, Miss>,
-    name: &str,
-    json_out: bool,
-) -> (u8, Vec<u8>) {
-    let root = match checked(cx, found, "feature", name) {
-        Ok(root) => root,
-        Err(e) => return e,
-    };
-    let forced = match forced_layer(cx, "feature", &root.project) {
-        Ok(layer) => layer,
-        Err(e) => return e,
-    };
-    let mut docs: Vec<(&'static str, PathBuf)> = Vec::new();
-    if forced != Some(FeatureLayer::Fallback) {
-        docs.extend(superpowers_docs(&root.project, name));
-    }
-    let dir = root.dir.join("features").join(name);
-    let fallback_docs = FALLBACK_DOCS
-        .iter()
-        .any(|kind| dir.join(format!("{kind}.md")).is_file());
-    let lookup = Lookup {
-        query: Query::Feature,
-        name,
-        roots: Roots::of(&root.project, root),
-        superpowers: docs.iter().map(|(_, p)| rel(&root.project, p)).collect(),
-        fallback: fallback_docs.then(|| rel(&root.project, &dir)),
-        openspec: openspec_change(&root.project, name).map(|p| rel(&root.project, &p)),
-    };
-    if let Some(refusal) = lookup.refusal() {
-        diag!(cx, "vibe-spec feature: {}", lookup.refusal_message(refusal));
-        return (exit::FINDINGS, Vec::new());
-    }
-    if forced == Some(FeatureLayer::Superpowers) && docs.is_empty() {
-        let other = dir
-            .is_dir()
-            .then(|| format!("the fallback folder {} exists", rel(&root.project, &dir)));
-        diag!(
-            cx,
-            "{}",
-            layer_refusal(
-                "feature",
-                FeatureLayer::Superpowers,
-                "design/plan under docs/superpowers/",
-                other
-            )
-        );
-        return (exit::FINDINGS, Vec::new());
-    }
-    let layer = if docs.is_empty() {
-        if !dir.is_dir() {
-            match forced {
-                Some(forced) => {
-                    let other = match forced {
-                        FeatureLayer::Fallback => {
-                            let held = superpowers_docs(&root.project, name);
-                            (!held.is_empty()).then(|| {
-                                let paths = held
-                                    .iter()
-                                    .map(|(_, p)| rel(&root.project, p))
-                                    .collect::<Vec<_>>()
-                                    .join(" and ");
-                                format!("the superpowers layer holds {paths}")
-                            })
-                        }
-                        FeatureLayer::Superpowers => None,
-                    };
-                    diag!(
-                        cx,
-                        "{}",
-                        layer_refusal("feature", forced, &rel(&root.project, &dir), other)
-                    )
-                }
-                None => diag!(cx, "vibe-spec feature: {}", lookup.miss()),
-            }
-            return (exit::FINDINGS, Vec::new());
-        }
-        for kind in FALLBACK_DOCS {
-            let p = dir.join(format!("{kind}.md"));
-            if p.is_file() {
-                docs.push((kind, p));
-            }
-        }
-        if docs.is_empty()
-            && let Some(forced) = forced
-        {
-            diag!(
-                cx,
-                "{}",
-                layer_refusal("feature", forced, &rel(&root.project, &dir), None)
-            );
-            return (exit::FINDINGS, Vec::new());
-        }
-        "fallback"
-    } else {
-        "superpowers"
-    };
-    if !json_out {
-        let mut out = format!("layer: {layer}\n");
-        for (kind, p) in &docs {
-            out.push_str(&format!("{kind}\t{}\n", rel(&root.project, p)));
-        }
-        return (exit::OK, out.into_bytes());
-    }
-    let docs: Vec<Value> = docs
-        .iter()
-        .map(|(kind, p)| json!({ "kind": kind, "path": rel(&root.project, p) }))
-        .collect();
-    let v = json!({ "v": 1, "feature": name, "layer": layer, "docs": docs });
-    (exit::OK, format!("{v}\n").into_bytes())
 }
 
 #[derive(Clone, Debug)]
