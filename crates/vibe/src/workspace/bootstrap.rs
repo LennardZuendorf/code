@@ -33,8 +33,8 @@ const EXCLUDE_LINE: &str = "/.vibe/run/";
 /// Creates or refreshes everything a task workspace needs, and returns advice lines.
 ///
 /// `brief` is the task brief. A brief that differs from an existing `brief.md` is an error and
-/// nothing is written. With flow data in the primary repository and a brief, a missing cursor
-/// is seeded at `feature.design`; an existing cursor is never touched.
+/// nothing is written. With flow data in the primary repository and a brief passed to this call,
+/// a missing cursor is seeded at `feature.design`; an existing cursor is never touched.
 pub fn run(
     env: &Env,
     paths: &Paths,
@@ -54,6 +54,7 @@ pub fn run(
 
     // Decide the brief before any write, so a refusal changes nothing.
     let brief_text = resolve_brief(&layout, brief)?;
+    let brief_given = brief.is_some_and(|b| !b.trim_end().is_empty());
 
     ensure_dir(&layout.root)?;
     ensure_dirs(&layout.root, ".vibe/run")?;
@@ -115,7 +116,9 @@ pub fn run(
         flow(env, &layout.root, root, &["init"])?;
         flow(env, &layout.root, root, &["render", "agents-md", "--write"])?;
         let cursor = layout.root.join(".vibe/run/flow/state.json");
-        if brief_text.is_some() && lstat(&cursor)?.is_none() {
+        // Seed only when this invocation was given a brief; a stored brief.md alone (a resume
+        // without --brief) never re-seeds a cursor that was removed.
+        if brief_given && lstat(&cursor)?.is_none() {
             flow(
                 env,
                 &layout.root,

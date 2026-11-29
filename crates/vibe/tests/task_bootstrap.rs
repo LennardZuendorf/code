@@ -290,6 +290,24 @@ fn never_seeds_over_existing_cursor() {
 }
 
 #[test]
+fn resume_without_a_brief_does_not_seed_a_missing_cursor() {
+    let fx = Fixture::new("bs-resume-nobrief");
+    let primary = fx.repo("api", true);
+    let entry = fx.entry(vec![primary]);
+    fx.run(&entry, Some("Fix the login redirect.\n")).unwrap();
+    assert!(cursor(&fx).is_file(), "the first run seeds the cursor");
+    fs::remove_file(cursor(&fx)).unwrap();
+
+    // brief.md is still there, but this run was given no brief: design 5.5 seeds only on a brief.
+    fx.run(&entry, None).unwrap();
+    assert!(fx.root.join("brief.md").is_file(), "the stored brief stays");
+    assert!(
+        !cursor(&fx).exists(),
+        "a resume without --brief must not seed the cursor"
+    );
+}
+
+#[test]
 fn missing_flow_data_gives_advice_and_continues() {
     let fx = Fixture::new("bs-noflow");
     let primary = fx.repo("api", false);
