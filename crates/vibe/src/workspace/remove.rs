@@ -1,21 +1,22 @@
 //! `vibe task remove` (design §5.7).
 //!
-//! The only hard refusal is a workspace that is mid-flow ([`guard::mid_flow`]). Uncommitted
-//! files warn, naming every path, and then go with their worktree.
+//! The only hard refusals are a workspace that is mid-flow ([`guard::mid_flow`]) and a
+//! registry entry or folder that is not what `task start` made ([`preflight`]). Uncommitted
+//! and git-ignored files warn, naming every path, and then go with their worktree.
 //!
-//! Order: refuse, scan for anything unrecognised (still nothing changed), warn, remove the
+//! Order: [`preflight`] (nothing changed yet), warn, read the cursors once more, remove the
 //! repository worktrees, remove only the recognised workspace files, then drop the registry
 //! entry last. Nothing is deleted through a symlink: links are removed, never followed.
 use std::fs;
 use std::io::{ErrorKind, Write};
-use std::path::Path;
+use std::path::{Component, Path};
 
 use vibe_core::dirs::Env;
 use vibe_core::exit;
 
 use super::guard;
 use super::id;
-use super::layout::Layout;
+use super::layout::{self, Layout};
 use super::registry::{self, Entry};
 use super::residue;
 use super::start::{lock_workspace, one_line};
@@ -33,8 +34,7 @@ pub fn run(env: &Env, paths: &Paths, id: &str, out: &mut dyn Write, err: &mut dy
                 .find(id)
                 .cloned()
                 .ok_or_else(|| format!("no workspace {id:?}"))?;
-            guard::mid_flow(env, &entry)?;
-            execute(&entry, out, err)?;
+            execute(env, &entry, out, err)?;
             reg.workspaces.retain(|e| e.id != id);
             Ok(())
         })
@@ -42,22 +42,35 @@ pub fn run(env: &Env, paths: &Paths, id: &str, out: &mut dyn Write, err: &mut dy
     guard::finish(result, err)
 }
 
-/// Removes the worktrees and the recognised workspace files of `entry`. The caller has
-/// refused a mid-flow workspace and drops the registry entry afterwards.
-pub(super) fn execute(
-    entry: &Entry,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> Result<(), String> {
-    check_paths(entry)?;
+/// Everything that can refuse a removal, checked before anything is changed: the paths in the
+/// registry entry, the flow cursors, and files the workspace did not create. `archive` runs it
+/// before it moves a single file, so a refusal leaves the workspace whole.
+pub(super) fn preflight(env: &Env, entry: &Entry) -> Result<(), String> {
+    check_paths(env, entry)?;
+    guard::mid_flow(env, entry)?;
     let strays = unrecognised(entry)?;
     if !strays.is_empty() {
         return Err(leftover(entry, &strays));
     }
+    Ok(())
+}
+
+/// Removes the worktrees and the recognised workspace files of `entry`; the caller drops the
+/// registry entry afterwards.
+pub(super) fn execute(
+    env: &Env,
+    entry: &Entry,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<(), String> {
+    preflight(env, entry)?;
     warn_uncommitted(entry, err)?;
+    // The cursors are read once more immediately before the first deletion: a flow started
+    // while the warnings were printed still refuses.
+    guard::mid_flow(env, entry)?;
 
     for repo in &entry.repos {
-        remove_worktree(&repo.name, &repo.path, &repo.main_checkout)?;
+        remove_worktree(&repo.name, &repo.path, &repo.main_checkout, err)?;
     }
     remove_workspace_files(entry)?;
     let left = remaining(&entry.root)?;
@@ -73,25 +86,88 @@ pub(super) fn execute(
     Ok(())
 }
 
-/// The registry is a file on disk: refuse paths that could point outside the workspace.
-fn check_paths(entry: &Entry) -> Result<(), String> {
-    if !entry.root.is_absolute() || entry.root.parent().is_none() {
-        return Err(format!(
-            "workspace root {} is not an absolute workspace folder",
-            entry.root.display()
+/// The registry is a file on disk: refuse anything that is not exactly what `task start`
+/// made. The root is `<workspaces root>/<id>`, every worktree is `<root>/<repo name>`, no path
+/// has a `..`, and neither the root nor a worktree folder is a symlink.
+fn check_paths(env: &Env, entry: &Entry) -> Result<(), String> {
+    let root = entry.root.as_path();
+    let bad = |what: String| Err(format!("refused: {what}"));
+    if !root.is_absolute() || has_parent_dir(root) {
+        return bad(format!(
+            "workspace root {} is not an absolute path without '..'",
+            root.display()
+        ));
+    }
+    let base = layout::workspaces_root(env)?;
+    let parent_ok = root
+        .parent()
+        .is_some_and(|p| canonical(p) == canonical(&base));
+    if root.file_name().and_then(|n| n.to_str()) != Some(entry.id.as_str()) || !parent_ok {
+        return bad(format!(
+            "workspace root {} is not {}/{} — the registry entry was edited; fix or delete it by hand",
+            root.display(),
+            base.display(),
+            entry.id
+        ));
+    }
+    if fs::symlink_metadata(root).is_ok_and(|m| m.file_type().is_symlink()) {
+        return bad(format!(
+            "workspace root {} is a symlink — kept",
+            root.display()
         ));
     }
     for repo in &entry.repos {
-        if repo.path.parent() != Some(entry.root.as_path()) {
-            return Err(format!(
-                "{}: worktree {} is not directly inside {}",
+        let wanted = root.join(&repo.name);
+        let single = Path::new(&repo.name).components().count() == 1
+            && matches!(
+                Path::new(&repo.name).components().next(),
+                Some(Component::Normal(_))
+            );
+        if !single || repo.path != wanted || has_parent_dir(&repo.path) {
+            return bad(format!(
+                "{}: worktree {} is not {} — the registry entry was edited; fix or delete it by hand",
                 repo.name,
                 repo.path.display(),
-                entry.root.display()
+                wanted.display()
             ));
+        }
+        if !repo.main_checkout.is_absolute() {
+            return bad(format!(
+                "{}: main checkout {} is not an absolute path",
+                repo.name,
+                repo.main_checkout.display()
+            ));
+        }
+        match fs::symlink_metadata(&repo.path) {
+            Ok(m) if m.file_type().is_symlink() => {
+                return bad(format!(
+                    "{}: {} is a symlink, not a worktree folder — kept",
+                    repo.name,
+                    repo.path.display()
+                ));
+            }
+            Ok(m) if !m.is_dir() => {
+                return bad(format!(
+                    "{}: {} is not a worktree folder — kept",
+                    repo.name,
+                    repo.path.display()
+                ));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{}: {e}", repo.path.display())),
         }
     }
     Ok(())
+}
+
+fn has_parent_dir(path: &Path) -> bool {
+    path.components().any(|c| matches!(c, Component::ParentDir))
+}
+
+/// The canonical form of `path`, or `path` itself when it does not exist.
+fn canonical(path: &Path) -> std::path::PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn leftover(entry: &Entry, names: &[String]) -> String {
@@ -170,7 +246,8 @@ fn entries(dir: &Path) -> Result<Vec<(String, std::path::PathBuf)>, String> {
     Ok(out)
 }
 
-/// Names every uncommitted file that will be lost, and points at `archive` when spec is among them.
+/// Names every uncommitted and every git-ignored file that will be lost, and points at
+/// `archive` when task spec is among them.
 fn warn_uncommitted(entry: &Entry, err: &mut dyn Write) -> Result<(), String> {
     let mut spec_at_risk = false;
     for repo in &entry.repos {
@@ -179,25 +256,14 @@ fn warn_uncommitted(entry: &Entry, err: &mut dyn Write) -> Result<(), String> {
         }
         let changes = super::git::changes(&repo.path).map_err(|e| format!("{}: {e}", repo.name))?;
         // A tracked file that is already gone is not lost by removing the worktree.
-        let mut paths: Vec<String> = changes
+        let paths: Vec<String> = changes
             .into_iter()
             .map(|c| c.path)
             .filter(|rel| residue::exists(&repo.path.join(rel)))
             .collect();
-        if paths.is_empty() {
-            continue;
-        }
-        paths.sort();
-        let _ = writeln!(
-            err,
-            "warn: {} has {} uncommitted files:",
-            repo.name,
-            paths.len()
-        );
-        for (spec, rel) in paths.iter().map(|p| (residue::is_spec_path(p), p)) {
-            let _ = writeln!(err, "  {} {rel}", if spec { "spec " } else { "other" });
-        }
-        spec_at_risk |= paths.iter().any(|p| residue::is_task_spec(p, &entry.id));
+        spec_at_risk |= warn_files(err, &repo.name, "uncommitted", paths, &entry.id);
+        let ignored = super::git::ignored(&repo.path).map_err(|e| format!("{}: {e}", repo.name))?;
+        spec_at_risk |= warn_files(err, &repo.name, "ignored", ignored, &entry.id);
     }
     let layout = Layout {
         root: entry.root.clone(),
@@ -225,8 +291,38 @@ fn warn_uncommitted(entry: &Entry, err: &mut dyn Write) -> Result<(), String> {
     Ok(())
 }
 
-/// Removes one repository worktree with git; an already absent folder is done.
-fn remove_worktree(name: &str, path: &Path, main: &Path) -> Result<(), String> {
+/// Prints one `warn:` block naming `paths` (sorted); returns whether task spec is among them.
+fn warn_files(
+    err: &mut dyn Write,
+    repo: &str,
+    kind: &str,
+    mut paths: Vec<String>,
+    id: &str,
+) -> bool {
+    if paths.is_empty() {
+        return false;
+    }
+    paths.sort();
+    let _ = writeln!(err, "warn: {repo} has {} {kind} files:", paths.len());
+    for rel in &paths {
+        let tag = if residue::is_spec_path(rel) {
+            "spec "
+        } else {
+            "other"
+        };
+        let _ = writeln!(err, "  {tag} {rel}");
+    }
+    paths.iter().any(|p| residue::is_task_spec(p, id))
+}
+
+/// Removes one repository worktree with git. A folder the user already deleted is done once
+/// git has dropped its registration, so that a later `task start` can reuse the branch.
+fn remove_worktree(
+    name: &str,
+    path: &Path,
+    main: &Path,
+    err: &mut dyn Write,
+) -> Result<(), String> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_dir() => super::git::worktree_remove(main, path)
             .map_err(|e| format!("{name}: cannot remove worktree {}: {e}", path.display())),
@@ -234,7 +330,17 @@ fn remove_worktree(name: &str, path: &Path, main: &Path) -> Result<(), String> {
             "{name}: {} is not a worktree folder — kept",
             path.display()
         )),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            if let Err(why) = super::git::worktree_prune(main) {
+                let _ = writeln!(
+                    err,
+                    "warn: {name}: could not prune the stale worktree registration in {}: {}",
+                    main.display(),
+                    one_line(&why)
+                );
+            }
+            Ok(())
+        }
         Err(e) => Err(format!("{}: {e}", path.display())),
     }
 }

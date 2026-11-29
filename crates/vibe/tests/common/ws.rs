@@ -153,6 +153,21 @@ impl Fx {
         }
     }
 
+    /// Hand-edits the registry entry `id`, as a user with a text editor could.
+    pub fn edit_entry(&self, id: &str, edit: impl FnOnce(&mut Value)) {
+        let mut reg = self.registry();
+        let entry = reg["workspaces"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|e| e["id"] == id)
+            .unwrap();
+        edit(entry);
+        let mut bytes = serde_json::to_vec_pretty(&reg).unwrap();
+        bytes.push(b'\n');
+        fs::write(self.store().join("workspaces.json"), bytes).unwrap();
+    }
+
     pub fn has_entry(&self, id: &str) -> bool {
         self.registry()["workspaces"]
             .as_array()

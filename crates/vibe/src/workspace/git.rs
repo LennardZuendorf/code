@@ -128,6 +128,37 @@ pub fn worktree_remove(main: &Path, path: &Path) -> Result<(), String> {
     run(main, &["worktree", "remove", "--force", "--", path]).map(|_| ())
 }
 
+/// Drops the registrations of worktrees whose folder is gone (`git worktree prune`).
+pub fn worktree_prune(main: &Path) -> Result<(), String> {
+    run(main, &["worktree", "prune"]).map(|_| ())
+}
+
+/// The harness's own run folder; it is excluded from git and holds no user data.
+const RUN_DIR: &str = ".vibe/run/";
+
+/// Every git-ignored file in `dir`, relative to it and sorted, apart from the harness's own
+/// `.vibe/run/` stanza. `git worktree remove --force` deletes these without a trace, so they
+/// are named before removal.
+pub fn ignored(dir: &Path) -> Result<Vec<String>, String> {
+    let text = run(
+        dir,
+        &[
+            "ls-files",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "-z",
+        ],
+    )?;
+    let mut out: Vec<String> = text
+        .split('\0')
+        .filter(|p| !p.is_empty() && !p.starts_with(RUN_DIR))
+        .map(str::to_owned)
+        .collect();
+    out.sort();
+    Ok(out)
+}
+
 /// The uncommitted paths in `dir`, untracked files included.
 pub fn changes(dir: &Path) -> Result<Vec<Change>, String> {
     let text = run(
@@ -320,6 +351,41 @@ mod tests {
         assert_eq!(paths, ["b c.txt", "naïve \"q\".md"], "{got:?}");
         assert!(!got[0].untracked);
         assert!(got[1].untracked);
+    }
+
+    #[test]
+    fn ignored_lists_files_but_not_the_harness_run_dir() {
+        let s = scratch("vibe", "git-ignored");
+        let repo = s.join("r");
+        init_repo(&repo);
+        fs::write(repo.join(".gitignore"), ".env\nbuild/\n/.vibe/run/\n").unwrap();
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-q", "-m", "ignore"]);
+        assert_eq!(ignored(&repo).unwrap(), Vec::<String>::new());
+        fs::create_dir_all(repo.join("build/deep")).unwrap();
+        fs::create_dir_all(repo.join(".vibe/run/flow")).unwrap();
+        fs::write(repo.join(".env"), "x\n").unwrap();
+        fs::write(repo.join("build/deep/a.bin"), "x\n").unwrap();
+        fs::write(repo.join("build/b.bin"), "x\n").unwrap();
+        fs::write(repo.join(".vibe/run/flow/state.json"), "{}\n").unwrap();
+        fs::write(repo.join("tracked-not-ignored.txt"), "x\n").unwrap();
+        assert_eq!(
+            ignored(&repo).unwrap(),
+            [".env", "build/b.bin", "build/deep/a.bin"]
+        );
+    }
+
+    #[test]
+    fn worktree_prune_drops_a_registration_whose_folder_is_gone() {
+        let s = scratch("vibe", "git-wt-prune");
+        let repo = s.join("r");
+        init_repo(&repo);
+        let wt = s.join("wt");
+        worktree_add(&repo, &wt, "task/p", "main").unwrap();
+        fs::remove_dir_all(&wt).unwrap();
+        assert!(git(&repo, &["worktree", "list", "--porcelain"]).contains("/wt"));
+        worktree_prune(&repo).unwrap();
+        assert!(!git(&repo, &["worktree", "list", "--porcelain"]).contains("/wt"));
     }
 
     #[test]

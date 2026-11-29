@@ -5,7 +5,7 @@ mod common;
 use std::fs;
 use std::path::Path;
 
-use common::git::git;
+use common::git::{commit_all, git};
 use common::ws::{Fx, put, snapshot, uncommitted, worktrees, write_cursor};
 
 const ID: &str = "login-fix";
@@ -284,13 +284,227 @@ fn symlinks_are_removed_not_followed() {
     let ws = fx.ws(ID);
     let outside = fx.base.join("outside");
     put(&outside.join("precious.txt"), "do not delete\n");
+    put(&outside.join("deep/er/notes.md"), "keep\n");
     std::os::unix::fs::symlink(&outside, ws.join("spec/escape")).unwrap();
+    std::os::unix::fs::symlink(outside.join("precious.txt"), ws.join("spec/file-link")).unwrap();
+    std::os::unix::fs::symlink(&outside, ws.join("api/escape-from-worktree")).unwrap();
+    let target_before = snapshot(&outside);
+    assert_eq!(target_before.len(), 4, "{target_before:?}");
 
     let out = fx.vibe(&fx.plain_dir(), &["task", "remove", ID]);
     assert_eq!(out.code, 0, "{}", out.stderr);
-    assert!(!ws.exists());
+    assert!(!ws.exists(), "the links went with the workspace");
+    // The real property: everything the links pointed at is intact, byte for byte.
+    assert_eq!(snapshot(&outside), target_before);
     assert_eq!(
         fs::read_to_string(outside.join("precious.txt")).unwrap(),
         "do not delete\n"
     );
+    assert_eq!(
+        fs::read_to_string(outside.join("deep/er/notes.md")).unwrap(),
+        "keep\n"
+    );
+}
+
+#[test]
+fn ignored_files_are_named_before_removal() {
+    let (fx, _main) = idle_workspace("tr-ignored");
+    let ws = fx.ws(ID);
+    let api = ws.join("api");
+    put(&api.join(".gitignore"), ".env\nbuild/\n");
+    commit_all(&api, "ignore secrets");
+    put(&api.join(".env"), "TOKEN=secret\n");
+    put(&api.join("build/out.bin"), "bin\n");
+    assert_eq!(
+        uncommitted(&api),
+        0,
+        "ignored files are invisible to status"
+    );
+
+    let out = fx.vibe(&fx.plain_dir(), &["task", "remove", ID]);
+    assert_eq!(
+        out.code, 0,
+        "ignored files warn, they do not refuse: {}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.contains("warn: api has 2 ignored files:"),
+        "{}",
+        out.stderr
+    );
+    for path in [".env", "build/out.bin"] {
+        assert!(out.stderr.contains(path), "{path} is named: {}", out.stderr);
+    }
+    assert!(
+        !out.stderr.contains(".vibe/run"),
+        "the harness's own run dir is not user data: {}",
+        out.stderr
+    );
+    assert!(!ws.exists());
+}
+
+#[test]
+fn missing_worktree_folder_is_pruned_so_start_works_again() {
+    let (fx, main) = idle_workspace("tr-missing-wt");
+    let ws = fx.ws(ID);
+    fs::remove_dir_all(ws.join("api")).unwrap();
+
+    let out = fx.vibe(&fx.plain_dir(), &["task", "remove", ID]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(!ws.exists() && !fx.has_entry(ID));
+    assert_eq!(
+        worktrees(&main),
+        vec![main.display().to_string()],
+        "no stale worktree registration is left"
+    );
+
+    let again = fx.vibe(&fx.plain_dir(), &["task", "start", ID, "--repo", "api"]);
+    assert_eq!(again.code, 0, "{}", again.stderr);
+    assert!(ws.join("api/README.md").is_file());
+    assert!(fx.has_entry(ID));
+}
+
+#[test]
+fn hand_edited_registry_entries_are_refused_by_both_commands() {
+    type Edit = Box<dyn Fn(&Fx, &mut serde_json::Value, &Path)>;
+    let edits: Vec<(&str, Edit)> = vec![
+        (
+            "root elsewhere",
+            Box::new(|_, e, victim| {
+                e["root"] = victim.display().to_string().into();
+                e["repos"][0]["path"] = victim.join("api").display().to_string().into();
+            }),
+        ),
+        (
+            "root with another name",
+            Box::new(|fx, e, _| {
+                e["root"] = fx.ws_root().join("other-name").display().to_string().into();
+                e["repos"][0]["path"] = fx
+                    .ws_root()
+                    .join("other-name/api")
+                    .display()
+                    .to_string()
+                    .into();
+            }),
+        ),
+        (
+            "root one level too deep",
+            Box::new(|fx, e, _| {
+                let deep = fx.ws_root().join("sub").join(ID);
+                e["root"] = deep.display().to_string().into();
+                e["repos"][0]["path"] = deep.join("api").display().to_string().into();
+            }),
+        ),
+        (
+            "repo path outside the root",
+            Box::new(|_, e, victim| {
+                e["repos"][0]["path"] = victim.display().to_string().into();
+            }),
+        ),
+        (
+            "repo path is not root/name",
+            Box::new(|fx, e, _| {
+                e["repos"][0]["path"] = fx.ws(ID).join("spec").display().to_string().into();
+            }),
+        ),
+    ];
+    for command in ["remove", "archive"] {
+        for (n, (label, edit)) in edits.iter().enumerate() {
+            let (fx, _main) = idle_workspace(&format!("tr-edited-{command}-{n}"));
+            let victim = fx.base.join("victim");
+            put(&victim.join("api/important.txt"), "mine\n");
+            put(&victim.join("AGENTS.md"), "mine\n");
+            put(&fx.ws_root().join("other-name/AGENTS.md"), "mine\n");
+            put(
+                &fx.ws_root().join("sub").join(ID).join("AGENTS.md"),
+                "mine\n",
+            );
+            fx.edit_entry(ID, |e| edit(&fx, e, &victim));
+            let registry_before = fs::read(fx.store().join("workspaces.json")).unwrap();
+            let victim_before = snapshot(&victim);
+            let ws_before = snapshot(&fx.ws(ID));
+            let ws_root_before = snapshot(&fx.ws_root());
+
+            let out = fx.vibe(&fx.plain_dir(), &["task", command, ID]);
+            assert_eq!(out.code, 1, "{command} / {label}: {}", out.stderr);
+            assert!(out.stderr.starts_with("vibe: "), "{label}: {}", out.stderr);
+            assert_eq!(out.stderr.lines().count(), 1, "{label}: {}", out.stderr);
+            assert_eq!(snapshot(&victim), victim_before, "{command} / {label}");
+            assert_eq!(snapshot(&fx.ws(ID)), ws_before, "{command} / {label}");
+            assert_eq!(
+                snapshot(&fx.ws_root()),
+                ws_root_before,
+                "{command} / {label}"
+            );
+            assert_eq!(
+                fs::read(fx.store().join("workspaces.json")).unwrap(),
+                registry_before,
+                "{command} / {label}"
+            );
+        }
+    }
+}
+
+#[test]
+fn symlinked_repo_folder_is_refused_and_nothing_is_deleted() {
+    let (fx, _main) = idle_workspace("tr-repo-symlink");
+    let ws = fx.ws(ID);
+    let elsewhere = fx.base.join("elsewhere");
+    put(&elsewhere.join("keep.txt"), "mine\n");
+    fs::remove_dir_all(ws.join("api")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, ws.join("api")).unwrap();
+    let before = snapshot(&ws);
+    let elsewhere_before = snapshot(&elsewhere);
+
+    let out = fx.vibe(&fx.plain_dir(), &["task", "remove", ID]);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert_eq!(out.stderr.lines().count(), 1, "{}", out.stderr);
+    assert!(out.stderr.contains("symlink"), "{}", out.stderr);
+    assert_eq!(snapshot(&ws), before);
+    assert_eq!(snapshot(&elsewhere), elsewhere_before);
+    assert!(fx.has_entry(ID));
+}
+
+#[test]
+fn failure_on_the_second_repo_leaves_a_state_a_rerun_completes() {
+    let fx = Fx::new("tr-second-repo");
+    let api = fx.registered("api", "api", true);
+    let web = fx.registered("web", "web", false);
+    fx.start(ID, &["--repo", "api", "--repo", "web"]);
+    let ws = fx.ws(ID);
+    // A locked worktree makes `git worktree remove --force` refuse: the second repo fails.
+    git(
+        &web,
+        &[
+            "worktree",
+            "lock",
+            "--reason",
+            "test",
+            ws.join("web").to_str().unwrap(),
+        ],
+    );
+
+    let out = fx.vibe(&fx.plain_dir(), &["task", "remove", ID]);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert!(out.stderr.contains("web"), "{}", out.stderr);
+    assert!(fx.has_entry(ID), "the entry stays for the retry");
+    assert!(
+        ws.join("web/README.md").is_file(),
+        "the failing repo is intact"
+    );
+    assert!(!ws.join("api").exists(), "the first repo is already gone");
+    assert!(
+        ws.join("AGENTS.md").is_file(),
+        "workspace files wait for the retry"
+    );
+
+    git(
+        &web,
+        &["worktree", "unlock", ws.join("web").to_str().unwrap()],
+    );
+    let again = fx.vibe(&fx.plain_dir(), &["task", "remove", ID]);
+    assert_eq!(again.code, 0, "{}", again.stderr);
+    assert!(!ws.exists() && !fx.has_entry(ID));
+    assert_eq!(worktrees(&api), vec![api.display().to_string()]);
+    assert_eq!(worktrees(&web), vec![web.display().to_string()]);
 }

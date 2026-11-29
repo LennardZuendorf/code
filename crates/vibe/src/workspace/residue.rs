@@ -3,10 +3,11 @@
 //! Residue is
 //! - (a) every file under the workspace's `spec/` folder, which lives outside every repository,
 //!   except a zero-length `.gitkeep` (the seed that keeps an empty folder), and
-//! - (b) every uncommitted file (untracked or modified, as `git status` reports it) that still
-//!   exists in a repository worktree and belongs to the task: under `docs/spec/features/<id>/`,
-//!   or whose first path component below `docs/superpowers/specs/` or `docs/superpowers/plans/`
-//!   contains the id.
+//! - (b) every uncommitted file (untracked or modified, as `git status` reports it) or
+//!   git-ignored file that still exists in a repository worktree and belongs to the task: under
+//!   `docs/spec/features/<id>/`, or whose first path component below `docs/superpowers/specs/`
+//!   or `docs/superpowers/plans/` contains the id. Ignored files count because git will not
+//!   carry them either.
 //!
 //! A committed file is never residue. Symlinks count as files and are never followed.
 use std::fs;
@@ -85,9 +86,11 @@ pub fn worktree_files(repo: &Repo, id: &str) -> Result<Vec<String>, String> {
         return Ok(Vec::new());
     }
     let changes = git::changes(&repo.path).map_err(|e| format!("{}: {e}", repo.name))?;
+    let ignored = git::ignored(&repo.path).map_err(|e| format!("{}: {e}", repo.name))?;
     let mut out: Vec<String> = changes
         .into_iter()
         .map(|c| c.path)
+        .chain(ignored)
         .filter(|rel| is_task_spec(rel, id))
         .filter(|rel| {
             fs::symlink_metadata(repo.path.join(rel))
@@ -95,6 +98,7 @@ pub fn worktree_files(repo: &Repo, id: &str) -> Result<Vec<String>, String> {
         })
         .collect();
     out.sort();
+    out.dedup();
     Ok(out)
 }
 

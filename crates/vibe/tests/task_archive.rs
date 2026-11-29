@@ -253,3 +253,105 @@ fn workspace_spec_goes_to_the_primary_repo_of_two() {
     assert_eq!(files_under(&archive_dir(&web)), vec![FEATURE.to_string()]);
     assert!(!ws.exists());
 }
+
+#[test]
+fn stray_file_refuses_before_anything_moves() {
+    let (fx, main) = idle_workspace("ta-stray");
+    add_residue(&fx);
+    let ws = fx.ws(ID);
+    put(&ws.join("notes.txt"), "keep me\n");
+    let before = snapshot(&ws);
+
+    let out = fx.vibe(&fx.plain_dir(), &["task", "archive", ID]);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert_eq!(out.stderr.lines().count(), 1, "{}", out.stderr);
+    assert!(out.stderr.contains("notes.txt"), "{}", out.stderr);
+    assert_eq!(out.text(), "", "no `archived N files` was claimed");
+    assert_eq!(
+        snapshot(&ws),
+        before,
+        "the residue was not moved: the workspace is whole"
+    );
+    assert!(!main.join("docs/spec/archive").exists());
+    assert!(fx.has_entry(ID));
+
+    // With the stray file dealt with, the retry archives everything.
+    fs::remove_file(ws.join("notes.txt")).unwrap();
+    let again = fx.vibe(&fx.plain_dir(), &["task", "archive", ID]);
+    assert_eq!(again.code, 0, "{}", again.stderr);
+    assert!(
+        again.text().starts_with("archived 4 files\n"),
+        "{}",
+        again.text()
+    );
+    assert_eq!(files_under(&archive_dir(&main)).len(), 4);
+}
+
+#[test]
+fn symlinked_repo_folder_is_refused_before_any_residue_moves() {
+    let (fx, main) = idle_workspace("ta-repo-symlink");
+    let ws = fx.ws(ID);
+    put(&ws.join("spec").join(WS_DESIGN), "# design\n");
+    // The real worktree moves away; a link to it takes its place.
+    let moved = fx.base.join("moved-api");
+    fs::rename(ws.join("api"), &moved).unwrap();
+    put(&moved.join(FEATURE), "# feature\n");
+    std::os::unix::fs::symlink(&moved, ws.join("api")).unwrap();
+    let before = snapshot(&ws);
+    let moved_before = snapshot(&moved);
+
+    let out = fx.vibe(&fx.plain_dir(), &["task", "archive", ID]);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert_eq!(out.stderr.lines().count(), 1, "{}", out.stderr);
+    assert!(out.stderr.contains("symlink"), "{}", out.stderr);
+    assert_eq!(snapshot(&ws), before, "workspace spec stays");
+    assert_eq!(
+        snapshot(&moved),
+        moved_before,
+        "the link target is not read or moved"
+    );
+    assert!(!main.join("docs/spec/archive").exists());
+    assert!(fx.has_entry(ID));
+}
+
+#[test]
+fn ignored_spec_files_are_residue() {
+    let (fx, main) = idle_workspace("ta-ignored");
+    let api = fx.ws(ID).join("api");
+    put(
+        &api.join(".gitignore"),
+        "docs/spec/features/login-fix/\ndocs/superpowers/plans/*login-fix*\nsecrets.env\n",
+    );
+    commit_all(&api, "ignore local spec");
+    put(&api.join(FEATURE), "# ignored feature\n");
+    put(&api.join(SUPER_PLAN), "# ignored plan\n");
+    put(&api.join("secrets.env"), "TOKEN=1\n");
+
+    let out = fx.vibe(&fx.plain_dir(), &["task", "archive", ID]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.text().starts_with("archived 2 files\n"),
+        "git will not carry ignored spec files, so archive must: {}",
+        out.text()
+    );
+    let dest = archive_dir(&main);
+    assert_eq!(
+        fs::read_to_string(dest.join(FEATURE)).unwrap(),
+        "# ignored feature\n"
+    );
+    assert_eq!(
+        fs::read_to_string(dest.join(SUPER_PLAN)).unwrap(),
+        "# ignored plan\n"
+    );
+    assert_eq!(
+        files_under(&dest).len(),
+        2,
+        "the unrelated ignored file is not archived"
+    );
+    assert!(
+        out.stderr.contains("warn: api has 1 ignored files:") && out.stderr.contains("secrets.env"),
+        "the unrelated ignored file is named before it is lost: {}",
+        out.stderr
+    );
+    assert!(!fx.ws(ID).exists());
+}
