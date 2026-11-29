@@ -134,6 +134,7 @@ pub enum SpecRequest {
     Drift(crate::DriftRequest),
     Feature(crate::FeatureRequest),
     Plan(crate::PlanRequest),
+    FeatureOp(crate::FeatureOpRequest),
     Lessons(crate::LessonsRequest),
     ListSpecs(crate::ContextSelector),
     ScanMerges {
@@ -270,6 +271,7 @@ impl SpecApi {
                 let project = self.project_dir(context, &request.selector)?;
                 crate::query::plan_data(files, &request.feature, layer, project.as_deref())
             }),
+            SpecRequest::FeatureOp(request) => self.feature_op(request),
             SpecRequest::Lessons(request) => self.read_domain(&request.selector, |_, files| {
                 crate::lessons::data(
                     files.get("spec/lessons.md").map_or(&[], Vec::as_slice),
@@ -319,7 +321,7 @@ impl SpecApi {
     /// the project's main checkout, and the cwd is used only when cwd *is* the
     /// selection. No project config reachable means no forced layer — never
     /// another project's setting.
-    fn feature_layer(
+    pub(crate) fn feature_layer(
         &self,
         context: &crate::SpecContext,
         selector: &crate::ContextSelector,
@@ -335,7 +337,7 @@ impl SpecApi {
     /// back to the project's main checkout, and the cwd is used only when cwd
     /// *is* the selection. No project config reachable means `None` — never
     /// another project's setting.
-    fn project_dir(
+    pub(crate) fn project_dir(
         &self,
         context: &crate::SpecContext,
         selector: &crate::ContextSelector,

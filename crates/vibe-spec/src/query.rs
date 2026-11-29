@@ -15,7 +15,7 @@ use crate::superpowers::{PLANS, SPECS};
 use crate::text::{Fences, is_date, lines, lossy, trim_space, trim_start_space};
 
 /// Fallback feature docs, in report order (`doc.kind`).
-const FALLBACK_DOCS: [&str; 5] = ["product", "tech", "design", "plan", "research"];
+pub(crate) const FALLBACK_DOCS: [&str; 5] = ["product", "tech", "design", "plan", "research"];
 
 pub(crate) struct Row {
     pub(crate) id: String,
@@ -561,7 +561,7 @@ fn cells(line: &[u8]) -> Vec<&[u8]> {
 }
 
 /// Rows of a fallback feature plan: the `| Unit | Status |` table.
-fn table_rows(text: &[u8]) -> Vec<Row> {
+pub(crate) fn table_rows(text: &[u8]) -> Vec<Row> {
     let ls = lines(text);
     let Some(head) = ls.iter().position(|l| {
         let c = cells(l);

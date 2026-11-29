@@ -25,6 +25,7 @@ mod delta;
 mod documents;
 mod drift;
 mod execution;
+mod feature_ops;
 mod frontmatter;
 mod git;
 mod hook;
@@ -74,6 +75,7 @@ pub use validate::{
     Diagnostic, ValidateRequest, ValidationFinding, ValidationResult, ValidationScope,
 };
 
+pub use feature_ops::{FeatureOp, FeatureOpRequest};
 pub use lessons::LessonsRequest;
 pub use query::{FeatureRequest, PlanRequest};
 
