@@ -241,7 +241,7 @@ fn both_lifecycles_list_complete_tools_and_reject_bad_arguments() {
         let mut c = Client::new(&code, &store, modern, &[]);
         let listed = c.rpc("tools/list", json!({}));
         let tools = listed["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 28);
+        assert_eq!(tools.len(), 29);
         for tool in tools {
             assert_eq!(tool["inputSchema"]["type"], "object");
             assert_eq!(tool["inputSchema"]["additionalProperties"], false);
@@ -1989,4 +1989,428 @@ fn immutable_validation_config_refuses_management_before_registration() {
         "same exact eligible work remains available after refusal"
     );
     normal.close();
+}
+
+const ALPHA_PLAN: &str = "# Alpha plan\n\n### Task 1: First\n- [x] one\n- [ ] two\n";
+const ALPHA_PATH: &str = "superpowers/plans/2026-01-15-alpha.md";
+
+/// A repo-first checkout: one superpowers feature (`alpha`) and a root spec.
+fn feature_repo() -> (
+    vibe_core::testscratch::Scratch,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
+    let (s, code, store) = fixture();
+    git(&code, &["init", "-b", "main"]);
+    for (rel, text) in [
+        ("docs/spec/product.md", "# Product\n"),
+        ("docs/superpowers/plans/2026-01-15-alpha.md", ALPHA_PLAN),
+        (
+            "docs/spec/features/beta/plan.md",
+            "# Beta plan\n\n### beta/1 - Unit\n- [x] a\n",
+        ),
+    ] {
+        let path = code.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    (s, code, store)
+}
+
+fn failure(r: &Value) -> &Value {
+    assert_eq!(r["result"]["isError"], true, "{r}");
+    &r["result"]["structuredContent"]["error"]
+}
+
+fn plan_revision(c: &mut Client) -> String {
+    let status = c.call("spec_feature", json!({"op":"status","feature":"alpha"}));
+    data(&status)["features"][0]["source"][0]["revision"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn branches(schema: &Value) -> &Vec<Value> {
+    schema["oneOf"].as_array().unwrap()
+}
+
+fn branch_of<'a>(schema: &'a Value, op: &str) -> &'a Value {
+    branches(schema)
+        .iter()
+        .find(|b| b["properties"]["op"]["const"] == op)
+        .unwrap_or_else(|| panic!("no {op} branch in {schema}"))
+}
+
+fn required(branch: &Value) -> Vec<&str> {
+    let mut out: Vec<&str> = branch["required"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+#[test]
+fn tool_list_has_spec_strategy_and_the_op_schema_for_spec_feature() {
+    let (_s, code, store) = fixture();
+    for modern in [false, true] {
+        let mut c = Client::new(&code, &store, modern, &[]);
+        let listed = c.rpc("tools/list", json!({}));
+        let tools = listed["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 29);
+        let find = |name: &str| {
+            tools
+                .iter()
+                .find(|t| t["name"] == name)
+                .unwrap_or_else(|| panic!("no tool {name}"))
+        };
+        for (name, expected) in [
+            (
+                "spec_strategy",
+                vec![
+                    ("read", vec!["op", "path"]),
+                    ("write", vec!["content", "expected_revision", "op", "path"]),
+                    ("check", vec!["op"]),
+                ],
+            ),
+            (
+                "spec_feature",
+                vec![
+                    ("status", vec!["op"]),
+                    ("read", vec!["feature", "op", "path"]),
+                    (
+                        "write",
+                        vec!["content", "expected_revision", "feature", "op", "path"],
+                    ),
+                    (
+                        "task",
+                        vec!["done", "expected_revision", "feature", "id", "op"],
+                    ),
+                    ("check", vec!["feature", "op"]),
+                    (
+                        "close",
+                        vec!["confirm", "expected_revision", "feature", "op"],
+                    ),
+                ],
+            ),
+        ] {
+            let schema = &find(name)["inputSchema"];
+            assert_eq!(schema["type"], "object");
+            assert_eq!(schema["additionalProperties"], false);
+            for (op, fields) in expected {
+                let branch = branch_of(schema, op);
+                assert_eq!(branch["additionalProperties"], false, "{name} {op}");
+                assert_eq!(required(branch), fields, "{name} {op}");
+                for context in ["project", "checkout", "branch"] {
+                    assert!(
+                        branch["properties"].get(context).is_some(),
+                        "{name} {op} lacks {context}"
+                    );
+                }
+            }
+        }
+        let feature = &find("spec_feature")["inputSchema"];
+        assert_eq!(branches(feature).len(), 7, "six ops and the legacy form");
+        let legacy = branches(feature)
+            .iter()
+            .find(|b| b["properties"].get("op").is_none())
+            .expect("legacy branch without op");
+        assert_eq!(required(legacy), ["feature"]);
+        let task = branch_of(feature, "task");
+        assert_eq!(task["properties"]["step"]["type"], "integer");
+        assert_eq!(task["properties"]["step"]["minimum"], 1);
+        assert_eq!(task["properties"]["done"]["type"], "boolean");
+        assert_eq!(
+            branches(&find("spec_strategy")["inputSchema"]).len(),
+            3,
+            "three strategy ops"
+        );
+        assert_eq!(
+            find("spec_plan")["inputSchema"]["required"],
+            json!(["feature"])
+        );
+        for name in ["spec_strategy", "spec_feature"] {
+            assert_eq!(find(name)["outputSchema"]["type"], "object");
+        }
+        c.close();
+    }
+}
+
+const SCHEMA_REFUSAL: &str = "arguments do not match the tool schema";
+
+fn assert_schema_refusal(r: &Value) {
+    let error = failure(r);
+    assert_eq!(error["code"], "invalid_arguments", "{r}");
+    assert_eq!(error["message"], SCHEMA_REFUSAL, "{r}");
+}
+
+#[test]
+fn rejects_a_call_missing_a_required_field_for_every_op() {
+    let (_s, code, store) = feature_repo();
+    let mut c = Client::new(&code, &store, false, &[]);
+    for (tool, args) in [
+        ("spec_strategy", json!({"op":"read"})),
+        (
+            "spec_strategy",
+            json!({"op":"write","path":"spec/product.md","content":"x"}),
+        ),
+        ("spec_feature", json!({"op":"read","feature":"alpha"})),
+        (
+            "spec_feature",
+            json!({"op":"write","feature":"alpha","path":ALPHA_PATH,"expected_revision":"x"}),
+        ),
+        (
+            "spec_feature",
+            json!({"op":"task","feature":"alpha","id":"Task 1","expected_revision":"x"}),
+        ),
+        ("spec_feature", json!({"op":"check"})),
+        (
+            "spec_feature",
+            json!({"op":"close","feature":"alpha","expected_revision":"x"}),
+        ),
+        ("spec_feature", json!({})),
+    ] {
+        assert_schema_refusal(&c.call(tool, args));
+    }
+    c.close();
+}
+
+#[test]
+fn rejects_a_call_with_an_extra_field_for_every_op() {
+    let (_s, code, store) = feature_repo();
+    let mut c = Client::new(&code, &store, false, &[]);
+    for (tool, args) in [
+        (
+            "spec_strategy",
+            json!({"op":"read","path":"spec/product.md","extra":1}),
+        ),
+        ("spec_strategy", json!({"op":"check","feature":"alpha"})),
+        ("spec_feature", json!({"op":"status","path":"x"})),
+        (
+            "spec_feature",
+            json!({"op":"read","feature":"alpha","path":ALPHA_PATH,"content":"x"}),
+        ),
+        (
+            "spec_feature",
+            json!({"op":"check","feature":"alpha","strict":true}),
+        ),
+        (
+            "spec_feature",
+            json!({"op":"close","feature":"alpha","confirm":true,"expected_revision":"x","done":true}),
+        ),
+        ("spec_feature", json!({"feature":"alpha","extra":true})),
+    ] {
+        assert_schema_refusal(&c.call(tool, args));
+    }
+    c.close();
+}
+
+#[test]
+fn rejects_an_unknown_op() {
+    let (_s, code, store) = feature_repo();
+    let mut c = Client::new(&code, &store, false, &[]);
+    for (tool, args) in [
+        ("spec_feature", json!({"op":"promote","feature":"alpha"})),
+        ("spec_feature", json!({"op":"","feature":"alpha"})),
+        ("spec_feature", json!({"op":7,"feature":"alpha"})),
+        ("spec_strategy", json!({"op":"close"})),
+        ("spec_strategy", json!({"op":"status"})),
+        ("spec_strategy", json!({})),
+    ] {
+        assert_schema_refusal(&c.call(tool, args));
+    }
+    c.close();
+}
+
+#[test]
+fn rejects_step_zero_and_other_bad_task_arguments() {
+    let (_s, code, store) = feature_repo();
+    let mut c = Client::new(&code, &store, false, &[]);
+    let task = |step: Value, done: Value| json!({"op":"task","feature":"alpha","id":"Task 1","step":step,"done":done,"expected_revision":"x"});
+    for args in [
+        task(json!(0), json!(true)),
+        task(json!(-1), json!(true)),
+        task(json!("1"), json!(true)),
+        task(json!(1), json!("true")),
+    ] {
+        assert_schema_refusal(&c.call("spec_feature", args));
+    }
+    // Control: the same call with step 1 passes the schema and fails deeper (stale revision).
+    let deeper = c.call("spec_feature", task(json!(1), json!(true)));
+    assert_eq!(failure(&deeper)["code"], "revision_changed");
+    c.close();
+}
+
+#[test]
+fn legacy_spec_feature_without_op_is_status() {
+    let (_s, code, store) = feature_repo();
+    let mut c = Client::new(&code, &store, false, &[]);
+    let legacy = c.call("spec_feature", json!({"feature":"alpha"}));
+    let explicit = c.call("spec_feature", json!({"op":"status","feature":"alpha"}));
+    assert_eq!(data(&legacy), data(&explicit));
+    assert_eq!(data(&legacy)["features"][0]["feature"], "alpha");
+    assert_eq!(data(&legacy)["rows"][0]["id"], "Task 1");
+    let listed = c.call("spec_feature", json!({"op":"status"}));
+    assert_eq!(data(&listed)["features"][0]["feature"], "alpha");
+    assert!(data(&listed).get("rows").is_none());
+    c.close();
+}
+
+#[test]
+fn spec_task_style_call_ticks_one_step_end_to_end() {
+    let (_s, code, store) = feature_repo();
+    let mut c = Client::new(&code, &store, true, &[]);
+    let revision = plan_revision(&mut c);
+    let ticked = c.call(
+        "spec_feature",
+        json!({"op":"task","feature":"alpha","id":"Task 1","step":2,"done":true,"expected_revision":revision}),
+    );
+    assert_eq!(data(&ticked)["status"], "done");
+    assert_eq!(data(&ticked)["id"], "Task 1");
+    let on_disk =
+        std::fs::read_to_string(code.join("docs/superpowers/plans/2026-01-15-alpha.md")).unwrap();
+    assert_eq!(on_disk, ALPHA_PLAN.replace("- [ ] two", "- [x] two"));
+    assert_eq!(
+        data(&ticked)["revision"],
+        vibe_core::markers::hash_bytes(on_disk.as_bytes())
+    );
+    let read = c.call(
+        "spec_feature",
+        json!({"op":"read","feature":"alpha","path":ALPHA_PATH}),
+    );
+    assert_eq!(data(&read)["content"], on_disk);
+    assert_eq!(data(&read)["revision"], data(&ticked)["revision"]);
+    let stale = c.call(
+        "spec_feature",
+        json!({"op":"task","feature":"alpha","id":"Task 1","step":2,"done":false,"expected_revision":revision}),
+    );
+    assert_eq!(failure(&stale)["code"], "revision_changed");
+    c.close();
+}
+
+#[test]
+fn every_new_op_returns_a_result_inside_its_output_schema() {
+    let (_s, code, store) = feature_repo();
+    let mut c = Client::new(&code, &store, false, &[]);
+    let revision = plan_revision(&mut c);
+    data(&c.call("spec_feature", json!({"op":"status"})));
+    data(&c.call(
+        "spec_feature",
+        json!({"op":"read","feature":"alpha","path":ALPHA_PATH}),
+    ));
+    data(&c.call(
+        "spec_feature",
+        json!({"op":"write","feature":"alpha","path":ALPHA_PATH,"content":ALPHA_PLAN,"expected_revision":revision}),
+    ));
+    let checked = c.call("spec_feature", json!({"op":"check","feature":"beta"}));
+    assert!(data(&checked)["strategy"]["drift"].is_object(), "{checked}");
+    data(&c.call("spec_strategy", json!({"op":"check"})));
+    let read = c.call(
+        "spec_strategy",
+        json!({"op":"read","path":"spec/product.md"}),
+    );
+    let product = data(&read)["revision"].clone();
+    data(&c.call(
+        "spec_strategy",
+        json!({"op":"write","path":"spec/product.md","content":"# Product 2\n","expected_revision":product}),
+    ));
+    assert_eq!(
+        std::fs::read_to_string(code.join("docs/spec/product.md")).unwrap(),
+        "# Product 2\n"
+    );
+    c.close();
+}
+
+#[test]
+fn typed_error_codes_pass_through_the_mcp_envelope_verbatim() {
+    // No spec root at all.
+    let (_s, bare, store) = fixture();
+    git(&bare, &["init", "-b", "main"]);
+    let mut c = Client::new(&bare, &store, false, &[]);
+    for (tool, args) in [
+        (
+            "spec_strategy",
+            json!({"op":"read","path":"spec/product.md"}),
+        ),
+        ("spec_feature", json!({"op":"status"})),
+    ] {
+        assert_eq!(failure(&c.call(tool, args))["code"], "no_spec_root");
+    }
+    c.close();
+    let (_s, code, store) = feature_repo();
+    let mut c = Client::new(&code, &store, false, &[]);
+    let read = c.call(
+        "spec_strategy",
+        json!({"op":"read","path":"spec/product.md"}),
+    );
+    let revision = data(&read)["revision"].clone();
+    let collision = c.call(
+        "spec_strategy",
+        json!({"op":"write","path":"spec/Product.md","content":"# x\n","expected_revision":revision}),
+    );
+    assert_eq!(failure(&collision)["code"], "path_case_collision");
+    let stale = c.call(
+        "spec_strategy",
+        json!({"op":"write","path":"spec/product.md","content":"# x\n","expected_revision":"stale"}),
+    );
+    assert_eq!(failure(&stale)["code"], "revision_changed");
+    let miss = c.call("spec_feature", json!({"op":"status","feature":"nope"}));
+    assert_eq!(failure(&miss)["code"], "feature_not_found");
+    let unconfirmed = c.call(
+        "spec_feature",
+        json!({"op":"close","feature":"alpha","confirm":false,"expected_revision":"x"}),
+    );
+    assert_eq!(failure(&unconfirmed)["code"], "confirm_required");
+    assert_eq!(
+        std::fs::read_to_string(code.join("docs/spec/product.md")).unwrap(),
+        "# Product\n"
+    );
+    c.close();
+}
+
+#[test]
+fn a_write_over_the_8_mib_document_bound_is_refused_and_the_file_is_unchanged() {
+    let (_s, code, store) = feature_repo();
+    let mut c = Client::new(&code, &store, false, &[]);
+    let revision = plan_revision(&mut c);
+    let product = data(&c.call(
+        "spec_strategy",
+        json!({"op":"read","path":"spec/product.md"}),
+    ))["revision"]
+        .clone();
+    let big = "x".repeat(8 * 1024 * 1024);
+    for (id, tool, args) in [
+        (
+            900,
+            "spec_feature",
+            json!({"op":"write","feature":"alpha","path":ALPHA_PATH,"content":big,"expected_revision":revision}),
+        ),
+        (
+            901,
+            "spec_strategy",
+            json!({"op":"write","path":"spec/product.md","content":big,"expected_revision":product}),
+        ),
+    ] {
+        c.send(json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":tool,"arguments":args}}));
+    }
+    // Neither oversized request is applied; the server keeps framing and answers the next call.
+    assert_eq!(
+        data(&c.call(
+            "spec_strategy",
+            json!({"op":"read","path":"spec/product.md"})
+        ))["content"],
+        "# Product\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(code.join("docs/superpowers/plans/2026-01-15-alpha.md")).unwrap(),
+        ALPHA_PLAN
+    );
+    assert_eq!(
+        std::fs::read_to_string(code.join("docs/spec/product.md")).unwrap(),
+        "# Product\n"
+    );
+    assert_eq!(plan_revision(&mut c), revision);
+    c.close();
 }

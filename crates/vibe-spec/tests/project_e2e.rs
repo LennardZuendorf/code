@@ -458,7 +458,7 @@ fn assert_queries(client: &mut Client, selector: Value) {
     let mut arguments = selector.clone();
     arguments["feature"] = json!("checkout");
     assert_eq!(
-        client.call("spec_feature", arguments.clone())["layer"],
+        client.call("spec_feature", arguments.clone())["features"][0]["layer"],
         "superpowers"
     );
     let plan = client.call("spec_plan", arguments);
