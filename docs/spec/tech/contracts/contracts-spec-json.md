@@ -16,7 +16,7 @@ Nine queries, each `--json`, each exit 0 with a JSON object on success.
 | `root` | absolute spec root + how it was found (`source`) |
 | `lessons-for --tag <state>` | lessons tagged for the given flow state |
 | `plan --feature <f>` | that feature's plan rows |
-| `feature <f>` | that feature's product/tech/plan summary |
+| `feature status <f>` | that feature's layer, docs, task rows, source revisions and digest (replaces the positional `feature <f>`) |
 | `validate` | layout, strictness, examined count, error and warning counts, `checks` (`{id, level}`) and `findings` (`{check, severity, file?, message}`) |
 | `trace` | unit and citation counts, `history` (`all\|since\|none`), `uncited` units, `orphans` |
 | `check-drift` | drift findings and counts |
