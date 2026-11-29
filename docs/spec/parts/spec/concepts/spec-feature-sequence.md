@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-11-12
+updated: 2026-11-29
 ---
 
 # Spec feature sequence
@@ -30,7 +30,7 @@ records the durable contract. End-to-end acceptance lives in
 `crates/vibe-spec/tests/project_e2e.rs` plus the central-only executable smoke
 in the vibe integration tests; source presence is not a passing receipt.
 
-Approval includes sole `vibe -> vibe-spec`, the reviewed spec MCP dependency
+Approval includes central `vibe -> vibe-spec` (`vibe -> vibe-flow` joined with the installer release), the reviewed spec MCP dependency
 closure and a spec-only C1/F22 exception. General C1–C6, Flow, Instruct and
 F21/F22 remain unchanged. This repository keeps `docs/spec/` canonical.
 The root [branch-work row](../../../plan.md#branch-work) records completion;

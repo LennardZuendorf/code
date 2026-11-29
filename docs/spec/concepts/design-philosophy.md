@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-11-12
+updated: 2026-11-29
 ---
 
 # Design Philosophy
@@ -16,7 +16,7 @@ updated: 2026-11-12
    bundle of them.)
 4. **Shared primitives, owned behavior.** `vibe-core` holds tool-neutral root
    resolution, atomic writes, marker grammar and hook-input parsing. The sole
-   tool-crate edge is central `vibe -> vibe-spec`; core stays spec-free.
+   tool-crate edges are central `vibe -> vibe-spec` and `vibe -> vibe-flow`; core stays spec-free.
 5. **Contracts couple independent tools.** Cross-tool traffic uses versioned
    files under `.vibe/` and optional peer execution. Central spec embedding is
    the narrow approved import exception, not a general peer-import policy.
