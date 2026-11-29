@@ -43,6 +43,11 @@ impl Env {
             .filter(|v| !v.is_empty())
     }
 
+    /// Every captured variable as `(key, value)`, in key order; empty values included.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.vars.iter().map(|(k, v)| (k.as_str(), v.as_str()))
+    }
+
     /// Reports whether Windows rules apply.
     pub fn is_windows(&self) -> bool {
         self.windows

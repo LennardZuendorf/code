@@ -144,7 +144,10 @@ fn flow(env: &Env, cwd: &Path, root: &str, args: &[&str]) -> Result<(), String> 
 }
 
 /// The text `brief.md` holds or will hold. A differing brief is refused.
-fn resolve_brief(layout: &Layout, brief: Option<&str>) -> Result<Option<String>, String> {
+pub(super) fn resolve_brief(
+    layout: &Layout,
+    brief: Option<&str>,
+) -> Result<Option<String>, String> {
     let path = layout.brief();
     let existing = read_regular(&path)?;
     let given = brief.map(str::trim_end).filter(|b| !b.is_empty());

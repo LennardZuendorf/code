@@ -6,3 +6,4 @@ pub mod instructions;
 pub mod layout;
 pub mod lessons;
 pub mod registry;
+pub mod start;

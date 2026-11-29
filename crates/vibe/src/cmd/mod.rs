@@ -7,4 +7,5 @@ pub mod install;
 pub mod spec;
 pub mod status;
 pub mod sync;
+pub mod task;
 pub mod uninstall;

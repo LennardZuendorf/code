@@ -69,11 +69,60 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Task workspaces: one folder with a worktree per repository.
+    Task {
+        #[command(subcommand)]
+        action: TaskAction,
+    },
     /// The flow tool.
     Flow {
         /// Arguments passed to the flow tool.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum TaskAction {
+    /// Create a task workspace, or complete or extend an existing one.
+    Start {
+        /// The workspace id: lowercase letters, digits and '-'.
+        id: String,
+        /// A registered repository (project name or id); repeatable, the first is primary.
+        #[arg(long)]
+        repo: Vec<String>,
+        /// The ref each new worktree branch is cut from.
+        #[arg(long, value_name = "BASE")]
+        from: Option<String>,
+        /// The branch every repository uses; defaults to `task/<id>`.
+        #[arg(long, value_name = "BRANCH")]
+        branch: Option<String>,
+        /// The task brief.
+        #[arg(long, conflicts_with = "brief_file")]
+        brief: Option<String>,
+        /// Read the task brief from a file.
+        #[arg(long, value_name = "FILE")]
+        brief_file: Option<PathBuf>,
+    },
+    /// List task workspaces.
+    List,
+    /// Show task workspace status.
+    Status {
+        /// The workspace id.
+        id: Option<String>,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a task workspace.
+    Remove {
+        /// The workspace id.
+        id: String,
+    },
+    /// Rescue uncommitted spec files, then remove a task workspace.
+    Archive {
+        /// The workspace id.
+        id: String,
     },
 }
 
@@ -289,6 +338,32 @@ fn main() -> ExitCode {
             let args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
             code(cmd::spec::spec(&args))
         }
+        Command::Task { action } => code(cmd::task::task(
+            match action {
+                TaskAction::Start {
+                    id,
+                    repo,
+                    from,
+                    branch,
+                    brief,
+                    brief_file,
+                } => cmd::task::TaskCommand::Start(cmd::task::StartArgs {
+                    id,
+                    repos: repo,
+                    from,
+                    branch,
+                    brief,
+                    brief_file,
+                }),
+                // Filled in by the lifecycle tasks; each stub is removed as its verb lands.
+                TaskAction::List => cmd::task::TaskCommand::NotYet,
+                TaskAction::Status { .. } => cmd::task::TaskCommand::NotYet,
+                TaskAction::Remove { .. } => cmd::task::TaskCommand::NotYet,
+                TaskAction::Archive { .. } => cmd::task::TaskCommand::NotYet,
+            },
+            &mut io::stdout(),
+            &mut io::stderr(),
+        )),
         Command::Flow { args } => {
             let args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
             code(cmd::flow::flow(&args, &mut io::stdout(), &mut io::stderr()))
