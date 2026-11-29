@@ -3,7 +3,7 @@ type: tech
 applies:
   - "crates/vibe/**"
   - "vibe/**"
-updated: 2026-11-12
+updated: 2026-11-29
 ---
 
 # The vibe binary
@@ -21,9 +21,21 @@ needs no peer or Node; `VIBE_SPEC_BIN` is deprecated and ignored. Compatibility
 `vibe-spec` remains available for installed skills/hooks. Central source delivery
 does not change release/installer distribution.
 
-The front door owns SessionStart projection only, one entry per harness merged
-by `vibe install` (D48). It registers no plugin hook. Spec, flow and instruct
+`vibe install` wires six hosts (claude, codex, droid, opencode, hermes, omp) at global
+or local scope, and the hooks run through `vibe hook <event> --host <id>`
+([installer](../../areas/installer.md), D48 amended). Spec, flow and instruct
 retain their own hook ownership (D25).
+
+## Known guard gaps
+
+`vibe doctor` names these; none is faked away.
+
+- Shell writes are warn-only; the guard blocks edit tools.
+- Codex and Droid patch-tool coverage rests on an unverified payload field and fails open.
+- Codex hooks need one-time trust in `/hooks`.
+- OpenCode has no Stop that can force a continue.
+- Hermes Stop (`pre_verify`) fires only after edits, and the hook cwd may differ.
+- Hermes and OpenCode show guard warnings only through the relay.
 
 ## Planned C1–C6 surface
 
