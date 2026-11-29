@@ -8,9 +8,11 @@ updated: 2026-11-29
 
 # The vibe binary
 
-`crates/vibe`, bin `vibe`, embeds the shared `vibe-spec` library. This sole
-approved tool-crate dependency does not permit other peer imports or spec
-vocabulary in `vibe-core`.
+`crates/vibe`, bin `vibe`, embeds the shared `vibe-spec` library. Today this is
+the sole tool-crate edge, enforced by the workspace graph test, and spec
+vocabulary stays out of `vibe-core`. [D52](../../decisions/d52-one-product-four-concerns.md)
+makes embedding the other concerns the intended direction; that needs the graph
+test amended in the same change.
 
 ## Implemented source surface
 
@@ -37,5 +39,6 @@ C1–C6 remain NOT STARTED. Approved spec-projects-mcp is a spec-only C1/F22
 carve-out; it does not deliver general dispatch, Spaces or the task lifecycle.
 See [Projects and MCP](../spec/spec-projects-mcp.md),
 [task lifecycle](cli-worktree.md) and [global spec space](cli-space.md).
-Independent tool installation/release trains remain; making the installer
-default to central `vibe` remains release/install work.
+Independent tool installation and release trains are current behavior that
+[D52](../../decisions/d52-one-product-four-concerns.md) retires; moving the
+installer to the central `vibe` is release/install work.

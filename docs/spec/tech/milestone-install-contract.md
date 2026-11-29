@@ -1,7 +1,7 @@
 ---
 type: tech
 applies: ["install.sh", "crates/vibe/**"]
-updated: 2026-11-21
+updated: 2026-11-29
 ---
 
 # One-command installer and host adapter contract
@@ -32,7 +32,7 @@ host components. A host adapter owns host-specific files and capability checks.
 [#113](https://github.com/LennardZuendorf/vibe/issues/113) chooses the reference
 host, publication method and verified artifact format. Host issues own native
 support profiles. [Remote config discovery](https://github.com/LennardZuendorf/vibe/issues/118)
-does not gate installation. Independent release-train changes require a separate
-decision.
+does not gate installation. Release mechanics follow
+[D52](../decisions/d52-one-product-four-concerns.md).
 
 [Milestones](../concepts/product-milestones.md) · [Product requirements](../concepts/milestone-cli-installation.md)

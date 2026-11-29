@@ -28,7 +28,7 @@ in [plan.md](plan.md) and the [product milestones](concepts/product-milestones.m
 
 - [Design Philosophy](concepts/design-philosophy.md) — ten architecture principles
 - [Architecture Overview](concepts/architecture-overview.md) — the component graph
-- [Cross-Tool Contracts](concepts/cross-tool-contracts.md) — four versioned contracts
+- [Contracts](concepts/cross-tool-contracts.md) — four versioned contracts
 - [Engine Module Boundaries](concepts/engine-module-boundaries.md) — the core crate and its limits
 - [Risks & Mitigations](concepts/risks-and-mitigations.md) — risk table
 

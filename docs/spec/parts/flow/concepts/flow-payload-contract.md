@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-11-12
+updated: 2026-11-29
 ---
 
 # Flow payload contract
@@ -51,7 +51,7 @@ decide` enforces — so prose and enforcer cannot disagree. The ordered fragment
 is `.vibe/run/agents-md/20-flow.md`. A second `render agents-md --write`
 produces byte-identical output; `--check` exits 1 on drift.
 
-## The spec peer is optional
+## Spec context is optional
 
 `orders`, `doctrine` and `doctor` are parity-checked against the frozen JS
 oracles. With no `vibe-spec` binary or no spec root the payload edge carries

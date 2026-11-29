@@ -34,7 +34,7 @@ Flow SHALL hold the two human gates. Ship readiness SHALL depend on trusted chec
 - **THEN** Flow withholds ship readiness until the new candidate has its own evidence and applicable approval
 
 ### Requirement: MS-FLOW-04 — Review independently and headlessly
-Flow SHALL run an independent review of each candidate through a fresh, read-only reviewer process that the Flow writer spawns. Ship readiness SHALL require a current review receipt for the exact candidate. A reviewer SHALL NOT write the receipt or approve its own findings.
+Flow SHALL run an independent review of each candidate through a fresh, read-only reviewer process that the Flow writer spawns. Ship readiness SHALL require a current review receipt for the exact candidate. A reviewer SHALL NOT write the receipt or approve its own findings. A human MAY waive a blocking finding explicitly at the ship gate, and the waiver SHALL be recorded.
 
 #### Scenario: The reviewer reports a blocking finding
 - **GIVEN** a candidate passed its checks and a headless reviewer reports a blocking finding

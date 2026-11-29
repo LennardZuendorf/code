@@ -3,10 +3,10 @@ type: area
 code:
   - "spec"
   - "crates/vibe-spec"
-updated: 2026-11-12
+updated: 2026-11-29
 ---
 
-# The spec tool
+# The Memory concern (spec)
 
 Back to [spec](../spec.md).
 
@@ -35,7 +35,7 @@ Release distribution and installer delivery remain separate.
 
 ## Feature boundaries
 
-| Tool | Owns | Does not own | Reads from peers | Writes for peers |
+| Concern | Owns | Does not own | Reads from | Writes for |
 |---|---|---|---|---|
 | spec | Spec tree, templates, validate/drift/promote/scan/trace, OpenSpec interchange, 2 agents, its own hooks | Cursor, injection, block composition | Nothing | `--json` answers (`root`, `lessons-for`, `plan`, `feature`); its AGENTS.md block |
 

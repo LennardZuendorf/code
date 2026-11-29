@@ -5,7 +5,7 @@ applies:
 updated: 2026-11-29
 ---
 
-# Cross-Tool Contracts — Tech
+# Contracts — Tech
 
 [tech.md](../tech.md)
 
