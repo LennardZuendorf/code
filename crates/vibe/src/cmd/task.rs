@@ -8,6 +8,7 @@ use vibe_core::exit;
 
 use crate::paths::Paths;
 use crate::workspace::start::{self, StartRequest};
+use crate::workspace::status;
 
 /// The arguments of `vibe task start`.
 pub struct StartArgs {
@@ -29,6 +30,18 @@ pub struct StartArgs {
 pub enum TaskCommand {
     /// Create or extend a workspace.
     Start(StartArgs),
+    /// Show every workspace, one row each.
+    List {
+        /// Print JSON.
+        json: bool,
+    },
+    /// Show one workspace (or all) with per-repository detail.
+    Status {
+        /// The workspace id; every workspace when absent.
+        id: Option<String>,
+        /// Print JSON.
+        json: bool,
+    },
     /// A verb a later task implements.
     NotYet,
 }
@@ -37,6 +50,8 @@ pub enum TaskCommand {
 pub fn task(command: TaskCommand, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     match command {
         TaskCommand::Start(args) => start(args, out, err),
+        TaskCommand::List { json } => report(None, json, false, out, err),
+        TaskCommand::Status { id, json } => report(id.as_deref(), json, true, out, err),
         TaskCommand::NotYet => {
             let _ = writeln!(err, "vibe: not yet implemented");
             exit::USAGE
@@ -82,4 +97,36 @@ fn start(args: StartArgs, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         brief,
     };
     start::run(&env, &paths, &cwd, req, out, err)
+}
+
+/// `vibe task list` and `vibe task status`: print the rows; exit 1 when any row has a problem.
+fn report(
+    id: Option<&str>,
+    json: bool,
+    detail: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    let env = Env::from_process();
+    let rows = Paths::from_env(&env)
+        .map_err(|e| e.to_string())
+        .and_then(|paths| status::collect(&env, &paths, id));
+    let rows = match rows {
+        Ok(rows) => rows,
+        Err(e) => {
+            let _ = writeln!(err, "vibe: {e}");
+            return exit::FINDINGS;
+        }
+    };
+    let text = if json {
+        status::render_json(&rows)
+    } else {
+        status::render_table(&rows, detail)
+    };
+    let _ = out.write_all(text.as_bytes());
+    if status::has_problems(&rows) {
+        exit::FINDINGS
+    } else {
+        exit::OK
+    }
 }

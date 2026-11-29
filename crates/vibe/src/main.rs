@@ -105,7 +105,11 @@ enum TaskAction {
         brief_file: Option<PathBuf>,
     },
     /// List task workspaces.
-    List,
+    List {
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Show task workspace status.
     Status {
         /// The workspace id.
@@ -356,8 +360,8 @@ fn main() -> ExitCode {
                     brief_file,
                 }),
                 // Filled in by the lifecycle tasks; each stub is removed as its verb lands.
-                TaskAction::List => cmd::task::TaskCommand::NotYet,
-                TaskAction::Status { .. } => cmd::task::TaskCommand::NotYet,
+                TaskAction::List { json } => cmd::task::TaskCommand::List { json },
+                TaskAction::Status { id, json } => cmd::task::TaskCommand::Status { id, json },
                 TaskAction::Remove { .. } => cmd::task::TaskCommand::NotYet,
                 TaskAction::Archive { .. } => cmd::task::TaskCommand::NotYet,
             },
