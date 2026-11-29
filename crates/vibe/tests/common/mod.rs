@@ -1,6 +1,7 @@
 //! Shared fixtures for the vibe integration tests. Defined once; later tasks only read them.
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
 pub mod git;
+pub mod ws;
 
 use std::fs;
 use std::io;

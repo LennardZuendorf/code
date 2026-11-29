@@ -359,11 +359,10 @@ fn main() -> ExitCode {
                     brief,
                     brief_file,
                 }),
-                // Filled in by the lifecycle tasks; each stub is removed as its verb lands.
                 TaskAction::List { json } => cmd::task::TaskCommand::List { json },
                 TaskAction::Status { id, json } => cmd::task::TaskCommand::Status { id, json },
-                TaskAction::Remove { .. } => cmd::task::TaskCommand::NotYet,
-                TaskAction::Archive { .. } => cmd::task::TaskCommand::NotYet,
+                TaskAction::Remove { id } => cmd::task::TaskCommand::Remove { id },
+                TaskAction::Archive { id } => cmd::task::TaskCommand::Archive { id },
             },
             &mut io::stdout(),
             &mut io::stderr(),

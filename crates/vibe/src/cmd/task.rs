@@ -9,6 +9,7 @@ use vibe_core::exit;
 use crate::paths::Paths;
 use crate::workspace::start::{self, StartRequest};
 use crate::workspace::status;
+use crate::workspace::{archive, remove};
 
 /// The arguments of `vibe task start`.
 pub struct StartArgs {
@@ -42,8 +43,16 @@ pub enum TaskCommand {
         /// Print JSON.
         json: bool,
     },
-    /// A verb a later task implements.
-    NotYet,
+    /// Remove a workspace.
+    Remove {
+        /// The workspace id.
+        id: String,
+    },
+    /// Rescue uncommitted spec files, then remove a workspace.
+    Archive {
+        /// The workspace id.
+        id: String,
+    },
 }
 
 /// Runs a task verb; returns the exit code.
@@ -52,10 +61,8 @@ pub fn task(command: TaskCommand, out: &mut dyn Write, err: &mut dyn Write) -> u
         TaskCommand::Start(args) => start(args, out, err),
         TaskCommand::List { json } => report(None, json, false, out, err),
         TaskCommand::Status { id, json } => report(id.as_deref(), json, true, out, err),
-        TaskCommand::NotYet => {
-            let _ = writeln!(err, "vibe: not yet implemented");
-            exit::USAGE
-        }
+        TaskCommand::Remove { id } => lifecycle(&id, false, out, err),
+        TaskCommand::Archive { id } => lifecycle(&id, true, out, err),
     }
 }
 
@@ -128,5 +135,22 @@ fn report(
         exit::FINDINGS
     } else {
         exit::OK
+    }
+}
+
+/// `vibe task remove` and `vibe task archive`: both need the store and nothing else.
+fn lifecycle(id: &str, archiving: bool, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    let env = Env::from_process();
+    let paths = match Paths::from_env(&env) {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = writeln!(err, "vibe: {e}");
+            return exit::FINDINGS;
+        }
+    };
+    if archiving {
+        archive::run(&env, &paths, id, out, err)
+    } else {
+        remove::run(&env, &paths, id, out, err)
     }
 }

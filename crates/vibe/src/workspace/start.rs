@@ -121,7 +121,7 @@ pub fn run(
     }
 }
 
-fn one_line(msg: &str) -> String {
+pub(super) fn one_line(msg: &str) -> String {
     msg.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -211,7 +211,7 @@ fn start(env: &Env, paths: &Paths, cwd: &Path, req: &StartRequest) -> Result<Vec
 }
 
 /// Takes the per-workspace lock, waiting for a concurrent start to finish.
-fn lock_workspace(paths: &Paths, id: &str) -> Result<Lock, String> {
+pub(super) fn lock_workspace(paths: &Paths, id: &str) -> Result<Lock, String> {
     let path = paths.store.join(format!("workspace-{id}.lock"));
     for _ in 0..LOCK_TRIES {
         match Lock::acquire(&path, STALE).map_err(|e| e.to_string())? {
