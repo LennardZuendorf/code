@@ -10,3 +10,4 @@ pub mod plan;
 pub mod state;
 pub mod store;
 pub mod translate;
+pub mod workspace;
