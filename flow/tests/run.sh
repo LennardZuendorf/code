@@ -397,8 +397,18 @@ while IFS= read -r st; do
 done < <(jq -r '.states | keys[]' "$MACHINE")
 avg_bytes=$((total_bytes / order_count))
 assert_eq "skills-v2" "all orders blocks stay within 400 bytes" "$over_budget" ""
-assert_eq "skills-v2" "average orders block stays within 250 bytes" "$([[ "$avg_bytes" -le 250 ]] && echo ok)" "ok"
+assert_eq "skills-v2" "average orders block stays within 280 bytes" "$([[ "$avg_bytes" -le 280 ]] && echo ok)" "ok"
 assert_eq "skills-v2" "confirm appears only in gate orders" "$bad_gate" ""
+
+missing_accept=""; has_rubric=""
+while IFS= read -r st; do
+  [[ -z "$st" || "$st" == "idle" ]] && continue
+  blk="$(bash "$SCRIPTS/orders.sh" "$st")"
+  [[ "$blk" == *"accept:"* ]] || missing_accept="$missing_accept $st"
+  [[ "$blk" != *"Never write"* ]] || has_rubric="$has_rubric $st"
+done < <(jq -r '.states | keys[]' "$MACHINE")
+assert_eq "conductor/2.1" "every non-idle order carries an accept clause" "$missing_accept" ""
+assert_eq "conductor/2.1" "no order block carries the conduct rubric" "$has_rubric" ""
 
 # Every imperative target is a legal successor in the state machine.
 bad_target=""
