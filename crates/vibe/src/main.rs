@@ -118,12 +118,12 @@ enum TaskAction {
         #[arg(long)]
         json: bool,
     },
-    /// Remove a task workspace.
+    /// Remove a task workspace; refuses mid-flow, names unsaved files first.
     Remove {
         /// The workspace id.
         id: String,
     },
-    /// Rescue uncommitted spec files, then remove a task workspace.
+    /// Move uncommitted spec files into the main checkout, then remove.
     Archive {
         /// The workspace id.
         id: String,
