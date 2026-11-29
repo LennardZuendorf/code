@@ -21,7 +21,7 @@ const TIER_RE = /\((haiku|sonnet|opus)\b/;
 const EVIDENCE_RE = /(\.vibe\/run\/flow\/evidence\/[^\s)]+\.md)/;
 const WALK_LIMIT = 5000;
 
-function interpolate(text, feature) {
+export function interpolate(text, feature) {
   return feature ? text.split('<feature>').join(feature) : text;
 }
 
