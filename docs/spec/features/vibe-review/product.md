@@ -19,7 +19,7 @@ updated: 2026-11-29
 
 | | |
 |---|---|
-| **Owns** | The `vibe review` command; its run store under `.vibe/run/flow/reviews/`; the finding and report contract; the severity rubric and review settings; the derived review evidence for the verify states |
+| **Owns** | The `vibe review` command; its run store under `.vibe/run/flow/reviews/`; the finding and report contract; the severity rubric and review settings; the derived review evidence for the verify states; the Stop gate's reading of review-bound evidence |
 | **Does not own** | Flow transitions and the two human gates (Flow writer); trusted verification receipts (#101); dispatch of implementation agents and the reference-host choice (#106); routing findings to fix or plan (verify orders); host installation (`vibe config`) |
 | **Deferred** | Reviewers running build or test commands; an automatic fix loop; a visual check; a GitHub status; a review-complete event in the inject payload; OpenClaw and Hermes until they enter the host matrix |
 
@@ -227,6 +227,34 @@ The system SHALL present ticket, spec, comment and commit-message text to agents
 - **When** the review runs
 - **Then** the text reaches the agents only as quoted data and no finding is dropped because of it
 
+### Requirement: Review-bound evidence at the Stop gate (R15)
+
+In a verify state, when the evidence for the active feature carries a review binding, the Stop gate SHALL read its verdict and MUST block ending the turn unless the verdict is `passed` and the binding matches a closed review run with the same verdict and candidate. Evidence without a review binding SHALL keep today's rule: it exists and is newer than every changed path. The gate MUST NOT block a second time in the same stop cycle, and MUST fall back to today's rule when the run store cannot be read.
+
+#### Scenario: Findings remain
+
+- **Given** a verify state whose evidence is bound to a run with verdict `gaps_found`
+- **When** the agent tries to end its turn
+- **Then** the turn is blocked once, naming the verdict and run, and the next stop in the same cycle passes
+
+#### Scenario: Forged passed verdict
+
+- **Given** evidence that claims `passed` and names a run that does not exist or whose result says otherwise
+- **When** the agent tries to end its turn
+- **Then** the turn is blocked and the block names the mismatch
+
+#### Scenario: Hand-written evidence
+
+- **Given** evidence with no review binding that is newer than every changed path
+- **When** the agent tries to end its turn
+- **Then** the gate behaves as it does today and does not block
+
+#### Scenario: Run store unreadable
+
+- **Given** bound evidence and a run store that cannot be read
+- **When** the agent tries to end its turn
+- **Then** the gate applies today's rule and does not block on the binding
+
 ---
 
 ## Outputs
@@ -243,6 +271,7 @@ The system SHALL present ticket, spec, comment and commit-message text to agents
 
 ## Open Questions
 
-1. **Required host capabilities** — which capabilities a host must enforce, and how each supported host proves them when only one host is installable in CI. Recommendation: pin the set and per-host evidence in tech.md.
-2. **Advisory risk level** — whether the report also carries a per-run risk level, as the source review design does. Recommendation: defer; it blocks nothing.
-3. **No approved requirements** — whether S-1 skips or refuses when the feature has no resolvable requirements. Recommendation: skip with a reason only when settings allow it, otherwise `could_not_run`.
+1. **Unbound evidence** — hand-written evidence without a binding still passes the gate, so a verdict can be forged by omitting the binding. Recommendation: keep today's rule now and add an opt-in setting that requires a binding.
+2. **Required host capabilities** — which capabilities a host must enforce, and how each supported host proves them when only one host is installable in CI. Recommendation: pin the set and per-host evidence in tech.md.
+3. **Advisory risk level** — whether the report also carries a per-run risk level, as the source review design does. Recommendation: defer; it blocks nothing.
+4. **No approved requirements** — whether S-1 skips or refuses when the feature has no resolvable requirements. Recommendation: skip with a reason only when settings allow it, otherwise `could_not_run`.
