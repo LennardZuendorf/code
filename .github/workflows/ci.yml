@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 jobs:
-  # A markdown-only PR cannot break Rust or bash 3.2, yet the macOS and Windows
+  # A markdown-only PR cannot break Rust or bash 3.2, yet the macOS and Linux
   # legs cost up to ~2 h of runner time each — #122 changed two .md files and
   # still queued six Rust legs. Classify the diff once, then let those two
   # families skip when nothing executable changed. `push` to main always runs
@@ -250,15 +250,15 @@ jobs:
         uses: EmbarkStudios/cargo-deny-action@v2
 
   rust-test:
-    # F4: unit + integration tests on 3 OS × stable + MSRV. RUSTUP_TOOLCHAIN
+    # F4: unit + integration tests on 2 OS × stable + MSRV. RUSTUP_TOOLCHAIN
     # overrides rust-toolchain.toml so the stable leg really runs stable.
     # Tests that spawn bash or compare the corpus byte-for-byte are
-    # cfg(unix); Windows runs the rest.
+    # cfg(unix). Windows is not a target (macOS and Linux only).
     name: rust — test (${{ matrix.os }}, ${{ matrix.toolchain }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest]
         toolchain: [stable, '1.88']
     needs: [changes]
     if: always() && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true')
