@@ -561,12 +561,10 @@ fn topic_of(name: &str) -> Option<&str> {
     })
 }
 
-/// `^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`.
+/// `^[a-z0-9]([a-z0-9-]*[a-z0-9])?$` — the same rule the feature queries use
+/// (`text::slug`), so a name is a slug or it is not, wherever it is read.
 fn topic_ok(t: &[u8]) -> bool {
-    let edge = |c: &u8| c.is_ascii_lowercase() || c.is_ascii_digit();
-    t.first().is_some_and(edge)
-        && t.last().is_some_and(edge)
-        && t.iter().all(|c| edge(c) || *c == b'-')
+    crate::text::slug(t)
 }
 
 /// "Validate entrypoint children exist" for one entrypoint.

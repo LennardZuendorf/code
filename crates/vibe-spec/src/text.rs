@@ -386,6 +386,16 @@ pub fn walk_all(dir: &Path) -> std::io::Result<(Vec<String>, Vec<String>)> {
     Ok((files, links))
 }
 
+/// `^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`: the one slug rule shared by the feature
+/// queries and `validate`'s topic names. A trailing hyphen is not a slug, so
+/// `auth-` and `auth` can never be two identities for one artifact.
+pub(crate) fn slug(name: &[u8]) -> bool {
+    let edge = |c: &u8| c.is_ascii_lowercase() || c.is_ascii_digit();
+    name.first().is_some_and(edge)
+        && name.last().is_some_and(edge)
+        && name.iter().all(|c| edge(c) || *c == b'-')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -504,5 +514,17 @@ mod tests {
         std::os::unix::fs::symlink(dir.join("real.md"), dir.join("file-link.md")).unwrap();
         std::os::unix::fs::symlink(&dir, dir.join("dir-link")).unwrap();
         assert_eq!(walk_files(&dir).unwrap(), ["real.md"]);
+    }
+
+    #[test]
+    fn slug_refuses_a_leading_or_trailing_hyphen() {
+        for ok in ["a", "7", "auth", "auth-2", "csv-export", "a--b", "x1"] {
+            assert!(slug(ok.as_bytes()), "{ok} is a slug");
+        }
+        for bad in [
+            "", "-", "auth-", "-auth", "Auth", "a_b", "a b", "auth-2-", "a/b", "auth--",
+        ] {
+            assert!(!slug(bad.as_bytes()), "{bad:?} is not a slug");
+        }
     }
 }
