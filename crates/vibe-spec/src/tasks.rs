@@ -334,6 +334,28 @@ mod tests {
     }
 
     #[test]
+    fn ticks_an_indented_box() {
+        let text = "### Task 1: One\n  - [ ] x\n";
+        let out = tick_task(text, "Task 1", Some(1), true).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "### Task 1: One\n  - [x] x\n"
+        );
+    }
+
+    #[test]
+    fn ticks_a_plan_without_a_trailing_newline() {
+        let text = "### Task 1: One\n- [ ] a\n- [ ] b";
+        let out = tick_task(text, "Task 1", Some(2), true).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "### Task 1: One\n- [ ] a\n- [x] b"
+        );
+        let out = tick_task("### Task 1: One\n- [ ] a", "Task 1", Some(1), true).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "### Task 1: One\n- [x] a");
+    }
+
+    #[test]
     fn matches_the_plan_readers() {
         let text = "## H\n### Task 1: A\n  - [x] a\n```\n- [ ] no\n```\n- [ ] b\n#### sub\n- [ ] c\n### Task 2\n### Task x\n- [x] z\n### Task 3: C\n- [X] d\n";
         let want = crate::query::task_rows(text.as_bytes());

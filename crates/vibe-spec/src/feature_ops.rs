@@ -1,15 +1,15 @@
-//! The `spec_feature` op set over the typed API: `status` today, the other
-//! ops as their tasks land. Every op resolves one feature name through
+//! The `spec_feature` op set over the typed API: `status` and `task` today,
+//! the other ops as their tasks land. Every op resolves one feature name through
 //! `query::feature_data` (`Lookup` refusals and miss), so the CLI, MCP and
 //! typed callers cannot disagree on routing.
 use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
-use crate::documents::Files;
+use crate::documents::{self, Files};
 use crate::query::{self, FALLBACK_DOCS};
 use crate::root::FeatureLayer;
-use crate::tasks::{Form, tasks};
+use crate::tasks::{Form, TickError, tasks, tick};
 use crate::text::is_date;
 use crate::{ContextSelector, SpecApi, SpecContext, SpecError, SpecResponse, StorageMode};
 
@@ -53,6 +53,15 @@ pub struct FeatureOpRequest {
     pub op: FeatureOp,
 }
 
+/// The arguments of one `task` op.
+struct TaskCall {
+    feature: String,
+    id: String,
+    step: Option<usize>,
+    done: bool,
+    expected_revision: String,
+}
+
 /// One resolved feature: its status entry and its task rows.
 struct Resolved {
     entry: Value,
@@ -63,6 +72,22 @@ impl SpecApi {
     pub(crate) fn feature_op(&self, request: FeatureOpRequest) -> Result<SpecResponse, SpecError> {
         match request.op {
             FeatureOp::Status { feature } => self.feature_status(&request.selector, feature),
+            FeatureOp::Task {
+                feature,
+                id,
+                step,
+                done,
+                expected_revision,
+            } => self.feature_task(
+                &request.selector,
+                &TaskCall {
+                    feature,
+                    id,
+                    step,
+                    done,
+                    expected_revision,
+                },
+            ),
             _ => Err(SpecError::new(
                 "unsupported_op",
                 "this feature op is not available yet",
@@ -101,6 +126,127 @@ impl SpecApi {
             }
             Ok(data)
         })
+    }
+
+    /// Flip one box of one task of the bound plan. The plan is looked up,
+    /// checked against the caller's per-file revision and ticked under the
+    /// transaction lock, so a hand edit between `status` and `task` is
+    /// refused (`revision_changed`, the document layer's stale code) and the
+    /// file is never touched.
+    fn feature_task(
+        &self,
+        selector: &ContextSelector,
+        call: &TaskCall,
+    ) -> Result<SpecResponse, SpecError> {
+        let token = self.resolve_context(selector)?.revision_token;
+        let mut done_fields = None;
+        let response = crate::transaction::apply_reported_planned(
+            self,
+            selector,
+            &token,
+            &[],
+            |context| {
+                let files = documents::collect(context)?;
+                let layer = self.feature_layer(context, selector)?;
+                let project = self.project_dir(context, selector)?;
+                let located = locate(&files, &call.feature, layer, project.as_deref())?;
+                let path = located.plan.clone().ok_or_else(|| {
+                    SpecError::new(
+                        "task_not_found",
+                        format!("{} has no plan to hold tasks", call.feature),
+                    )
+                })?;
+                let text = files.get(&path).map_or(&[][..], Vec::as_slice);
+                let form = if path.starts_with("superpowers/") {
+                    Form::Task
+                } else if query::table_rows(text).is_empty() {
+                    Form::Unit
+                } else {
+                    return Err(SpecError::new(
+                        "task_form_unsupported",
+                        format!(
+                            "{path} tracks units in a | Unit | Status | table; edit the status cell with write"
+                        ),
+                    ));
+                };
+                if vibe_core::markers::hash_bytes(text) != call.expected_revision {
+                    return Err(SpecError::new(
+                        "revision_changed",
+                        format!(
+                            "{path} changed since it was read; read a fresh revision before retrying"
+                        ),
+                    ));
+                }
+                let new = tick(text, form, &call.feature, &call.id, call.step, call.done)
+                    .map_err(|e| tick_error(&e, call))?;
+                let status = tasks(&new, form, &call.feature)
+                    .into_iter()
+                    .find(|t| t.id == call.id)
+                    .map_or("todo", |t| t.status);
+                let revision = vibe_core::markers::hash_bytes(&new);
+                let mut source = located.source;
+                for entry in &mut source {
+                    if entry.0 == path {
+                        entry.1.clone_from(&revision);
+                    }
+                }
+                done_fields = Some(json!({
+                    "feature": call.feature,
+                    "id": call.id,
+                    "step": call.step,
+                    "status": status,
+                    "revision": revision,
+                    "digest": digest(&source),
+                }));
+                Ok((
+                    vec![documents::Change {
+                        path,
+                        content: Some(new),
+                    }],
+                    crate::transaction::PlannedResponse::Receipt,
+                ))
+            },
+        )?;
+        let context = response
+            .context
+            .ok_or_else(|| SpecError::new("invalid_context", "task result has no context"))?;
+        let mut data = header(&context);
+        if let (Some(out), Some(Value::Object(fields))) = (data.as_object_mut(), done_fields) {
+            out.extend(fields);
+        }
+        Ok(SpecResponse {
+            context: Some(context),
+            data,
+        })
+    }
+}
+
+fn tick_error(e: &TickError, call: &TaskCall) -> SpecError {
+    let id = &call.id;
+    match e {
+        TickError::TaskNotFound => SpecError::new(
+            "task_not_found",
+            format!("no task `{id}` in the plan of {}", call.feature),
+        ),
+        TickError::TaskAmbiguous => SpecError::new(
+            "task_ambiguous",
+            format!("`{id}` heads more than one task in the plan; rename one by hand"),
+        ),
+        TickError::StepRequired => {
+            SpecError::new("step_required", format!("`{id}` has boxes; pass `step`"))
+        }
+        TickError::StepNotFound => SpecError::new(
+            "step_not_found",
+            format!("`{id}` has no box {}", call.step.unwrap_or(0)),
+        ),
+        TickError::AlreadySet => SpecError::new(
+            "already_set",
+            format!(
+                "box {} of `{id}` is already {}",
+                call.step.unwrap_or(0),
+                if call.done { "ticked" } else { "unticked" }
+            ),
+        ),
     }
 }
 
@@ -145,14 +291,22 @@ fn names(files: &Files) -> BTreeSet<String> {
     out
 }
 
+/// A feature as bound on disk: its layer, per-file revisions (sorted by
+/// path) and the logical path of its plan, if any.
+struct Located {
+    layer: Value,
+    source: Vec<(String, String)>,
+    plan: Option<String>,
+}
+
 /// Resolve `name` through `feature_data` (invalid name, ambiguity, openspec,
-/// layer and miss refusals) and read its plan.
-fn resolve(
+/// layer and miss refusals). `status` and `task` share this one lookup.
+fn locate(
     files: &Files,
     name: &str,
     layer: Option<FeatureLayer>,
     project: Option<&std::path::Path>,
-) -> Result<Resolved, SpecError> {
+) -> Result<Located, SpecError> {
     let found = query::feature_data(files, name, layer, project)?;
     let docs = found["docs"].as_array().map_or(&[][..], Vec::as_slice);
     let mut source: Vec<(String, String)> = docs
@@ -167,30 +321,54 @@ fn resolve(
     let plan = docs
         .iter()
         .find(|d| d["kind"] == "plan")
-        .and_then(|d| d["path"].as_str());
-    let rows = match plan.and_then(|p| files.get(p).map(|t| (p, t))) {
-        Some((path, text)) => plan_rows(path, text, name),
-        None => Vec::new(),
-    };
-    let done: usize = rows.iter().map(|r| r.1).sum();
-    let total: usize = rows.iter().map(|r| r.2).sum();
-    let digest = vibe_core::markers::hash_bytes(
+        .and_then(|d| d["path"].as_str())
+        .map(str::to_owned);
+    Ok(Located {
+        layer: found["layer"].clone(),
+        source,
+        plan,
+    })
+}
+
+/// Whole-feature digest: changes with any bound file, never gates a write.
+fn digest(source: &[(String, String)]) -> String {
+    vibe_core::markers::hash_bytes(
         source
             .iter()
             .map(|(p, r)| format!("{p}\0{r}"))
             .collect::<Vec<_>>()
             .join("\n")
             .as_bytes(),
-    );
+    )
+}
+
+/// Locate `name` and read its plan rows.
+fn resolve(
+    files: &Files,
+    name: &str,
+    layer: Option<FeatureLayer>,
+    project: Option<&std::path::Path>,
+) -> Result<Resolved, SpecError> {
+    let located = locate(files, name, layer, project)?;
+    let rows = match located
+        .plan
+        .as_deref()
+        .and_then(|p| files.get(p).map(|t| (p, t)))
+    {
+        Some((path, text)) => plan_rows(path, text, name),
+        None => Vec::new(),
+    };
+    let done: usize = rows.iter().map(|r| r.1).sum();
+    let total: usize = rows.iter().map(|r| r.2).sum();
     Ok(Resolved {
         entry: json!({
             "feature": name,
             "backend": "superpowers",
-            "layer": found["layer"],
-            "source": source.iter().map(|(p, r)| json!({"path": p, "revision": r})).collect::<Vec<_>>(),
+            "layer": located.layer,
+            "source": located.source.iter().map(|(p, r)| json!({"path": p, "revision": r})).collect::<Vec<_>>(),
             "done": done,
             "total": total,
-            "digest": digest,
+            "digest": digest(&located.source),
         }),
         rows: rows.into_iter().map(|r| r.0).collect(),
     })

@@ -506,6 +506,8 @@ pub(crate) fn close(rows: &mut [Row], counts: &mut Option<(usize, usize)>) {
 
 /// `### Task <n>[: <title>]` → (`Task <n>`, title).
 pub(crate) fn task_heading(line: &[u8]) -> Option<(String, Option<String>)> {
+    // A CRLF file leaves a `\r` on the line; an untitled heading must still match.
+    let line = line.strip_suffix(b"\r").unwrap_or(line);
     let rest = line.strip_prefix(b"### Task ")?;
     let n = rest.iter().take_while(|c| c.is_ascii_digit()).count();
     if n == 0 {
