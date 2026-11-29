@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-10-19
+updated: 2026-11-29
 ---
 
 # Instruct Contract
@@ -18,6 +18,6 @@ the `agents-md` channel. Channels are trigger-classed and budgeted:
 | `agents-md` | install, `write --check` | ≤80 lines |
 
 Per-turn total (level + edge + event) ≤20 lines. instruct reads provider
-payload files and manifests under `.vibe/`; it never learns a peer's tool
-name. Full contract, tiers, sources, and lints:
+payload files and manifests under `.vibe/`; it never learns a provider's
+internals. Full contract, tiers, sources, and lints:
 [tech-instruct.md](../../../tech/instruct.md).

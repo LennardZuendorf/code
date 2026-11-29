@@ -1,6 +1,6 @@
 ---
 type: hub
-updated: 2026-11-12
+updated: 2026-11-29
 ---
 
 # Part: flow
@@ -9,7 +9,7 @@ The state-machine workflow with real teeth: cursor, guard and stop hooks, ledger
 
 ## Areas
 
-- [The flow tool](areas/flow-tool.md) — what it owns, the feature row, the boundary row
+- [The Flow concern](areas/flow-tool.md) — what it owns, the feature row, the boundary row
 
 ## Flows
 

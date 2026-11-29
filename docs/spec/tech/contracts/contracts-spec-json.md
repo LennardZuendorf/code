@@ -3,7 +3,7 @@ type: tech
 applies:
   - "contracts/spec-json.schema.json"
   - "crates/vibe-spec/**"
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 
 # Spec JSON v1
@@ -25,7 +25,7 @@ Nine queries, each `--json`, each exit 0 with a JSON object on success.
 
 Exit 3 = no spec tree found at any point in the discovery order — the one
 query-specific exit code (see [the exit-code contract](contracts-exit-codes.md)). Degrade path:
-if `vibe-spec` is absent from PATH, a peer checks only that
+if `vibe-spec` is absent from PATH, a consumer checks only that
 `<specroot>/features/<f>/` exists, using its own copy of the discovery
 order, and falls back to a bare path pointer instead of the summarized
 answer — never a hard failure.

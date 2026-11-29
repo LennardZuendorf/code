@@ -1,12 +1,13 @@
 ---
 type: concept
-updated: 2026-10-24
+updated: 2026-11-29
 ---
 
-# Cross-Tool Contracts
+# Contracts
 
-Four versioned contracts under `contracts/`, additive within a major,
-tested byte-exact by every tool's CI:
+Four versioned contracts under `contracts/` bind persisted formats and the
+host boundary ([D52](../decisions/d52-one-product-four-concerns.md)). They are
+additive within a major and tested byte-exact in CI:
 
 - **Payload v1** — `.vibe/run/inject/<provider>.json`: `level`/`edge`/`events`
   fields plus `session` doctrine lines and `seq` for edge detection.

@@ -1,6 +1,6 @@
 ---
 type: hub
-updated: 2026-10-19
+updated: 2026-11-29
 ---
 
 # Part: instruct
@@ -9,7 +9,7 @@ Layered, budgeted instruction injection: tiers, blocks, channels, providers, syn
 
 ## Areas
 
-- [The instruct tool](areas/instruct-tool.md) — what it owns, the feature row, the boundary row
+- [The Steering concern (instruct)](areas/instruct-tool.md) — what it owns, the feature row, the boundary row
 
 ## Concepts
 
