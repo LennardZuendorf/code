@@ -53,6 +53,28 @@ pub struct FeatureOpRequest {
     pub op: FeatureOp,
 }
 
+/// One `spec_strategy` operation: the root spec (`spec/...`), never a feature artifact.
+#[derive(Clone, Debug)]
+pub enum StrategyOp {
+    Read {
+        path: String,
+    },
+    Write {
+        path: String,
+        content: String,
+        expected_revision: String,
+    },
+    Check {
+        strict: bool,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct StrategyOpRequest {
+    pub selector: ContextSelector,
+    pub op: StrategyOp,
+}
+
 /// The arguments of one `task` op.
 struct TaskCall {
     feature: String,
@@ -118,6 +140,101 @@ impl SpecApi {
                 "this feature op is not available yet",
             )),
         }
+    }
+
+    pub(crate) fn strategy_op(
+        &self,
+        request: StrategyOpRequest,
+    ) -> Result<SpecResponse, SpecError> {
+        match request.op {
+            StrategyOp::Read { path } => self.strategy_read(&request.selector, &path),
+            StrategyOp::Write {
+                path,
+                content,
+                expected_revision,
+            } => self.strategy_write(
+                &request.selector,
+                &WriteCall {
+                    feature: String::new(),
+                    path,
+                    content,
+                    expected_revision,
+                },
+            ),
+            StrategyOp::Check { strict } => self.strategy_check(&request.selector, strict),
+        }
+    }
+
+    /// Read one root-spec document with its per-file revision.
+    fn strategy_read(
+        &self,
+        selector: &ContextSelector,
+        path: &str,
+    ) -> Result<SpecResponse, SpecError> {
+        ensure_strategy(path)?;
+        self.read_domain(selector, |context, files| {
+            documents::path(context, path)?;
+            let bytes = files
+                .get(path)
+                .ok_or_else(|| SpecError::new("document_not_found", "document does not exist"))?;
+            let content = std::str::from_utf8(bytes).map_err(|_| {
+                SpecError::new("invalid_document", "document is not UTF-8 Markdown")
+            })?;
+            let mut data = header(context);
+            if let Some(out) = data.as_object_mut() {
+                out.insert("path".into(), json!(path));
+                out.insert("content".into(), json!(content));
+                out.insert(
+                    "revision".into(),
+                    json!(vibe_core::markers::hash_bytes(bytes)),
+                );
+            }
+            Ok(data)
+        })
+    }
+
+    /// Replace (or create) one root-spec document. The caller's per-file
+    /// revision is compared with the file's hash under the transaction lock
+    /// (a missing file has the hash of the empty file). A refusal leaves every
+    /// byte of the one resolved store untouched.
+    fn strategy_write(
+        &self,
+        selector: &ContextSelector,
+        call: &WriteCall,
+    ) -> Result<SpecResponse, SpecError> {
+        ensure_strategy(&call.path)?;
+        self.guarded_write(selector, call, |_, _| Ok(()))
+    }
+
+    /// `validate` (spec only) and `drift` over the one resolved store.
+    fn strategy_check(
+        &self,
+        selector: &ContextSelector,
+        strict: bool,
+    ) -> Result<SpecResponse, SpecError> {
+        self.read_domain(selector, |context, _| {
+            let validation = crate::validate::context_result(
+                &self.runtime,
+                context,
+                crate::ValidationScope::SpecOnly,
+                strict,
+            )?
+            .value();
+            let drift = crate::drift::data(
+                context,
+                &crate::DriftRequest {
+                    selector: selector.clone(),
+                    scope: crate::ValidationScope::SpecOnly,
+                    pre_merge: false,
+                },
+            )?;
+            let mut data = header(context);
+            if let Some(out) = data.as_object_mut() {
+                out.insert("validation".into(), validation);
+                out.insert("drift".into(), drift);
+            }
+            Ok(data)
+        })
     }
 
     fn feature_status(
@@ -196,16 +313,30 @@ impl SpecApi {
         selector: &ContextSelector,
         call: &WriteCall,
     ) -> Result<SpecResponse, SpecError> {
+        self.guarded_write(selector, call, |context, files| {
+            let layer = self.feature_layer(context, selector)?;
+            let project = self.project_dir(context, selector)?;
+            locate(files, &call.feature, layer, project.as_deref())?;
+            ensure_bound(files, &call.feature, &call.path)
+                .map_err(|e| bound_elsewhere(e, files, call))
+        })
+    }
+
+    /// One whole-file replace under the transaction lock. `check` runs on the
+    /// locked snapshot before any byte is planned; then the caller's per-file
+    /// revision must equal the file's hash (`revision_changed` otherwise).
+    fn guarded_write(
+        &self,
+        selector: &ContextSelector,
+        call: &WriteCall,
+        check: impl FnOnce(&SpecContext, &Files) -> Result<(), SpecError>,
+    ) -> Result<SpecResponse, SpecError> {
         let token = self.resolve_context(selector)?.revision_token;
         let mut written = None;
         let response =
             crate::transaction::apply_reported_planned(self, selector, &token, &[], |context| {
                 let files = documents::collect(context)?;
-                let layer = self.feature_layer(context, selector)?;
-                let project = self.project_dir(context, selector)?;
-                locate(&files, &call.feature, layer, project.as_deref())?;
-                ensure_bound(&files, &call.feature, &call.path)
-                    .map_err(|e| bound_elsewhere(e, &files, call))?;
+                check(context, &files)?;
                 let current = files.get(&call.path).map_or(&[][..], Vec::as_slice);
                 if vibe_core::markers::hash_bytes(current) != call.expected_revision {
                     return Err(SpecError::new(
@@ -217,11 +348,14 @@ impl SpecApi {
                     ));
                 }
                 let content = call.content.clone().into_bytes();
-                written = Some(json!({
-                    "feature": call.feature,
+                let mut fields = json!({
                     "path": call.path,
                     "revision": vibe_core::markers::hash_bytes(&content),
-                }));
+                });
+                if !call.feature.is_empty() {
+                    fields["feature"] = json!(call.feature);
+                }
+                written = Some(fields);
                 Ok((
                     vec![documents::Change {
                         path: call.path.clone(),
@@ -334,6 +468,18 @@ impl SpecApi {
             data,
         })
     }
+}
+
+/// A strategy path is a logical `spec/...` path; the superpowers tree and any
+/// other spelling belong to the feature ops or are not documents at all.
+fn ensure_strategy(path: &str) -> Result<(), SpecError> {
+    if path.starts_with("spec/") {
+        return Ok(());
+    }
+    Err(SpecError::new(
+        "path_not_strategy",
+        format!("{path} is not a strategy path; strategy paths are logical `spec/...` paths"),
+    ))
 }
 
 /// `path` must be one of the feature's bound files, else `path_not_bound`.

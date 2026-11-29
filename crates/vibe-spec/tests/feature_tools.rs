@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use vibe_spec::{
     ContextSelector, FeatureOp, FeatureOpRequest, Runtime, SpecApi, SpecError, SpecRequest,
+    StrategyOp, StrategyOpRequest, WriteDocumentRequest,
 };
 
 const PLAN: &str = "docs/superpowers/plans/2026-01-15-alpha.md";
@@ -772,4 +773,474 @@ fn write_that_leaves_two_backends_holding_one_name_is_refused_before_any_byte_is
 /// The plan's hash without going through `status` (which refuses an ambiguous name).
 fn plan_revision_raw(p: &Path) -> String {
     vibe_core::markers::hash_bytes(&std::fs::read(p.join(PLAN)).unwrap())
+}
+
+// ── strategy ops and store auto-resolution (spec-strategy-feature-tools/6) ───
+
+fn strategy_op(api: &SpecApi, op: StrategyOp) -> Result<Value, SpecError> {
+    api.execute(SpecRequest::StrategyOp(StrategyOpRequest {
+        selector: ContextSelector::default(),
+        op,
+    }))
+    .map(|r| r.data)
+}
+
+fn strategy_read(api: &SpecApi, path: &str) -> Result<Value, SpecError> {
+    strategy_op(api, StrategyOp::Read { path: path.into() })
+}
+
+fn strategy_write(
+    api: &SpecApi,
+    path: &str,
+    content: &str,
+    revision: &str,
+) -> Result<Value, SpecError> {
+    strategy_op(
+        api,
+        StrategyOp::Write {
+            path: path.into(),
+            content: content.into(),
+            expected_revision: revision.into(),
+        },
+    )
+}
+
+/// The revision of a file that does not exist yet.
+fn absent() -> String {
+    vibe_core::markers::hash_bytes(b"")
+}
+
+/// A code repo (no `docs/spec`) registered as a global-first project.
+fn global_fixture(name: &str) -> (vibe_core::testscratch::Scratch, std::path::PathBuf, SpecApi) {
+    let owner = common::project(name);
+    let code = owner.join("code");
+    std::fs::create_dir(&code).unwrap();
+    let date = "2026-01-01T00:00:00Z";
+    common::git(&code, date, &["init", "-b", "main"]);
+    common::git(&code, date, &["commit", "--allow-empty", "-m", "initial"]);
+    let rt = runtime(&code, &owner.join("store"));
+    let argv: Vec<std::ffi::OsString> = ["vibe-spec", "project", "init", "--mode", "global-first"]
+        .into_iter()
+        .map(Into::into)
+        .collect();
+    let init = vibe_spec::run_cli(&argv, &rt, &mut std::io::Cursor::new(Vec::new()));
+    assert_eq!(init.exit, 0, "{}", String::from_utf8_lossy(&init.stderr));
+    (owner, code, SpecApi::new(rt).unwrap())
+}
+
+/// Every file under `dir` with its bytes, for byte-identity checks.
+fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else {
+                let rel = path
+                    .strip_prefix(root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                out.insert(rel, std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(dir, dir, &mut out);
+    out
+}
+
+#[test]
+fn strategy_read_and_write_roundtrip_in_a_repo() {
+    let p = project("ft-strategy-roundtrip");
+    let api = api(&p);
+    let read = strategy_read(&api, "spec/product.md").unwrap();
+    assert_eq!(read["v"], 1);
+    assert_eq!(read["store"], "repo");
+    assert_eq!(read["anchor"], p.join("docs/spec").to_str().unwrap());
+    assert!(read["branch"].is_null() || read["branch"].is_string());
+    assert_eq!(read["path"], "spec/product.md");
+    assert_eq!(read["content"], "# Product\n");
+    let revision = read["revision"].as_str().unwrap().to_owned();
+    assert_eq!(revision, vibe_core::markers::hash_bytes(b"# Product\n"));
+    let written = strategy_write(
+        &api,
+        "spec/product.md",
+        "# Product\n\nDirection.\n",
+        &revision,
+    )
+    .unwrap();
+    assert_eq!(written["store"], "repo");
+    assert_eq!(written["path"], "spec/product.md");
+    assert_eq!(
+        written["revision"],
+        vibe_core::markers::hash_bytes(b"# Product\n\nDirection.\n")
+    );
+    assert_eq!(
+        std::fs::read(p.join("docs/spec/product.md")).unwrap(),
+        b"# Product\n\nDirection.\n"
+    );
+    let again = strategy_read(&api, "spec/product.md").unwrap();
+    assert_eq!(again["revision"], written["revision"]);
+    // The stale revision is refused and the file keeps the new bytes.
+    let err = strategy_write(&api, "spec/product.md", "# Lost\n", &revision).unwrap_err();
+    assert_eq!(err.code, "revision_changed");
+    assert_eq!(
+        std::fs::read(p.join("docs/spec/product.md")).unwrap(),
+        b"# Product\n\nDirection.\n"
+    );
+    // A missing file reads as `document_not_found` and creates with the empty revision.
+    assert_eq!(
+        strategy_read(&api, "spec/design.md").unwrap_err().code,
+        "document_not_found"
+    );
+    let created = strategy_write(&api, "spec/design.md", "# Design\n", &absent()).unwrap();
+    assert_eq!(created["path"], "spec/design.md");
+    assert_eq!(
+        std::fs::read(p.join("docs/spec/design.md")).unwrap(),
+        b"# Design\n"
+    );
+}
+
+#[test]
+fn strategy_refuses_a_feature_path() {
+    let p = project("ft-strategy-feature-path");
+    let api = api(&p);
+    let revision = plan_revision_raw(&p);
+    for path in [
+        ALPHA_LOGICAL,
+        "superpowers/specs/2026-01-15-alpha-design.md",
+        PLAN,
+        "docs/spec/product.md",
+        "product.md",
+        "specs/product.md",
+    ] {
+        assert_eq!(
+            strategy_read(&api, path).unwrap_err().code,
+            "path_not_strategy",
+            "read {path}"
+        );
+        assert_eq!(
+            strategy_write(&api, path, "# x\n", &revision)
+                .unwrap_err()
+                .code,
+            "path_not_strategy",
+            "write {path}"
+        );
+    }
+    assert_eq!(std::fs::read(p.join(PLAN)).unwrap(), ALPHA_PLAN.as_bytes());
+    // A shape the document layer refuses stays refused under `spec/`.
+    assert_eq!(
+        strategy_read(&api, "spec/../superpowers/x.md")
+            .unwrap_err()
+            .code,
+        "invalid_document"
+    );
+}
+
+#[test]
+fn strategy_check_reports_validation_and_drift() {
+    let p = project("ft-strategy-check");
+    let api = api(&p);
+    let data = strategy_op(&api, StrategyOp::Check { strict: false }).unwrap();
+    assert_eq!(data["v"], 1);
+    assert_eq!(data["store"], "repo");
+    assert_eq!(data["anchor"], p.join("docs/spec").to_str().unwrap());
+    assert!(data["validation"].is_object(), "{data}");
+    assert!(data["validation"]["errors"].is_array() || data["validation"]["errors"].is_number());
+    assert_eq!(data["drift"]["v"], 1);
+    assert_eq!(data["drift"]["root"], "spec");
+    assert!(data["drift"]["findings"].is_array());
+    // SpecOnly: code checks are reported as skipped, never run.
+    assert_eq!(
+        data["drift"]["diagnostics"][0]["code"],
+        "code_checks_skipped"
+    );
+    let strict = strategy_op(&api, StrategyOp::Check { strict: true }).unwrap();
+    assert_eq!(strict["validation"]["strict"], true, "{strict}");
+    assert_eq!(data["validation"]["strict"], false, "{data}");
+    // `check` writes nothing.
+    assert_eq!(std::fs::read(p.join(PLAN)).unwrap(), ALPHA_PLAN.as_bytes());
+}
+
+#[test]
+fn without_a_repo_spec_a_matching_global_project_is_used_and_says_global() {
+    let (owner, code, api) = global_fixture("ft-strategy-global");
+    assert!(!code.join("docs/spec").exists());
+    // `project init` seeded the hub; edit it through the strategy op.
+    let seeded = strategy_read(&api, "spec/product.md").unwrap();
+    assert_eq!(seeded["store"], "global");
+    let created = strategy_write(
+        &api,
+        "spec/product.md",
+        "# Global product\n",
+        seeded["revision"].as_str().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(created["store"], "global");
+    assert!(
+        created["branch"].as_str().unwrap().ends_with("main"),
+        "{created}"
+    );
+    let anchor = created["anchor"].as_str().unwrap().to_owned();
+    assert!(
+        Path::new(&anchor).starts_with(owner.join("store")),
+        "anchor {anchor} is not in the global store"
+    );
+    let read = strategy_read(&api, "spec/product.md").unwrap();
+    assert_eq!(read["store"], "global");
+    assert_eq!(read["anchor"], anchor);
+    assert_eq!(read["content"], "# Global product\n");
+    assert_eq!(read["revision"], created["revision"]);
+    // The repo never grew a spec of its own.
+    assert!(!code.join("docs").exists(), "{:?}", tree(&code).keys());
+    let check = strategy_op(&api, StrategyOp::Check { strict: false }).unwrap();
+    assert_eq!(check["store"], "global");
+    // The feature ops land in the same store.
+    let listed = api
+        .execute(SpecRequest::FeatureOp(FeatureOpRequest {
+            selector: ContextSelector::default(),
+            op: FeatureOp::Status { feature: None },
+        }))
+        .unwrap()
+        .data;
+    assert_eq!(listed["store"], "global");
+    assert_eq!(listed["anchor"], anchor);
+}
+
+#[test]
+fn without_either_store_it_is_no_spec_root() {
+    let p = common::project("ft-strategy-no-root");
+    let api = api(&p);
+    assert_eq!(
+        strategy_read(&api, "spec/product.md").unwrap_err().code,
+        "no_spec_root"
+    );
+    assert_eq!(
+        strategy_write(&api, "spec/product.md", "# x\n", &absent())
+            .unwrap_err()
+            .code,
+        "no_spec_root"
+    );
+    assert_eq!(
+        strategy_op(&api, StrategyOp::Check { strict: false })
+            .unwrap_err()
+            .code,
+        "no_spec_root"
+    );
+    let status = api
+        .execute(SpecRequest::FeatureOp(FeatureOpRequest {
+            selector: ContextSelector::default(),
+            op: FeatureOp::Status { feature: None },
+        }))
+        .unwrap_err();
+    assert_eq!(status.code, "no_spec_root");
+    // Never a guess: nothing was created.
+    assert!(!p.join("docs").exists());
+}
+
+#[test]
+fn a_refused_write_never_falls_through_to_the_other_store() {
+    // Repo store: a repo with `docs/spec/` beside a registered global project
+    // for another code repo. A stale write to the repo is refused and the
+    // global store stays byte-identical.
+    let (owner, _code, _global_api) = global_fixture("ft-strategy-fallthrough");
+    let repo = owner.join("repo");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    common::write(&repo, "docs/spec/product.md", "# Repo product\n");
+    let store = owner.join("store");
+    let global_before = tree(&store);
+    assert!(!global_before.is_empty());
+    let repo_api = SpecApi::new(runtime(&repo, &store)).unwrap();
+    let read = strategy_read(&repo_api, "spec/product.md").unwrap();
+    assert_eq!(read["store"], "repo");
+    let err = strategy_write(&repo_api, "spec/product.md", "# Lost\n", &absent()).unwrap_err();
+    assert_eq!(err.code, "revision_changed");
+    assert_eq!(tree(&store), global_before);
+    assert_eq!(
+        std::fs::read(repo.join("docs/spec/product.md")).unwrap(),
+        b"# Repo product\n"
+    );
+
+    // Global store: the project mode outranks a `docs/spec/` the code repo also
+    // holds, and a refused write there leaves that repo spec byte-identical.
+    let (owner, code, api) = global_fixture("ft-strategy-fallthrough-global");
+    common::write(&code, "docs/spec/product.md", "# Repo product\n");
+    let repo_before = tree(&code.join("docs"));
+    let seeded = strategy_read(&api, "spec/product.md").unwrap();
+    assert_eq!(seeded["store"], "global");
+    assert_ne!(
+        seeded["content"], "# Repo product\n",
+        "the repo spec is not consulted"
+    );
+    let seeded_revision = seeded["revision"].as_str().unwrap().to_owned();
+    let created = strategy_write(&api, "spec/product.md", "# Global\n", &seeded_revision).unwrap();
+    assert_eq!(created["store"], "global");
+    let global_before = tree(&owner.join("store"));
+    let err = strategy_write(&api, "spec/product.md", "# Lost\n", &seeded_revision).unwrap_err();
+    assert_eq!(err.code, "revision_changed");
+    assert_eq!(tree(&owner.join("store")), global_before);
+    assert_eq!(tree(&code.join("docs")), repo_before);
+}
+
+#[test]
+fn legacy_read_and_write_resolve_the_same_store() {
+    let legacy_read = |api: &SpecApi, path: &str| {
+        api.execute(SpecRequest::ReadDocument {
+            selector: ContextSelector::default(),
+            path: path.into(),
+        })
+    };
+    let legacy_write = |api: &SpecApi, path: &str, content: &str, revision: String| {
+        api.execute(SpecRequest::WriteDocument(WriteDocumentRequest {
+            selector: ContextSelector::default(),
+            path: path.into(),
+            content: content.into(),
+            expected_revision: revision,
+        }))
+    };
+
+    // Repo-first.
+    let p = project("ft-legacy-same-store-repo");
+    let api_repo = api(&p);
+    let seen = strategy_read(&api_repo, "spec/product.md").unwrap();
+    let legacy = legacy_read(&api_repo, "spec/product.md").unwrap();
+    assert_eq!(legacy.data["content"], seen["content"]);
+    assert_eq!(legacy.data["revision"], seen["revision"]);
+    assert_eq!(
+        legacy.context.as_ref().unwrap().spec_root.to_str().unwrap(),
+        seen["anchor"].as_str().unwrap()
+    );
+    let token = api_repo
+        .resolve_context(&ContextSelector::default())
+        .unwrap()
+        .revision_token;
+    legacy_write(&api_repo, "spec/tech.md", "# Tech\n", token).unwrap();
+    assert_eq!(
+        strategy_read(&api_repo, "spec/tech.md").unwrap()["content"],
+        "# Tech\n"
+    );
+    assert_eq!(
+        std::fs::read(p.join("docs/spec/tech.md")).unwrap(),
+        b"# Tech\n"
+    );
+
+    // Global-first: the legacy ops and the strategy ops share one store.
+    let (owner, code, api_global) = global_fixture("ft-legacy-same-store-global");
+    let token = api_global
+        .resolve_context(&ContextSelector::default())
+        .unwrap()
+        .revision_token;
+    let wrote = legacy_write(&api_global, "spec/tech.md", "# Global tech\n", token).unwrap();
+    let context = wrote.context.unwrap();
+    assert_eq!(context.mode, vibe_spec::StorageMode::GlobalFirst);
+    let seen = strategy_read(&api_global, "spec/tech.md").unwrap();
+    assert_eq!(seen["store"], "global");
+    assert_eq!(seen["content"], "# Global tech\n");
+    assert_eq!(
+        context.spec_root.to_str().unwrap(),
+        seen["anchor"].as_str().unwrap()
+    );
+    assert!(context.spec_root.starts_with(owner.join("store")));
+    let legacy = legacy_read(&api_global, "spec/tech.md").unwrap();
+    assert_eq!(legacy.data["revision"], seen["revision"]);
+    assert!(!code.join("docs").exists());
+
+    // Neither store: the legacy ops fail the same way the new ops do.
+    let bare = common::project("ft-legacy-same-store-none");
+    let api_none = api(&bare);
+    assert_eq!(
+        legacy_read(&api_none, "spec/product.md").unwrap_err().code,
+        "no_spec_root"
+    );
+    assert_eq!(
+        legacy_write(&api_none, "spec/product.md", "# x\n", "0".into())
+            .unwrap_err()
+            .code,
+        "no_spec_root"
+    );
+}
+
+#[test]
+fn status_in_a_global_store_says_global() {
+    let (owner, _code, api) = global_fixture("ft-status-global");
+    let token = api
+        .resolve_context(&ContextSelector::default())
+        .unwrap()
+        .revision_token;
+    api.execute(SpecRequest::WriteDocument(WriteDocumentRequest {
+        selector: ContextSelector::default(),
+        path: ALPHA_LOGICAL.into(),
+        content: ALPHA_PLAN.into(),
+        expected_revision: token,
+    }))
+    .unwrap();
+    let data = api
+        .execute(SpecRequest::FeatureOp(FeatureOpRequest {
+            selector: ContextSelector::default(),
+            op: FeatureOp::Status { feature: None },
+        }))
+        .unwrap()
+        .data;
+    assert_eq!(data["store"], "global");
+    assert!(
+        Path::new(data["anchor"].as_str().unwrap()).starts_with(owner.join("store")),
+        "{data}"
+    );
+    assert!(data["branch"].as_str().unwrap().ends_with("main"), "{data}");
+    let alpha = entry(&data, "alpha");
+    assert_eq!(alpha["layer"], "superpowers");
+    assert_eq!(
+        (alpha["done"].as_u64(), alpha["total"].as_u64()),
+        (Some(1), Some(2))
+    );
+}
+
+#[test]
+fn a_forced_layer_lists_a_name_of_the_other_layer_as_layer_empty() {
+    let p = project("ft-status-forced-layer");
+    common::write(&p, ".vibe/spec.json", "{\"featureLayer\": \"vibe\"}\n");
+    let data = status(&p, None).unwrap();
+    let alpha = entry(&data, "alpha");
+    assert_eq!(alpha["error"], "layer_empty", "{alpha}");
+    assert_eq!(alpha.as_object().unwrap().len(), 2, "{alpha}");
+    let beta = entry(&data, "beta");
+    assert_eq!(beta["layer"], "fallback");
+    assert!(beta.get("error").is_none());
+    // A named lookup of the other layer's feature is the same refusal.
+    assert_eq!(status(&p, Some("alpha")).unwrap_err().code, "layer_empty");
+}
+
+#[test]
+fn an_explicit_project_selection_outranks_the_repo_spec() {
+    let (owner, _code, global_api) = global_fixture("ft-strategy-explicit");
+    let project = global_api
+        .resolve_context(&ContextSelector::default())
+        .unwrap()
+        .project_id
+        .unwrap();
+    // A different, unregistered repo with its own `docs/spec/`.
+    let repo = owner.join("repo");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    common::write(&repo, "docs/spec/product.md", "# Repo product\n");
+    let api = SpecApi::new(runtime(&repo, &owner.join("store"))).unwrap();
+    let implicit = strategy_read(&api, "spec/product.md").unwrap();
+    assert_eq!(implicit["store"], "repo");
+    let explicit = api
+        .execute(SpecRequest::StrategyOp(StrategyOpRequest {
+            selector: ContextSelector {
+                project: Some(project),
+                ..ContextSelector::default()
+            },
+            op: StrategyOp::Read {
+                path: "spec/product.md".into(),
+            },
+        }))
+        .unwrap()
+        .data;
+    assert_eq!(explicit["store"], "global");
+    assert_ne!(explicit["content"], "# Repo product\n");
 }
