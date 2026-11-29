@@ -337,6 +337,7 @@ impl SpecApi {
             crate::transaction::apply_reported_planned(self, selector, &token, &[], |context| {
                 let files = documents::collect(context)?;
                 check(context, &files)?;
+                collision(&files, &call.path)?;
                 let current = files.get(&call.path).map_or(&[][..], Vec::as_slice);
                 if vibe_core::markers::hash_bytes(current) != call.expected_revision {
                     return Err(SpecError::new(
@@ -474,7 +475,14 @@ impl SpecApi {
 /// the superpowers tree and the fallback `spec/features/` folder belong to the
 /// feature ops (bound-file checks, `feature_bound_elsewhere`), never to strategy.
 fn ensure_strategy(path: &str) -> Result<(), SpecError> {
-    if path.starts_with("spec/") && !path.starts_with("spec/features/") {
+    // The folder test ignores ASCII case: on a case-insensitive filesystem
+    // `spec/Features/...` is the same folder as `spec/features/...`.
+    let features = "spec/features/".len();
+    let in_features = path
+        .as_bytes()
+        .get(..features)
+        .is_some_and(|head| head.eq_ignore_ascii_case(b"spec/features/"));
+    if path.starts_with("spec/") && !in_features {
         return Ok(());
     }
     Err(SpecError::new(
@@ -483,6 +491,23 @@ fn ensure_strategy(path: &str) -> Result<(), SpecError> {
             "{path} is not a strategy path; strategy paths are logical `spec/...` paths outside `spec/features/`"
         ),
     ))
+}
+
+/// A path that is not a collected key but equals one ignoring ASCII case would
+/// reach the existing file on a case-insensitive filesystem while its revision
+/// lookup misses; refuse it on every filesystem so a stale check never reads
+/// "absent" for a live file.
+fn collision(files: &Files, path: &str) -> Result<(), SpecError> {
+    if files.contains_key(path) {
+        return Ok(());
+    }
+    match files.keys().find(|key| key.eq_ignore_ascii_case(path)) {
+        Some(existing) => Err(SpecError::new(
+            "path_case_collision",
+            format!("{path} differs only in letter case from the existing {existing}"),
+        )),
+        None => Ok(()),
+    }
 }
 
 /// `path` must be one of the feature's bound files, else `path_not_bound`.

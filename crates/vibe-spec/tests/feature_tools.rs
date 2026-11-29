@@ -1315,3 +1315,69 @@ fn strategy_write_creates_a_missing_file_only_with_the_empty_revision() {
         "revision_changed"
     );
 }
+
+fn dir_names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn strategy_refuses_a_case_variant_of_an_existing_path() {
+    let p = project("ft-strategy-case-variant");
+    let api = api(&p);
+    let before = std::fs::read(p.join("docs/spec/product.md")).unwrap();
+    let names = dir_names(&p.join("docs/spec"));
+    // The empty-file revision would pass the stale check if the lookup missed the file.
+    let err = strategy_write(&api, "spec/Product.md", "# Overwritten\n", &absent()).unwrap_err();
+    assert_eq!(err.code, "path_case_collision", "{err}");
+    assert_eq!(
+        std::fs::read(p.join("docs/spec/product.md")).unwrap(),
+        before
+    );
+    assert_eq!(
+        dir_names(&p.join("docs/spec")),
+        names,
+        "no variant file was created"
+    );
+    // The exact spelling keeps working, and so does the same spelling under a new name.
+    let revision = vibe_core::markers::hash_bytes(&before);
+    strategy_write(&api, "spec/product.md", "# Product\n\nEdited.\n", &revision).unwrap();
+    strategy_write(&api, "spec/Brand-new.md", "# New\n", &absent()).unwrap();
+    // Feature writes keep their own refusal for a case variant.
+    let beta = std::fs::read(p.join(BETA_PLAN_PATH)).unwrap();
+    let err = write_at(&p, "beta", "spec/features/beta/Plan.md", "# x\n", &absent()).unwrap_err();
+    assert_eq!(err.code, "path_not_bound");
+    assert_eq!(std::fs::read(p.join(BETA_PLAN_PATH)).unwrap(), beta);
+}
+
+#[test]
+fn strategy_refuses_a_case_variant_feature_path() {
+    let p = project("ft-strategy-case-variant-feature");
+    let api = api(&p);
+    let beta = std::fs::read(p.join(BETA_PLAN_PATH)).unwrap();
+    let revision = vibe_core::markers::hash_bytes(&beta);
+    for path in [
+        "spec/Features/beta/plan.md",
+        "spec/FEATURES/beta/plan.md",
+        "spec/features/Beta/plan.md",
+    ] {
+        assert_eq!(
+            strategy_read(&api, path).unwrap_err().code,
+            "path_not_strategy",
+            "read {path}"
+        );
+        for rev in [&revision, &absent()] {
+            assert_eq!(
+                strategy_write(&api, path, "# x\n", rev).unwrap_err().code,
+                "path_not_strategy",
+                "write {path}"
+            );
+        }
+    }
+    assert_eq!(std::fs::read(p.join(BETA_PLAN_PATH)).unwrap(), beta);
+    assert_eq!(dir_names(&p.join("docs/spec/features")), ["beta"]);
+}
