@@ -230,25 +230,6 @@ fn status_names_a_feature_called_status_or_task() {
     assert_eq!(data["rows"][0]["status"], "todo");
 }
 
-#[test]
-fn the_other_ops_are_unsupported_until_their_task() {
-    let p = project("ft-unsupported");
-    let ops = [FeatureOp::Close {
-        feature: "alpha".into(),
-        confirm: true,
-        expected_revision: "0".into(),
-    }];
-    for op in ops {
-        let err = api(&p)
-            .execute(SpecRequest::FeatureOp(FeatureOpRequest {
-                selector: ContextSelector::default(),
-                op,
-            }))
-            .unwrap_err();
-        assert_eq!(err.code, "unsupported_op");
-    }
-}
-
 /// Per-file revision of the bound plan, as `status` reports it.
 fn plan_revision(p: &Path, feature: &str) -> String {
     let data = status(p, Some(feature)).unwrap();
@@ -1470,4 +1451,142 @@ fn check_of_an_ambiguous_name_is_refused() {
     std::fs::create_dir_all(q.join("openspec/changes/gamma")).unwrap();
     assert_eq!(check(&q, "gamma").unwrap_err().code, "openspec_unreadable");
     assert_eq!(check(&q, "nope").unwrap_err().code, "feature_not_found");
+}
+
+/// Context revision token, as `spec_promote` takes it.
+fn token(p: &Path) -> String {
+    api(p)
+        .resolve_context(&ContextSelector::default())
+        .unwrap()
+        .revision_token
+}
+
+fn close_at(p: &Path, feature: &str, confirm: bool, token: &str) -> Result<Value, SpecError> {
+    feature_op(
+        p,
+        FeatureOp::Close {
+            feature: feature.into(),
+            confirm,
+            expected_revision: token.into(),
+        },
+    )
+}
+
+fn close(p: &Path, feature: &str, confirm: bool) -> Result<Value, SpecError> {
+    close_at(p, feature, confirm, &token(p))
+}
+
+/// A repo-first project on a feature branch whose durable spec changed since
+/// the branch base and validates clean, so `promote --done` is allowed. Two
+/// superpowers features: `alpha` (the one to close) and `gamma`.
+fn closable(name: &str) -> vibe_core::testscratch::Scratch {
+    let date = "2026-01-01T00:00:00Z";
+    let hub =
+        |body: &str| format!("---\ntype: hub\nupdated: 2026-01-15\n---\n\n# Product\n\n{body}\n");
+    let p = vibe_core::testscratch::scratch("vibe-spec-test", name);
+    common::write(&p, "docs/spec/product.md", &hub("Plain text."));
+    common::write(&p, PLAN, ALPHA_PLAN);
+    common::write(
+        &p,
+        "docs/superpowers/plans/2026-01-16-gamma.md",
+        "# Gamma plan\n\n### Task 1\n- [ ] a\n",
+    );
+    common::git(&p, date, &["init", "-q", "-b", "main"]);
+    common::git(&p, date, &["add", "-A"]);
+    common::git(&p, date, &["commit", "-q", "-m", "base"]);
+    common::git(&p, date, &["checkout", "-q", "-b", "feat"]);
+    common::write(&p, "docs/spec/product.md", &hub("Promoted fact."));
+    p
+}
+
+#[test]
+fn close_without_confirm_is_refused_and_removes_nothing() {
+    let p = closable("ft-close-noconfirm");
+    let before = tree(&p.join("docs"));
+    assert_eq!(
+        close(&p, "alpha", false).unwrap_err().code,
+        "confirm_required"
+    );
+    // The refusal precedes every lookup: an unknown name is also confirm_required.
+    assert_eq!(
+        close(&p, "nope", false).unwrap_err().code,
+        "confirm_required"
+    );
+    assert_eq!(tree(&p.join("docs")), before);
+}
+
+#[test]
+fn close_promotes_then_removes_the_feature_layer() {
+    let p = closable("ft-close-ok");
+    common::write(
+        &p,
+        "docs/superpowers/specs/2026-01-02-alpha-design.md",
+        "# Alpha design\n",
+    );
+    let data = close(&p, "alpha", true).unwrap();
+    assert_eq!(data["v"], 1);
+    assert_eq!(data["feature"], "alpha");
+    assert_eq!(data["store"], "repo");
+    let mut removed: Vec<&str> = data["removed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    removed.sort_unstable();
+    assert_eq!(
+        removed,
+        [
+            "superpowers/plans/2026-01-15-alpha.md",
+            "superpowers/specs/2026-01-02-alpha-design.md",
+        ]
+    );
+    assert!(!p.join(PLAN).exists());
+    assert!(
+        !p.join("docs/superpowers/specs/2026-01-02-alpha-design.md")
+            .exists()
+    );
+    // Only the closed feature goes; the durable fact and the other feature stay.
+    assert!(
+        p.join("docs/superpowers/plans/2026-01-16-gamma.md")
+            .is_file()
+    );
+    assert!(
+        std::fs::read_to_string(p.join("docs/spec/product.md"))
+            .unwrap()
+            .contains("Promoted fact.")
+    );
+}
+
+#[test]
+fn closing_twice_is_refused_the_second_time() {
+    let p = closable("ft-close-twice");
+    close(&p, "alpha", true).unwrap();
+    let after = tree(&p.join("docs"));
+    let err = close(&p, "alpha", true).unwrap_err();
+    assert_eq!(err.code, "feature_not_found");
+    assert_eq!(tree(&p.join("docs")), after);
+}
+
+#[test]
+fn close_refuses_when_both_backends_hold_the_name() {
+    let p = closable("ft-close-ambiguous");
+    std::fs::create_dir_all(p.join("openspec/changes/alpha")).unwrap();
+    let before = tree(&p.join("docs"));
+    assert_eq!(
+        close(&p, "alpha", true).unwrap_err().code,
+        "feature_ambiguous"
+    );
+    assert_eq!(tree(&p.join("docs")), before);
+}
+
+#[test]
+fn close_of_an_openspec_name_is_openspec_unreadable() {
+    let p = closable("ft-close-openspec");
+    std::fs::create_dir_all(p.join("openspec/changes/omega")).unwrap();
+    assert_eq!(
+        close(&p, "omega", true).unwrap_err().code,
+        "openspec_unreadable"
+    );
+    assert!(p.join("openspec/changes/omega").is_dir());
 }

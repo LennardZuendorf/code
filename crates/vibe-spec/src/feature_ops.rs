@@ -136,10 +136,11 @@ impl SpecApi {
                 },
             ),
             FeatureOp::Check { feature } => self.feature_check(&request.selector, &feature),
-            FeatureOp::Close { .. } => Err(SpecError::new(
-                "unsupported_op",
-                "this feature op is not available yet",
-            )),
+            FeatureOp::Close {
+                feature,
+                confirm,
+                expected_revision,
+            } => self.feature_close(&request.selector, &feature, confirm, expected_revision),
         }
     }
 
@@ -276,6 +277,57 @@ impl SpecApi {
                 out.insert("strategy".into(), json!({"drift": drift, "trace": trace}));
             }
             Ok(data)
+        })
+    }
+
+    /// Close a feature once: `promote <f> --done` through the managed promote
+    /// path, which requires a changed durable spec and a valid spec, then
+    /// removes every bound artifact in one transaction. `confirm` is checked
+    /// before any read; the shared lookup refusals follow, so a second close
+    /// finds nothing (`feature_not_found`) and writes nothing. The revision is
+    /// the context token, exactly as `spec_promote` takes it.
+    fn feature_close(
+        &self,
+        selector: &ContextSelector,
+        feature: &str,
+        confirm: bool,
+        expected_revision: String,
+    ) -> Result<SpecResponse, SpecError> {
+        if !confirm {
+            return Err(SpecError::new(
+                "confirm_required",
+                "closing a feature removes its artifacts; pass confirm to proceed",
+            ));
+        }
+        self.read_domain(selector, |context, files| {
+            let layer = self.feature_layer(context, selector)?;
+            let project = self.project_dir(context, selector)?;
+            locate(files, feature, layer, project.as_deref())?;
+            Ok(Value::Null)
+        })?;
+        let promoted = crate::promote::managed(
+            self,
+            crate::PromoteRequest {
+                selector: selector.clone(),
+                feature: feature.to_owned(),
+                expected_revision,
+                dry_run: false,
+                done: true,
+                target: None,
+                base: None,
+            },
+        )?;
+        let context = promoted
+            .context
+            .ok_or_else(|| SpecError::new("invalid_context", "close result has no context"))?;
+        let mut data = header(&context);
+        if let Some(out) = data.as_object_mut() {
+            out.insert("feature".into(), json!(feature));
+            out.insert("removed".into(), promoted.data["deleted"].clone());
+        }
+        Ok(SpecResponse {
+            context: Some(context),
+            data,
         })
     }
 
