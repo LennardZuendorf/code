@@ -23,6 +23,20 @@ fn help_lists_every_command() {
 }
 
 #[test]
+fn help_lists_flow() {
+    let home = Home::new("help-flow");
+    let out = home.vibe(&["--help"], &[]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.text()
+            .lines()
+            .any(|l| l.trim_start().starts_with("flow ")),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
 fn unknown_command_exits_2() {
     let home = Home::new("unknown");
     let out = home.vibe(&["frobnicate"], &[]);

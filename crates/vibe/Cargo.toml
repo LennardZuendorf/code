@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 vibe-core = { workspace = true }
+vibe-flow = { workspace = true }
 vibe-spec = { workspace = true }
 clap = { workspace = true }
 serde_json = { workspace = true }

@@ -69,6 +69,12 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// The flow tool.
+    Flow {
+        /// Arguments passed to the flow tool.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -250,6 +256,13 @@ fn main() -> ExitCode {
     if argv.get(1).is_some_and(|arg| arg == "spec") {
         return code(cmd::spec::spec(&argv[2..]));
     }
+    if argv.get(1).is_some_and(|arg| arg == "flow") {
+        return code(cmd::flow::flow(
+            &argv[2..],
+            &mut io::stdout(),
+            &mut io::stderr(),
+        ));
+    }
     let cli = Cli::parse();
     match cli.command {
         Command::Store { action } => store_command(action),
@@ -275,6 +288,10 @@ fn main() -> ExitCode {
         Command::Spec { args } => {
             let args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
             code(cmd::spec::spec(&args))
+        }
+        Command::Flow { args } => {
+            let args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
+            code(cmd::flow::flow(&args, &mut io::stdout(), &mut io::stderr()))
         }
     }
 }

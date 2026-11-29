@@ -2,6 +2,7 @@
 pub mod adapters;
 pub mod cmd;
 pub mod exec;
+pub mod flow;
 pub mod hooks_json;
 pub mod links;
 pub mod paths;
