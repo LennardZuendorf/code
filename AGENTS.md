@@ -37,14 +37,16 @@ Know what exists before you read or create files.
 | `.agents/skills/spec/` | **Live** — spec skill; validation runs `vibe-spec` (`crates/vibe-spec/`) |
 | `AGENTS.md` / `CLAUDE.md` | **Live** — this guide; `CLAUDE.md` → `AGENTS.md` |
 | `.agents/skills/vibe/state-machine.json` | **Present** — static flow definition (data to edit when building flow) |
-| `.agents/skills/vibe/scripts/` | **Present** — `set-state.sh`, `detect-context.sh`, etc. |
+| `.agents/skills/vibe/scripts/` | **Legacy** — `set-state.sh`, `detect-context.sh`, etc. Frozen-oracle twins (pinned by `oracles/check.sh`), not shipped; the binary serves `vibe flow …` |
 | `.agents/skills/vibe/state.example.json` | **Present** — template for the cursor file |
 | `.agents/skills/vibe/state.json` | **Often absent** — gitignored runtime cursor; missing is normal |
 | `.agents/skills/vibe/evidence/` (`flow/evidence/`) | **Often absent** — gitignored `*.verify` receipts (`feature-<feature>.md`, `quick.md`); written during verify, missing is normal |
 | `.agents/skills/vibe/` | **Present** — workflow skill (SKILL.md router + phase files) |
-| `.claude/commands/`, `.claude/hooks/`, `.claude/settings.json` | **Present** — Claude Code adapter (`/flow` command + hook scripts wired via `settings.json`) |
+| `.claude/commands/`, `.claude/hooks/`, `.claude/settings.json` | **Present** — this repo's own Claude Code wiring (`/flow` command + legacy hook scripts wired via `settings.json`). The `.claude/hooks/*` scripts are frozen-oracle twins until the compound stage retires them; installs elsewhere use `vibe install` (plugin carries the hooks) |
+| `crates/vibe/payload/`, `crates/vibe/build.rs` | **Live** — the plugin payload the `vibe` binary embeds (Claude, Codex, Droid trees, OpenCode/OMP shims) plus the allowlisted `spec/` and `flow/` skill files |
+| `install.sh` | **Live** — POSIX bootstrapper only: fetches and verifies the `vibe` release tarball; then run `vibe install` |
 | **`flow.json`** | **Does not exist** — never expect, read, or create this file |
-| Per-turn inject / D12 orders-in-skills | **Live** — orders sourced from linked `vibe` skill via `orders.sh` |
+| Per-turn inject / D12 orders-in-skills | **Live** — orders sourced from linked `vibe` skill via `vibe flow orders` |
 
 When in doubt, read [docs/spec/plan.md](docs/spec/plan.md) for spec-vs-repo gaps.
 
@@ -59,7 +61,7 @@ Route by **intent**, not by flow cursor.
 | Small bounded fix | the relevant feature spec; a quick fix needs no new doc | minimal |
 | Spec / plan work | `.agents/skills/spec/SKILL.md` | `docs/spec/**` per write rules |
 | Build flow machinery | `docs/spec/tech.md` + `.agents/skills/vibe/` | `.agents/skills/vibe/`, `vibe` skill |
-| Build adapters / hooks | `docs/spec/tech.md` + `.claude/` | `.claude/`, `install.sh` |
+| Build adapters / hooks | `docs/spec/tech.md` + `crates/vibe/` | `crates/vibe/{src,payload,tests}`, `install.sh` |
 | Build AGENTS.md provisioning | `flow/reference/templates/AGENTS.md` | templates, merge scripts |
 | Set up or repair harness | `.agents/skills/vibe/SKILL.md` | `.agents/**`, managed blocks |
 
@@ -74,10 +76,10 @@ This is the **end-state** the repo is building. Reference the root
 - **Cursor:** `.agents/skills/vibe/state.json` — `{flow, phase, feature, updated}`; create from
   `state.example.json` only when testing transitions.
 - **Machine:** `.agents/skills/vibe/state-machine.json` — static states, skills, legal `next`.
-- **Transitions:** only via `bash .agents/skills/vibe/scripts/set-state.sh <flow.phase> [feature]`;
+- **Transitions:** only via `vibe flow state set <flow.phase> [feature]` (`vibe-flow state set` is the same command);
   never edit `state.json` by hand.
 - **Routing:** per-turn orders live in the `vibe` skill (D12, `## Orders` in `SKILL.md`); the machine
-  holds the `skill` link, not prose. `orders.sh` resolves the current state's orders.
+  holds the `skill` link, not prose. `vibe flow orders` resolves the current state's orders.
 - **Adapters:** hooks read `.agents/skills/vibe`, not `.claude/state.json`.
 
 `.claude/` is a runtime adapter — not canonical.
@@ -85,9 +87,9 @@ This is the **end-state** the repo is building. Reference the root
 ## Repo layout
 
 ```text
-flow/                  # vibe skill source: router, procedure files, machine, scripts, engine, content
+flow/                  # vibe skill source: router, machine, content; legacy scripts/engine/bin kept as oracle twins
 spec/                  # spec skill source: guides, reference, agents, tests
-crates/                # Rust workspace: vibe-core, vibe-spec, vibe-parity
+crates/                # Rust workspace: vibe (CLI, installer, embedded plugin payload), vibe-core, vibe-spec, vibe-flow, vibe-parity
 contracts/             # schemas and golden fixtures
 oracles/               # frozen JS and bash oracles — never edited
 tests/                 # umbrella suite, parity corpus, skills lint
@@ -163,24 +165,22 @@ Most transitions auto-advance. Two edges are **human gates**: get explicit
 approval before crossing: plan → impl, and verify → ship. Other edges need no pause.
 `/flow <flow.phase> [feature] [confirm]` carries the feature; literal `confirm`
 crosses a gated edge. Never hand-edit `state.json`. The underlying command is
-`bash .agents/skills/vibe/scripts/set-state.sh <flow.phase> [feature]`.
-Gates are a convention today: `/flow` asks for a `confirm` token, and no hook or script checks it.
-`set-state.sh` writes the cursor; it does not gate. No hook enforces the two approvals; honor them yourself.
+`vibe flow state set <flow.phase> [feature]`.
+`vibe flow state set` refuses a gated edge without `--confirm`, and no hook checks that the approval was real; honor the two approvals yourself.
 ## Precedence and policy
-The cursor owns sequencing and artifact destinations; delegated skills own method. Follow current-state orders from the linked `vibe` skill, resolved by `orders.sh`,
+The cursor owns sequencing and artifact destinations; delegated skills own method. Follow current-state orders from the linked `vibe` skill, resolved by `vibe flow orders`,
 over delegated prose or artifact paths. Scope edits stay in the current state's
-write surface. Transition only via `set-state.sh`; `set-state.sh idle` always aborts.
+write surface. Transition only via `vibe flow state set`; `idle` always aborts.
 Restricted paths and states are data in `content/policy.json`, enforced by
-`detect-context.sh decide` and rendered rule-by-rule below. Absent cursor means idle.
+`vibe flow policy decide` and rendered rule-by-rule below. Absent cursor means idle.
 Standing blocks compose the per-turn prompt, session start and `vibe:rules` channels. Configure them in root `vibe.json`; edit blocks/config, never generated regions.
 ## Commands
 ```bash
 vibe-spec validate # before claiming done; absent on --only flow
-bash .agents/skills/vibe/scripts/detect-context.sh decide <path> # before writes
-bash .agents/skills/vibe/scripts/doctor.sh
-node .agents/skills/vibe/engine/cli.mjs render --list
-node .agents/skills/vibe/engine/cli.mjs render --check
-node .agents/skills/vibe/engine/cli.mjs render agents-md --write
+vibe flow policy decide <path> # before writes
+vibe flow doctor
+vibe flow render agents-md --check
+vibe flow render agents-md --write
 ```
 ## Enforcement is partial — do not trust it blindly
 The guard intercepts only `Edit`, `Write`, `MultiEdit`, and `NotebookEdit`.
@@ -201,19 +201,19 @@ confirmations, code, paths and commands full and byte-exact.
 
 - 📌 **A guard is only as strong as the capability it bans, not the spelling it matches** — When a guard is evaded, do not add a pattern for the evasion — that buys exactly one round. Close the *capability*: state the invariant as "no module may obtain X by any means unless allowlisted", then find the mechanical property that makes it true regardless of syntax. Match against the whole comment-stripped file, never per line. Close the scanned set under whatever relation the attacker can traverse (here, module resolution — which covers static `import`, `import()`, `require`, and `createRequire` without naming any of them). Pin exemptions by exact line *and occurrence count*, never by file. And require the implementer to produce the list of evasions it tried against its **own** fix, including the ones that failed — the round that finally held was the first to produce that artifact.
 - 📌 **Porting a script destroys the oracle that proves the port — freeze it first** — When replacing an implementation, copy its predecessor into the test tree as a frozen oracle **before** the first line of the replacement is written, and make differential comparison part of the suite. Prioritise by blast radius: anything that can block, delete, or halt gets its oracle frozen first. Where an oracle disagrees with *itself* across its own code paths, follow the fail-safe branch and pin the divergence with a control — losing one turn of enforcement is recoverable, wedging a session is not.
-- **Bind verification to the staged worktree** — Check fixed executable paths before running a suite. Bridge the verified candidate build under an ignored target directory and verify the bridge is ignored.
-- **Reference status examples from their canonical grammar** — Refer to the canonical status grammar in explanatory prose. Keep literal status tokens in real rows and executable fixtures.
-- **Trace a roadmap change through every status mirror** — Search for the superseded status after updating its source. Reconcile each live mirror and label earlier phases as historical. Keep edited notes inside their line budgets. Put exact test counts in verification receipts instead of durable spec prose.
+- **A fake host CLI on PATH changes auto-detection** — Fix the PATH and HOME of every install test, and name the hosts explicitly when the test is not about detection.
+- **A wall-time budget test depends on the checkout's live cursor** — Compare a failing timing test against a clean checkout of the base on the same machine before calling it a regression. Run suites that time `doctor` with no live cursor in the worktree.
+- **Implement-first with mutation proofs still leaves gaps** — Write the failing test first. A mutation proof covers lines it mutates, not the paths no one thought of; list the uncovered paths and add tests before review.
 <!-- vibe:active-rules:end -->
 
 <!-- vibe:rules -->
-_Managed by vibe — rendered from the `agents-md` channel by `node .agents/skills/vibe/engine/cli.mjs render agents-md --write`. Edit the blocks or `vibe.json`, not this region._
+_Managed by vibe — rendered from the `agents-md` channel by `vibe flow render agents-md --write`. Edit the blocks or `vibe.json`, not this region._
 
 ## Write invariants
 
 Every write this harness restricts is one rule in `content/policy.json`. The
 list below is RENDERED from that file — the same data
-`detect-context.sh decide` enforces — so the prose and the enforcer cannot
+`vibe flow policy decide` enforces — so the prose and the enforcer cannot
 disagree. Edit the rules, never this text.
 
 - `.vibe/run/flow/state.json`, `.agents/skills/vibe/state.json`, `.agents/flow/state.json` — otherwise: block — state.json is written only via set-state.sh, never by direct edit
@@ -231,7 +231,7 @@ disagree. Edit the rules, never this text.
 Check a path before writing it:
 
 ```bash
-bash .agents/skills/vibe/scripts/detect-context.sh decide <path>
+vibe flow policy decide <path>
 ```
 
 ## Delegating to sub-agents

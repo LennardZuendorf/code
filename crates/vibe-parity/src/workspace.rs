@@ -23,7 +23,7 @@ fn str_field<'a>(v: &'a Value, key: &str) -> &'a str {
 
 /// Checks `cargo metadata --no-deps --format-version 1` output: the member
 /// set is exactly [`MEMBERS`], member edges target [`CORE`] except the
-/// embedded `vibe -> vibe-spec` edge, core depends on no member, and every
+/// embedded `vibe -> vibe-spec` and `vibe -> vibe-flow` edges, core depends on no member, and every
 /// external dependency is in [`ALLOWED_EXTERNAL`] or the exact spec-only
 /// MCP SDK/runtime selection. Returns how many members were examined.
 pub fn check_graph(meta: &Value) -> Result<usize, Vec<String>> {
@@ -46,9 +46,8 @@ pub fn check_graph(meta: &Value) -> Result<usize, Vec<String>> {
             let dep_name = str_field(dep, "name");
             let is_path = dep.get("path").is_some_and(Value::is_string);
             if MEMBERS.contains(&dep_name) {
-                if (dep_name != CORE || name == CORE)
-                    && !(name == "vibe" && dep_name == "vibe-spec")
-                {
+                let embedded = name == "vibe" && matches!(dep_name, "vibe-spec" | "vibe-flow");
+                if (dep_name != CORE || name == CORE) && !embedded {
                     errors.push(format!("{name} depends on tool crate {dep_name}"));
                 }
             } else if is_path {
@@ -217,6 +216,26 @@ mod tests {
             .unwrap()
             .push(path("vibe-spec"));
         assert_eq!(check_graph(&m).unwrap(), 5);
+        // The hook engine embeds the flow's guard and stop gate the same way.
+        m["packages"][4]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(path("vibe-flow"));
+        assert_eq!(check_graph(&m).unwrap(), 5);
+        m["packages"][2]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(path("vibe-flow"));
+        assert!(
+            check_graph(&m)
+                .unwrap_err()
+                .iter()
+                .any(|e| e.contains("vibe-parity depends on tool crate vibe-flow"))
+        );
+        m["packages"][2]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
         m["packages"][3]["dependencies"]
             .as_array_mut()
             .unwrap()

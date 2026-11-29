@@ -8,6 +8,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 0.4.0 — one binary, one release, plugin install (vibe#38 #39 #110–#117)
+
+#### Added
+
+- **One binary, one release train.** The workspace version is the release version. A `v<semver>` tag
+  builds `vibe` for `{x86_64,aarch64}-apple-darwin` and `{x86_64,aarch64}-unknown-linux-musl` and
+  publishes `vibe-<ver>-<triple>.tar.gz` plus `SHA256SUMS` on GitHub Releases. The three old tool
+  plugins and three release trains are gone.
+- **Two-command install.** `curl -fsSL …/install.sh | sh` fetches and verifies the release (the
+  bootstrapper, about 120 lines of POSIX `sh`, replaces the 2230-line installer); `vibe install`
+  wires the agents. `install.sh --version X.Y.Z`, `--bin-dir DIR` and `--from-source` are the only flags.
+- **`vibe install [hosts] [--global|--local]`** for claude, codex, droid, opencode, hermes and omp.
+  Host flags are `--claude --codex --droid --opencode --hermes --omp` (and `--all`, which skips a host without its CLI instead of failing); `--harness` is superseded by the host flags (hidden alias kept).
+  Claude, Codex and Droid install the embedded plugin through the agent's own plugin CLI and the
+  plugin carries the hooks; OpenCode and OMP get a `vibe.ts` shim that calls `vibe hook`; Hermes is
+  config-only. `--local` writes the agent's normal project config, merges the `AGENTS.md` block and
+  seeds the flow cursor, and records its actions in `.vibe/install-state.json`.
+- **`vibe uninstall`** reverses only recorded actions (and asserts the record list is non-empty before
+  claiming a clean restore); **`vibe doctor`** checks plugin, hooks, binary path and major.minor
+  version, and names host gaps (OpenCode Stop, Hermes Stop) as findings instead of failures.
+- **Hooks run in Rust.** The `UserPromptSubmit` inject and `SessionStart` doctrine ports join the guard
+  and Stop gate in `vibe hook`; hook commands are `"<abs vibe path>" hook <event> --host <id>`.
+  No Node, no Python and no repo checkout at runtime. Hooks fail open except a proven guard block.
+- `vibe-spec` and `vibe-flow` are multicall names for `vibe` (links created beside the binary).
+
+#### Changed
+
+- User-facing text cites `vibe flow state set`, `vibe flow orders` and `vibe flow policy decide`
+  instead of `set-state.sh`, `orders.sh`, `detect-context.sh` and `node …/cli.mjs`: the shipped
+  `AGENTS.md` template and rules block, its Commands block and the `spec` skill. The write-policy
+  reason strings in `flow/content/policy.json` still say `set-state.sh`: the legacy bash and Node
+  twins byte-pin them, so they change when those twins retire.
+- The README install section and `flow/README.md` quickstart describe the two-command install.
+
+#### Removed
+
+- **`install.sh` installer logic** (local, `--global`, `--uninstall`, `--only`, `--platform`,
+  `--with-plugins`, `--build-spec-bin`), replaced by the bootstrapper.
+- **Plugin generation:** `build-plugin.sh`, `plugin/`, `plugins/vibe/`, `factory-plugin/`, the repo-root
+  `.claude-plugin/`, `.factory-plugin/` and `.agents/plugins/` marketplaces (the payloads are embedded
+  in the binary now), `flow/hooks/hooks.json`, `flow/reference/host-surfaces.json`, the
+  `claude plugin validate` gate and the `plugin-validate` / `plugin-install` CI jobs, and the test legs
+  that covered them.
+- The Node engine, `flow/bin/` shim tiers, the legacy `.claude/hooks/*` adapters and `flow/scripts/*`
+  stay in the tree only as the live twins that `oracles/check.sh` compares with the frozen oracles.
+  Nothing that ships calls them; they are removed when the oracle freshness rule is retired.
+
+#### Migration
+
+`vibe install --local` on a repository with a legacy `.vibe/install-manifest.json` removes the wiring
+that manifest owns (`.claude/hooks/*`, its `settings.json` entries, the copied `.agents/skills/*`) and
+installs the new way. The flow cursor and `docs/spec/` are never touched. Replace
+`./install.sh <repo> …` in scripts with `vibe install --local`, and `./install.sh <repo> --uninstall`
+with `vibe uninstall --local`. `vibe uninstall` keeps the global store (`~/.config/vibe`) and the
+`vibe-spec` / `vibe-flow` links the bootstrapper made.
+
+### Hardening wave (earlier, unreleased)
+
 A hardening wave after a full audit of the harness: verified bug fixes, mechanical
 compound enforcement, a warnings relay, an honest-docs truth sweep, and a
 fresh-install stranger-eval pass that hardens the no-git / no-jq / no-awk targets.

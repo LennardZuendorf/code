@@ -20,22 +20,22 @@ fn help_lists_exact_command_tree() {
     assert_eq!(top.code, 0);
     assert_eq!(
         command_rows(&top.text()),
-        ["config", "hook", "spec", "help"]
+        [
+            "config",
+            "install",
+            "uninstall",
+            "doctor",
+            "hook",
+            "spec",
+            "flow",
+            "help"
+        ]
     );
     let config = home.vibe(&["config", "--help"], &[]);
     assert_eq!(config.code, 0, "{}", config.stderr);
     assert_eq!(
         command_rows(&config.text()),
-        [
-            "init",
-            "import-mcp",
-            "status",
-            "sync",
-            "install",
-            "uninstall",
-            "doctor",
-            "help"
-        ]
+        ["init", "import-mcp", "status", "sync", "help"]
     );
 }
 
@@ -47,9 +47,6 @@ fn config_operation_help_preserves_options() {
         ("import-mcp", vec!["<FILE>", "--keep-literals"]),
         ("status", vec!["--json"]),
         ("sync", vec!["--harness", "--dry-run", "--json"]),
-        ("install", vec!["--harness", "--toolkit", "--dry-run"]),
-        ("uninstall", vec!["--dry-run"]),
-        ("doctor", vec![]),
     ] {
         let out = home.vibe(&["config", op, "--help"], &[]);
         assert_eq!(out.code, 0, "{op}: {}", out.stderr);
@@ -67,9 +64,9 @@ fn rejected_commands_have_no_effects() {
         &["store", "init"],
         &["store", "status"],
         &["store", "import-mcp", "input.json"],
-        &["install"],
-        &["uninstall"],
-        &["doctor"],
+        &["config", "install"],
+        &["config", "uninstall"],
+        &["config", "doctor"],
         &["config", "store"],
         &["config", "hook"],
         &["config", "unknown"],
@@ -210,6 +207,51 @@ fn default_path_reaches_the_fake_and_not_the_real_path() {
         .output()
         .unwrap();
     assert!(!none.status.success(), "a real claude is on /usr/bin:/bin");
+}
+
+#[test]
+fn install_help_lists_host_flags_and_scope() {
+    let home = Home::new("install-help");
+    let out = home.vibe(&["install", "--help"], &[]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let text = out.text();
+    for flag in [
+        "--claude",
+        "--codex",
+        "--droid",
+        "--opencode",
+        "--hermes",
+        "--omp",
+        "--all",
+        "--global",
+        "--local",
+    ] {
+        assert!(text.contains(flag), "`{flag}` missing from help:\n{text}");
+    }
+    assert!(
+        !text.contains("--harness"),
+        "alias must stay hidden:\n{text}"
+    );
+}
+
+#[test]
+fn uninstall_and_doctor_help_list_host_and_scope_flags() {
+    let home = Home::new("host-help");
+    for cmd in ["uninstall", "doctor"] {
+        let out = home.vibe(&[cmd, "--help"], &[]);
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        let text = out.text();
+        for flag in ["--claude", "--omp", "--all", "--local"] {
+            assert!(text.contains(flag), "`{flag}` missing from {cmd}:\n{text}");
+        }
+    }
+}
+
+#[test]
+fn global_and_local_conflict_exit_2() {
+    let home = Home::new("scope-conflict");
+    let out = home.vibe(&["install", "--global", "--local", "--dry-run"], &[]);
+    assert_eq!(out.code, 2, "{}", out.stderr);
 }
 
 #[test]

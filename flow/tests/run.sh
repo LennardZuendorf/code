@@ -437,7 +437,7 @@ assert_eq "skills-v2/FV-R3" "template stays within the110line budget" "$((tmpl_l
 assert_contains "skills-v2" "template carries the human gate statement" "$tmpl" "plan → impl, and verify → ship"
 assert_contains "skills-v2" "template carries the style statement" "$tmpl" "brief technical English"
 assert_contains "inject-triggers/6" "template has the managed instructions block" "$tmpl" "<!-- vibe:instructions:start -->"
-assert_contains "inject-triggers/6" "template points to the policy enforcer" "$tmpl" "detect-context.sh decide"
+assert_contains "inject-triggers/6" "template points to the policy enforcer" "$tmpl" "vibe flow policy decide"
 template_gate_lines="$(printf '%s\n' "$tmpl" | grep -c 'approval before crossing: plan → impl, and verify → ship')"
 assert_eq "skills-v2" "template states the gates on exactly one line" "$template_gate_lines" "1"
 tmpl_hand="$(awk '/^<!-- vibe:rules -->$/{skip=1} !skip{print} /^<!-- \/vibe:rules -->$/{skip=0}' "$FLOW/reference/templates/AGENTS.md" | grep -v '^Gates:')"
@@ -722,22 +722,6 @@ assert_contains "install-tooling/4" "doctor exits 0 with a missing dep" "$out" "
 rm -rf "$d"
 
 echo ""
-echo "=== install-tooling/4 — doctor adapter.activation (settings.json wiring) ==="
-# A full install wires the three hooks into settings.json — doctor reports ok.
-SBA="$(mktemp -d)"
-bash "$SRC_ROOT/install.sh" "$SBA" --platform claude >/dev/null 2>&1
-out="$(bash "$DOCTOR" "$SBA" 2>&1; echo "rc=$?")"
-assert_contains "install-tooling/4" "doctor reports adapter.activation ok when settings.json wires the hooks" "$out" "ok   adapter.activation"
-assert_contains "install-tooling/4" "doctor exits 0 on a wired install" "$out" "rc=0"
-# Remove only the wiring (scripts stay): doctor must WARN, name the gap, exit 0.
-rm -f "$SBA/.claude/settings.json"
-out="$(bash "$DOCTOR" "$SBA" 2>&1; echo "rc=$?")"
-assert_contains "install-tooling/4" "doctor still reports the hook scripts present" "$out" "ok   adapter.script.stop-gate.sh"
-assert_contains "install-tooling/4" "doctor warns adapter.activation when scripts exist but settings.json does not wire them" "$out" "warn adapter.activation"
-assert_contains "install-tooling/4" "doctor exits 0 when hooks are unwired" "$out" "rc=0"
-rm -rf "$SBA"
-
-echo ""
 echo "=== detect-context.sh — lessons.md write policy ==="
 DETECT="$SCRIPTS/detect-context.sh"
 out="$(bash "$DETECT" decide .spec/lessons.md setup.apply)"
@@ -974,11 +958,12 @@ fi
 
 echo ""
 echo "=== orders.sh on a fresh non-git install (stranger-eval regression) ==="
-# A fresh full install creates neither .git nor .spec. orders.sh must still
+# A fresh skills-only copy creates neither .git nor .spec. orders.sh must still
 # resolve the linked skill's block by self-locating the skills dir from its own
 # path — not degrade to 'state=unknown' for want of a repo-root marker.
 SBI="$(mktemp -d)"
-bash "$SRC_ROOT/install.sh" "$SBI" --platform none >/dev/null 2>&1
+mkdir -p "$SBI/.agents/skills"
+cp -RL "$SRC_ROOT/flow" "$SBI/.agents/skills/vibe"
 [[ ! -e "$SBI/.git" && ! -e "$SBI/.spec" ]] \
   && pass "orders-fresh" "fresh install has no .git/.spec marker (precondition)" \
   || fail "orders-fresh" "precondition: fresh install unexpectedly has a marker"
@@ -1111,9 +1096,12 @@ gnojq="$(mktemp -d)"
 # `node` included (js-core/7): the hook is node-first now, so a farm that
 # omits it would test the unrelated "Node absent" degrade (R4, always exit 0)
 # instead of the jq-absent path this fixture means to exercise.
-for _t in dirname sed head cat grep git node; do
+for _t in dirname sed head cat grep git node uname tr; do
   _p="$(command -v "$_t" 2>/dev/null)" && ln -sf "$_p" "$gnojq/$_t"
 done
+# A version-manager `node` shim (mise, asdf) only works when it can re-find its
+# manager, which this farm hides; link the real binary the shim resolves to.
+_real_node="$(node -p 'process.execPath' 2>/dev/null)" && [[ -x "$_real_node" ]] && ln -sf "$_real_node" "$gnojq/node"
 run_gate_nojq() { printf '%s' "$2" | PATH="$gnojq" CLAUDE_PROJECT_DIR="$1" "$BASH_BIN" "$GATE" 2>&1; echo "rc=$?"; }
 
 # block-missing-receipt (git repo)
@@ -1254,27 +1242,6 @@ out="$(printf '' | CLAUDE_PROJECT_DIR="$gsbx" bash "$GUARD" 2>&1; echo "rc=$?")"
 assert_contains "review-fix" "empty stdin exits 0 (graceful)" "$out" "rc=0"
 assert_not_contains "review-fix" "empty stdin does not warn" "$out" "warn"
 rm -rf "$gsbx"
-
-# spec-v04 P4-R16, flipped by review-hardening/7: the per-user plugin's
-# SessionStart detector fires only where the flow is installed
-# (.agents/skills/vibe/state-machine.json). A spec-only repo, whichever root, stays
-# silent: the doctrine is flow doctrine, so it never fires in every spec repo.
-PSS="$SRC_ROOT/plugin/hooks/session-start.sh"
-for root_rel in docs/spec .spec; do # literal
-  psb="$(mktemp -d)"; mkdir -p "$psb/$root_rel"
-  out="$(printf '{}' | CLAUDE_PROJECT_DIR="$psb" CLAUDE_PLUGIN_ROOT="$SRC_ROOT/plugin" bash "$PSS" 2>&1; echo "rc=$?")"
-  assert_eq "spec-v04/p4" "plugin session-start is silent in a $root_rel repo without the flow" "$out" "rc=0"
-  rm -rf "$psb"
-done
-psb="$(mktemp -d)"; mkdir -p "$psb/.agents/skills/vibe"; : > "$psb/.agents/skills/vibe/state-machine.json"
-out="$(printf '{}' | CLAUDE_PROJECT_DIR="$psb" CLAUDE_PLUGIN_ROOT="$SRC_ROOT/plugin" bash "$PSS" 2>&1; echo "rc=$?")"
-assert_contains "spec-v04/p4" "plugin session-start emits the doctrine where the flow is installed" "$out" "vibe flow"
-assert_contains "spec-v04/p4" "plugin session-start exits 0 where the flow is installed" "$out" "rc=0"
-rm -rf "$psb"
-psb="$(mktemp -d)"
-out="$(printf '{}' | CLAUDE_PROJECT_DIR="$psb" CLAUDE_PLUGIN_ROOT="$SRC_ROOT/plugin" bash "$PSS" 2>&1; echo "rc=$?")"
-assert_eq "spec-v04/p4" "plugin session-start is silent in a project with no spec root" "$out" "rc=0"
-rm -rf "$psb"
 
 echo ""
 echo "=== review-fix — merge-settings.sh Bash matcher + idempotency ==="
@@ -1965,23 +1932,6 @@ assert_eq "spec-v04/p4" "detect-context warns on docs/spec/features/x/plan.md in
 assert_eq "spec-v04/p4" "detect-context allows docs/spec/features/x/plan.md in feature.design" \
   "$(bash "$dc" decide docs/spec/features/x/plan.md feature.design 2>&1)" "allow"
 rm -rf "${dr:?}"
-
-# install.sh: bare run from a subdirectory targets a docs/spec-only project; the
-# global seed is skipped when docs/spec exists; uninstall names both roots.
-ib="$(mktemp -d)"; mkdir -p "$ib/docs/spec" "$ib/sub"
-out="$(cd "$ib/sub" && bash "$SRC_ROOT/install.sh" --dry-run --local 2>&1)"
-assert_contains "spec-v04/p4" "install.sh bare run finds a docs/spec-only project from a subdirectory" "$out" "$ib/.agents/skills/"
-mkdir -p "$ib/.git"
-out="$(cd "$ib/sub" && bash "$SRC_ROOT/install.sh" --dry-run --global 2>&1)"
-assert_not_contains "spec-v04/p4" "install.sh --global does not seed when docs/spec exists" "$out" "would seed"
-rmdir "$ib/docs/spec" "$ib/docs"
-out="$(cd "$ib/sub" && bash "$SRC_ROOT/install.sh" --dry-run --global 2>&1)"
-assert_contains "spec-v04/p4" "install.sh --global seeds a git repo that has no spec root" "$out" "would seed"
-mkdir -p "$ib/docs/spec"
-out="$(cd "$ib/sub" && bash "$SRC_ROOT/install.sh" --local --uninstall --yes 2>&1)"
-assert_contains "spec-v04/p4" "install.sh uninstall preserves docs/spec and says so" "$out" "Preserved: docs/spec/"
-assert_eq "spec-v04/p4" "install.sh uninstall leaves docs/spec in place" "$([[ -d "$ib/docs/spec" ]] && echo kept || echo GONE)" "kept"
-rm -rf "${ib:?}"
 
 echo ""
 echo "=== results: $PASS passed, $FAIL failed ==="

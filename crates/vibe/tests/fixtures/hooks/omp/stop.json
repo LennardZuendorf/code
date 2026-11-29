@@ -1,0 +1,6 @@
+{
+  "hook_event_name": "Stop",
+  "session_id": "omp-1",
+  "cwd": "/work/proj",
+  "stop_hook_active": false
+}

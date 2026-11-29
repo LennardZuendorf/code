@@ -1,0 +1,8 @@
+{
+  "name": "vibe",
+  "description": "vibe: spec-first workflow harness, installed from the vibe binary.",
+  "owner": { "name": "Lennard Zuendorf" },
+  "plugins": [
+    { "name": "vibe", "description": "Spec-first workflow harness.", "source": "./droid", "category": "productivity" }
+  ]
+}

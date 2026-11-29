@@ -110,10 +110,23 @@ const STATE_TOKEN: &str = "{state}";
 
 /// Reads and validates `<data_dir>/content/policy.json`. Never fails.
 pub fn load_policy(data_dir: &Path) -> Loaded {
-    let mut errors = Vec::new();
     let path = data_dir.join("content").join("policy.json");
-    let show = path.display();
-    let bytes = match std::fs::read(&path) {
+    policy_from(std::fs::read(&path), &path.display().to_string())
+}
+
+/// [`load_policy`] for a resolved layout: the repository's own policy, else the embedded one.
+pub fn load_policy_paths(paths: &crate::paths::FlowPaths) -> Loaded {
+    let show = if paths.uses_embedded() {
+        "the embedded content/policy.json".to_string()
+    } else {
+        paths.policy_path().display().to_string()
+    };
+    policy_from(paths.read_data(POLICY_RELPATH), &show)
+}
+
+fn policy_from(read: std::io::Result<Vec<u8>>, show: &str) -> Loaded {
+    let mut errors = Vec::new();
+    let bytes = match read {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Loaded::default(),
         Err(err) => {

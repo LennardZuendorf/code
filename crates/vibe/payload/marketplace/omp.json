@@ -1,0 +1,8 @@
+{
+  "name": "vibe",
+  "description": "vibe: spec-first workflow harness, installed from the vibe binary.",
+  "owner": { "name": "Lennard Zuendorf", "url": "https://github.com/LennardZuendorf" },
+  "plugins": [
+    { "name": "vibe", "source": "./omp", "description": "Spec-first workflow harness.", "version": "{{version}}", "category": "productivity" }
+  ]
+}
