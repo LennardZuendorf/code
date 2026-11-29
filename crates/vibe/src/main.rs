@@ -292,12 +292,19 @@ fn uninstall_command(dry_run: bool) -> ExitCode {
 }
 
 fn doctor_command() -> ExitCode {
-    let paths = match Paths::from_env(&Env::from_process()) {
+    let env = Env::from_process();
+    let paths = match Paths::from_env(&env) {
         Ok(p) => p,
         Err(e) => return refuse(&e.to_string()),
     };
+    let cwd = match std::env::current_dir() {
+        Ok(d) => d,
+        Err(e) => return refuse(&format!("cannot read the current directory: {e}")),
+    };
     code(cmd::doctor::doctor(
         &paths,
+        &env,
+        &cwd,
         &mut io::stdout(),
         &mut io::stderr(),
     ))

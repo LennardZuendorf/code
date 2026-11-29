@@ -9,6 +9,7 @@ use vibe_core::lock::STALE;
 
 use super::common;
 use crate::paths::Paths;
+use crate::workspace::git;
 use crate::{state, store};
 
 /// Looks `name` up in the directories of `path_var`.
@@ -63,9 +64,48 @@ fn lock_line(path: &Path) -> String {
     )
 }
 
-/// Runs `vibe doctor` against the process environment. Exit 1 when a `problem` line is printed.
-pub fn doctor(paths: &Paths, out: &mut dyn Write, _err: &mut dyn Write) -> u8 {
-    let env = Env::from_process();
+/// The git work-tree root of `dir`, canonical; `None` when `dir` is not inside a work tree.
+fn worktree_root(dir: &Path) -> Option<PathBuf> {
+    let top = git::toplevel(dir).ok()?;
+    fs::canonicalize(&top).ok().or(Some(top))
+}
+
+/// Prints one `problem:` line for each of `CLAUDE_PROJECT_DIR` and `VIBE_ROOT` that points into a
+/// different git work tree than `cwd`'s, and returns how many it printed. Silent when the
+/// variable is unset or empty, when `cwd` is not in git, and when the target is not in git
+/// either (a task-workspace root is such a folder and is the intended flow root).
+fn misrouted_context(env: &Env, cwd: &Path, out: &mut dyn Write) -> usize {
+    let Some(here) = worktree_root(cwd) else {
+        return 0;
+    };
+    let mut problems = 0;
+    for key in ["CLAUDE_PROJECT_DIR", "VIBE_ROOT"] {
+        let Some(target) = env.var(key).filter(|v| !v.is_empty()) else {
+            continue;
+        };
+        let Some(there) = worktree_root(Path::new(target)) else {
+            continue;
+        };
+        if there != here {
+            problems += 1;
+            let _ = writeln!(
+                out,
+                "problem: {key}={target} is a different worktree than {} \u{2014} flow state will be read from {target}",
+                here.display()
+            );
+        }
+    }
+    problems
+}
+
+/// Runs `vibe doctor` against `env` and the work tree of `cwd`. Exit 1 when a `problem` line is printed.
+pub fn doctor(
+    paths: &Paths,
+    env: &Env,
+    cwd: &Path,
+    out: &mut dyn Write,
+    _err: &mut dyn Write,
+) -> u8 {
     let path_var = env.var("PATH");
     for name in ["claude", "codex", "opencode", "droid", "vibe-spec"] {
         match find_on_path(name, path_var) {
@@ -105,6 +145,7 @@ pub fn doctor(paths: &Paths, out: &mut dyn Write, _err: &mut dyn Write) -> u8 {
             let _ = writeln!(out, "problem state: {}", common::one_line(&e));
         }
     }
+    problems += misrouted_context(env, cwd, out);
     let _ = writeln!(out, "{}", lock_line(&paths.lock_file()));
     u8::from(problems > 0)
 }
