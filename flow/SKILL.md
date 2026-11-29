@@ -27,7 +27,7 @@ The cursor owns sequencing and artifact paths; state orders override delegated s
 
 ## Delegation protocol
 
-Announce and delegate each state procedure, or self-execute it if the delegate is unavailable or the user chooses self. Pin a model tier on every dispatch: `sonnet` for implementation and trace work; `opus` for design and review. Copy the state's orders into each subagent prompt; subagents receive no per-turn orders.
+Delegate each state procedure. If the delegate is unavailable, announce the degrade and run the step inline once; `doctor` reports which delegates are missing. Self-execution by choice needs the user's explicit word. Pin a model tier on every dispatch: `sonnet` for implementation and trace work; `opus` for design and review. Copy the state's orders into each subagent prompt; subagents receive no per-turn orders.
 
 ## Flows
 
@@ -63,6 +63,8 @@ Orders own sequencing and paths; delegates own method. Never edit `.vibe/run/flo
 At non-gated edges, run `vibe-flow state set <next>` yourself. Gates: `feature.plan>feature.impl` and `feature.verify>feature.compound` require human approval and `--confirm`.
 
 Output: brief technical English; answer first, one idea per sentence. Keep security and irreversible warnings in full; keep code, paths, commands byte-exact. Check policy with `vibe-flow policy decide`.
+
+You conduct this flow; delegates build. Each state: dispatch its delegate with the state's orders copied in, accept the result against the order's check, then run the transition. You write the cursor and verdicts only, except in a quick fix within its 3-file bound. Decide what spec, plan or code settle; ask the human only at the two gates, on scope escalation, before an irreversible step, or after 3 failed dispatches of one state.
 <!-- /vibe:doctrine -->
 
 <!-- vibe:orders:setup.detect -->
