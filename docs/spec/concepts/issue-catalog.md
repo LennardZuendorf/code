@@ -28,7 +28,7 @@ The [`spec-strategy-feature-tools`](../tech/spec/spec-feature-tools.md) branch w
 
 | Issue | State under this work |
 |---|---|
-| [#126](https://github.com/LennardZuendorf/vibe/issues/126) | Closed by this work: read-side contract tests, closeout once, mutation checks |
-| [#86](https://github.com/LennardZuendorf/vibe/issues/86) | Spec text only; provider and promotion protocol design stays deferred, no implementation authorized |
+| [#126](https://github.com/LennardZuendorf/vibe/issues/126) | Closes on merge: read-side contract tests, closeout once, mutation checks |
+| [#86](https://github.com/LennardZuendorf/vibe/issues/86) | Spec text only; its design continues in the instruct arc and this work authorizes no implementation |
 | [#107](https://github.com/LennardZuendorf/vibe/issues/107) | Spec text only; the OpenSpec backend (read, tick, archive) waits on its prerequisites |
 | [#52](https://github.com/LennardZuendorf/vibe/issues/52), [#118](https://github.com/LennardZuendorf/vibe/issues/118) | Roadmap only; no work here |

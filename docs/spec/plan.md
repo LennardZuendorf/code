@@ -46,4 +46,4 @@ Rust Instruct is active planning again. The trusted Flow runner precedes TUI wor
 | skill-revision | Tracks A/B/C/E delivered; reconcile Flow track D, the conditional tail and closeout in [#103](https://github.com/LennardZuendorf/vibe/issues/103) | IN PROGRESS |
 | config-namespace | [Seven shared-configuration operations under `vibe config`](tech/cli/cli-binary.md); old commands removed without aliases; merged and independently reviewed | DONE |
 | spec-projects-mcp | [Embedded spec, project storage and local Rust MCP](tech/spec/spec-projects-mcp.md); merged and independently reviewed | DONE |
-| spec-strategy-feature-tools | [Two spec op tools, strategy and feature, with `close`](tech/spec/spec-feature-tools.md); closes [#126](https://github.com/LennardZuendorf/vibe/issues/126), spec text only for #86 and #107, roadmap only for #52 and #118 | IN PROGRESS |
+| spec-strategy-feature-tools | [Two spec op tools, strategy and feature, with `close`](tech/spec/spec-feature-tools.md); closes [#126](https://github.com/LennardZuendorf/vibe/issues/126) on merge, spec text only for #86 and #107, roadmap only for #52 and #118 | IN PROGRESS |
