@@ -140,6 +140,14 @@ pub fn update<T>(
     Ok(out)
 }
 
+/// The entry `id` as it is now, read under the registry lock, which is released before this
+/// returns. Slow work that follows must not hold that lock: other writers give up on it after
+/// about two seconds.
+pub fn find_locked(paths: &Paths, id: &str) -> Result<Option<Entry>, String> {
+    let _held = acquire(&lock_file(paths))?;
+    Ok(load(paths)?.find(id).cloned())
+}
+
 fn acquire(path: &Path) -> Result<Lock, String> {
     for _ in 0..LOCK_TRIES {
         match Lock::acquire(path, STALE).map_err(|e| e.to_string())? {

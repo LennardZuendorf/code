@@ -34,19 +34,15 @@ pub fn run(env: &Env, paths: &Paths, id: &str, out: &mut dyn Write, err: &mut dy
         let _ = writeln!(err, "vibe: {}", one_line(&msg));
         return exit::USAGE;
     }
-    let result = lock_workspace(paths, id).and_then(|_held| {
-        registry::update(paths, |reg| {
-            let entry = reg
-                .find(id)
-                .cloned()
-                .ok_or_else(|| format!("no workspace {id:?}"))?;
-            // Everything that can refuse runs before a single file moves.
-            remove::preflight(env, &entry)?;
-            archive(&entry, out)?;
-            remove::execute(env, &entry, out, err)?;
-            reg.workspaces.retain(|e| e.id != id);
-            Ok(())
-        })
+    let result = lock_workspace(paths, id, "archive").and_then(|_held| {
+        // Slow work under the workspace lock only; see `remove::run`.
+        let entry =
+            registry::find_locked(paths, id)?.ok_or_else(|| format!("no workspace {id:?}"))?;
+        // Everything that can refuse runs before a single file moves.
+        remove::preflight(env, &entry)?;
+        archive(&entry, out)?;
+        remove::execute(env, &entry, out, err)?;
+        remove::drop_entry(paths, &entry, "archived")
     });
     guard::finish(result, err)
 }

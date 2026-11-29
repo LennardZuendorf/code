@@ -69,6 +69,15 @@ fresh-install stranger-eval pass that hardens the no-git / no-jq / no-awk target
   folders and files the workspace did not create refuse before anything is deleted;
   links are removed, never followed; the branch is kept. An interrupted removal is
   finished by running it again.
+- **Shorter lock holds** (vibe#44): `remove` and `archive` do their slow work under the
+  per-workspace lock only and take the registry lock briefly, to read the entry and to
+  drop it (refusing if it changed meanwhile), so a concurrent `task start` is not starved.
+  The held-lock message names the waiting command. The ignored-files warning prints one
+  line per wholly ignored folder instead of one per file. A refusal caused by a changed
+  `VIBE_WORKSPACES` or `HOME` says so. `task start` seeds the cursor only when it is given
+  a brief. `vibe doctor` lists `workspaces.lock` and `workspace-<id>.lock` files with their
+  age, and a gated e2e test SIGKILLs a real `task start` to prove the leftover lock, the
+  doctor line and the resume.
 - **`vibe task archive <id>`** (vibe#48): moves spec residue — everything under the
   workspace `spec/` folder, plus uncommitted or ignored files under
   `docs/spec/features/<id>/` and `docs/superpowers/{specs,plans}/*<id>*` — into the

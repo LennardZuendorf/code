@@ -328,11 +328,11 @@ fn ignored_files_are_named_before_removal() {
         out.stderr
     );
     assert!(
-        out.stderr.contains("warn: api has 2 ignored files:"),
+        out.stderr.contains("warn: api has 2 ignored paths:"),
         "{}",
         out.stderr
     );
-    for path in [".env", "build/out.bin"] {
+    for path in [".env", "build/"] {
         assert!(out.stderr.contains(path), "{path} is named: {}", out.stderr);
     }
     assert!(
@@ -507,4 +507,97 @@ fn failure_on_the_second_repo_leaves_a_state_a_rerun_completes() {
     assert!(!ws.exists() && !fx.has_entry(ID));
     assert_eq!(worktrees(&api), vec![api.display().to_string()]);
     assert_eq!(worktrees(&web), vec![web.display().to_string()]);
+}
+
+#[test]
+fn a_changed_workspaces_root_is_named_as_the_env_mismatch() {
+    let (fx, _main) = idle_workspace("tr-env-mismatch");
+    let other = fx.base.join("other-ws");
+    fs::create_dir_all(&other).unwrap();
+    let ws_before = snapshot(&fx.ws(ID));
+    let registry_before = fs::read(fx.store().join("workspaces.json")).unwrap();
+
+    let mut cmd = fx.command(&fx.plain_dir());
+    cmd.args(["task", "remove", ID])
+        .env("VIBE_WORKSPACES", &other);
+    let o = common::output(&mut cmd).unwrap();
+    let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+
+    assert_eq!(o.status.code(), Some(1), "{stderr}");
+    assert!(stderr.starts_with("vibe: "), "{stderr}");
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert!(
+        stderr.contains("VIBE_WORKSPACES") && stderr.contains("HOME"),
+        "the message names the env that moved the workspaces root: {stderr}"
+    );
+    assert!(
+        stderr.contains(&fx.ws_root().display().to_string())
+            && stderr.contains(&other.display().to_string()),
+        "the stored root and the current workspaces root are both shown: {stderr}"
+    );
+    assert!(
+        !stderr.contains("registry entry was edited"),
+        "an env change is not an edit: {stderr}"
+    );
+    assert_eq!(snapshot(&fx.ws(ID)), ws_before, "nothing was deleted");
+    assert_eq!(
+        fs::read(fx.store().join("workspaces.json")).unwrap(),
+        registry_before
+    );
+}
+
+#[test]
+fn ignored_build_folders_are_one_line_each_but_spec_files_stay_per_file() {
+    let (fx, _main) = idle_workspace("tr-ignored-big");
+    let ws = fx.ws(ID);
+    let api = ws.join("api");
+    put(
+        &api.join(".gitignore"),
+        ".env\nbuild/\nnode_modules/\ndocs/spec/features/login-fix/\n",
+    );
+    commit_all(&api, "ignore build output and local spec");
+    put(&api.join(".env"), "TOKEN=secret\n");
+    for n in 0..300 {
+        put(&api.join(format!("build/deep/f{n}.bin")), "x\n");
+        put(&api.join(format!("node_modules/pkg/f{n}.js")), "x\n");
+    }
+    put(
+        &api.join("docs/spec/features/login-fix/spec.md"),
+        "# local\n",
+    );
+
+    let out = fx.vibe(&fx.plain_dir(), &["task", "remove", ID]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stderr.lines().count() < 20,
+        "one line per ignored folder, not one per file ({} lines): {}",
+        out.stderr.lines().count(),
+        out.stderr.lines().take(12).collect::<Vec<_>>().join("\n")
+    );
+    assert!(
+        out.stderr.contains("warn: api has 4 ignored paths"),
+        "{}",
+        out.stderr
+    );
+    for named in ["other build/\n", "other node_modules/\n", "other .env\n"] {
+        assert!(out.stderr.contains(named), "{named:?}: {}", out.stderr);
+    }
+    assert!(
+        !out.stderr.contains("f0.bin") && !out.stderr.contains("f0.js"),
+        "{}",
+        out.stderr
+    );
+    // Spec residue is decided per file, so a wholly ignored spec folder is still named per file.
+    assert!(
+        out.stderr
+            .contains("spec  docs/spec/features/login-fix/spec.md"),
+        "{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.contains(&format!("vibe task archive {ID}")),
+        "{}",
+        out.stderr
+    );
+    assert!(!ws.exists());
 }

@@ -451,7 +451,7 @@ After install, every harness session start re-projects the store. When something
 
 Projection allows intentionally linked configuration roots and internal directory links. It refuses symlinked target files and descendant paths that escape the resolved root or cross dangling links. Linked read-only store inputs remain supported.
 
-A heartbeat keeps the exclusive projection lock fresh during CLI work. Age alone does not prove its holder stopped. If a crash leaves a lock, `vibe doctor` identifies it; independently verify the holder stopped, then remove that exact lock file and retry.
+A heartbeat keeps the exclusive projection lock fresh during CLI work. Age alone does not prove its holder stopped. If a crash leaves a lock, `vibe doctor` identifies it; independently verify the holder stopped, then remove that exact lock file and retry. The same holds for the task workspace locks in the store (`workspaces.lock`, `workspace-<id>.lock`): a killed `vibe task` run leaves them, and `vibe doctor` lists each one with its age.
 
 | Variable | Effect |
 |---|---|
@@ -478,7 +478,7 @@ vibe task remove login-fix                  # remove the workspace; the branch s
 
 `start` takes `--from BASE` (the ref each new branch is cut from), `--branch B` (default `task/<id>`) and `--brief-file FILE` (instead of `--brief`). Without a brief the workspace stays idle. After `start`, run `cd <workspace> && claude`.
 
-`remove` and `archive` refuse only a workspace that is mid-flow (finish with compound, or `vibe flow --root <path> state set idle`). Uncommitted and git-ignored files do not block them: both commands name every such file in a `warn:` block first, and `archive` is how to keep task spec files. They also refuse a registry entry or folder that is not what `start` made, and they never follow a symlink.
+`remove` and `archive` refuse only a workspace that is mid-flow (finish with compound, or `vibe flow --root <path> state set idle`). Uncommitted and git-ignored files do not block them: both commands name every such path in a `warn:` block first (a wholly ignored folder such as `target/` or `node_modules/` is one `name/` line; spec files stay one line each), and `archive` is how to keep task spec files. They also refuse a registry entry or folder that is not what `start` made, and they never follow a symlink.
 
 `vibe flow …` passes its arguments through to the flow tool (`vibe flow state get`, `vibe flow --root <path> state set idle`), as `vibe spec …` does for the spec tool.
 

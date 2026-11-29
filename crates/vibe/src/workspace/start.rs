@@ -152,7 +152,7 @@ fn start(env: &Env, paths: &Paths, cwd: &Path, req: &StartRequest) -> Result<Vec
     }
 
     // One start per workspace at a time; the registry lock is taken inside, briefly.
-    let _held = lock_workspace(paths, &want.id)?;
+    let _held = lock_workspace(paths, &want.id, "start")?;
     let layout = Layout {
         root: want.root.clone(),
     };
@@ -210,19 +210,30 @@ fn start(env: &Env, paths: &Paths, cwd: &Path, req: &StartRequest) -> Result<Vec
     Ok(lines)
 }
 
-/// Takes the per-workspace lock, waiting for a concurrent start to finish.
-pub(super) fn lock_workspace(paths: &Paths, id: &str) -> Result<Lock, String> {
-    let path = paths.store.join(format!("workspace-{id}.lock"));
-    for _ in 0..LOCK_TRIES {
+/// Takes the per-workspace lock, waiting for a concurrent `verb` (`start`, `remove` or
+/// `archive`) on the same workspace to finish.
+pub(super) fn lock_workspace(paths: &Paths, id: &str, verb: &str) -> Result<Lock, String> {
+    lock_workspace_tries(paths, id, verb, LOCK_TRIES)
+}
+
+/// [`lock_workspace`] with the number of attempts as a seam, so the refusal is testable fast.
+fn lock_workspace_tries(paths: &Paths, id: &str, verb: &str, tries: u32) -> Result<Lock, String> {
+    let path = workspace_lock_file(paths, id);
+    for _ in 0..tries {
         match Lock::acquire(&path, STALE).map_err(|e| e.to_string())? {
             Acquired::Got(lock) => return Ok(lock),
             Acquired::Busy => std::thread::sleep(LOCK_WAIT),
         }
     }
     Err(format!(
-        "{}: another start of {id} holds the lock; verify the holder before manual recovery",
+        "{}: another {verb} of {id} holds the lock; verify the holder before manual recovery",
         path.display()
     ))
+}
+
+/// `<store>/workspace-<id>.lock`: held for the whole of one start, remove or archive.
+fn workspace_lock_file(paths: &Paths, id: &str) -> std::path::PathBuf {
+    paths.store.join(format!("workspace-{id}.lock"))
 }
 
 /// Runs the embedded spec tool with an explicit cwd and environment; returns its JSON output.
@@ -521,4 +532,40 @@ fn add_worktree(repo: &Repo, branch: &str) -> Result<(), String> {
     }
     git::worktree_add(&repo.main_checkout, &repo.path, branch, &repo.base)
         .map_err(|e| format!("{}: {e}", repo.name))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use vibe_core::testscratch::scratch;
+
+    fn paths(root: &Path) -> Paths {
+        let env = Env::new(
+            [
+                ("HOME".to_string(), root.display().to_string()),
+                (
+                    "VIBE_STORE".to_string(),
+                    root.join("store").display().to_string(),
+                ),
+            ],
+            false,
+        );
+        Paths::from_env(&env).unwrap()
+    }
+
+    #[test]
+    fn a_busy_workspace_lock_names_the_command_that_waited() {
+        let dir = scratch("vibe", "ws-lock-verb");
+        let p = paths(&dir);
+        let _held = lock_workspace(&p, "x", "start").unwrap();
+        for verb in ["start", "remove", "archive"] {
+            let err = lock_workspace_tries(&p, "x", verb, 1).unwrap_err();
+            assert!(
+                err.contains(&format!("another {verb} of x holds the lock")),
+                "{verb}: {err}"
+            );
+            assert!(err.contains("workspace-x.lock"), "{err}");
+        }
+    }
 }

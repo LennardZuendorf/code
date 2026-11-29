@@ -86,7 +86,7 @@ pub fn worktree_files(repo: &Repo, id: &str) -> Result<Vec<String>, String> {
         return Ok(Vec::new());
     }
     let changes = git::changes(&repo.path).map_err(|e| format!("{}: {e}", repo.name))?;
-    let ignored = git::ignored(&repo.path).map_err(|e| format!("{}: {e}", repo.name))?;
+    let ignored = git::ignored_spec(&repo.path).map_err(|e| format!("{}: {e}", repo.name))?;
     let mut out: Vec<String> = changes
         .into_iter()
         .map(|c| c.path)

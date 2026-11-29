@@ -349,7 +349,7 @@ fn ignored_spec_files_are_residue() {
         "the unrelated ignored file is not archived"
     );
     assert!(
-        out.stderr.contains("warn: api has 1 ignored files:") && out.stderr.contains("secrets.env"),
+        out.stderr.contains("warn: api has 1 ignored paths:") && out.stderr.contains("secrets.env"),
         "the unrelated ignored file is named before it is lost: {}",
         out.stderr
     );

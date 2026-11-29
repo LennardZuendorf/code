@@ -7,6 +7,9 @@
 //! Order: [`preflight`] (nothing changed yet), warn, read the cursors once more, remove the
 //! repository worktrees, remove only the recognised workspace files, then drop the registry
 //! entry last. Nothing is deleted through a symlink: links are removed, never followed.
+//!
+//! Locks: the whole command runs under the per-workspace lock. The registry lock is held only
+//! to read the entry and to drop it ([`drop_entry`]), never across the slow git work.
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Component, Path};
@@ -28,18 +31,32 @@ pub fn run(env: &Env, paths: &Paths, id: &str, out: &mut dyn Write, err: &mut dy
         let _ = writeln!(err, "vibe: {}", one_line(&msg));
         return exit::USAGE;
     }
-    let result = lock_workspace(paths, id).and_then(|_held| {
-        registry::update(paths, |reg| {
-            let entry = reg
-                .find(id)
-                .cloned()
-                .ok_or_else(|| format!("no workspace {id:?}"))?;
-            execute(env, &entry, out, err)?;
-            reg.workspaces.retain(|e| e.id != id);
-            Ok(())
-        })
+    let result = lock_workspace(paths, id, "remove").and_then(|_held| {
+        // The slow work runs under the workspace lock only; the registry lock is taken for the
+        // read and again for the final write, so a concurrent `task start other` is not starved.
+        let entry =
+            registry::find_locked(paths, id)?.ok_or_else(|| format!("no workspace {id:?}"))?;
+        execute(env, &entry, out, err)?;
+        drop_entry(paths, &entry, "removed")
     });
     guard::finish(result, err)
+}
+
+/// Drops `entry` from the registry once its workspace is gone. Under the registry lock it first
+/// checks that the entry is still exactly what the command read: every writer of an entry holds
+/// the workspace lock, so a difference means a hand edit, and the command stops rather than
+/// overwrite it.
+pub(super) fn drop_entry(paths: &Paths, entry: &Entry, verb: &str) -> Result<(), String> {
+    registry::update(paths, |reg| {
+        if reg.find(&entry.id) != Some(entry) {
+            return Err(format!(
+                "{} changed in the registry while it was being {verb} — the registry was left as it is; inspect it before re-running",
+                entry.id
+            ));
+        }
+        reg.workspaces.retain(|e| e.id != entry.id);
+        Ok(())
+    })
 }
 
 /// Everything that can refuse a removal, checked before anything is changed: the paths in the
@@ -102,7 +119,21 @@ fn check_paths(env: &Env, entry: &Entry) -> Result<(), String> {
     let parent_ok = root
         .parent()
         .is_some_and(|p| canonical(p) == canonical(&base));
-    if root.file_name().and_then(|n| n.to_str()) != Some(entry.id.as_str()) || !parent_ok {
+    let named_for_id = root.file_name().and_then(|n| n.to_str()) == Some(entry.id.as_str());
+    if named_for_id && !parent_ok {
+        // The entry is shaped as `task start` made it, but under another workspaces root: the
+        // environment moved, not the registry.
+        let stored = root.parent().unwrap_or(root);
+        return bad(format!(
+            "workspace root {} is under {}, but the current workspaces root is {} — VIBE_WORKSPACES or HOME changed since {} was created; restore it to {} and re-run",
+            root.display(),
+            stored.display(),
+            base.display(),
+            entry.id,
+            stored.display()
+        ));
+    }
+    if !named_for_id || !parent_ok {
         return bad(format!(
             "workspace root {} is not {}/{} — the registry entry was edited; fix or delete it by hand",
             root.display(),
@@ -261,9 +292,9 @@ fn warn_uncommitted(entry: &Entry, err: &mut dyn Write) -> Result<(), String> {
             .map(|c| c.path)
             .filter(|rel| residue::exists(&repo.path.join(rel)))
             .collect();
-        spec_at_risk |= warn_files(err, &repo.name, "uncommitted", paths, &entry.id);
-        let ignored = super::git::ignored(&repo.path).map_err(|e| format!("{}: {e}", repo.name))?;
-        spec_at_risk |= warn_files(err, &repo.name, "ignored", ignored, &entry.id);
+        spec_at_risk |= warn_files(err, &repo.name, "uncommitted files", paths, &entry.id);
+        let ignored = ignored_to_warn(&repo.path).map_err(|e| format!("{}: {e}", repo.name))?;
+        spec_at_risk |= warn_files(err, &repo.name, "ignored paths", ignored, &entry.id);
     }
     let layout = Layout {
         root: entry.root.clone(),
@@ -291,6 +322,19 @@ fn warn_uncommitted(entry: &Entry, err: &mut dyn Write) -> Result<(), String> {
     Ok(())
 }
 
+/// The ignored paths that will be lost, for the warning: spec files one by one (archive decides
+/// per file), everything else with a wholly ignored folder as one `name/` entry. A build
+/// folder is one line, not one per file.
+fn ignored_to_warn(worktree: &Path) -> Result<Vec<String>, String> {
+    let mut out = super::git::ignored_spec(worktree)?;
+    out.extend(
+        super::git::ignored_collapsed(worktree)?
+            .into_iter()
+            .filter(|p| !residue::is_spec_path(p)),
+    );
+    Ok(out)
+}
+
 /// Prints one `warn:` block naming `paths` (sorted); returns whether task spec is among them.
 fn warn_files(
     err: &mut dyn Write,
@@ -303,7 +347,7 @@ fn warn_files(
         return false;
     }
     paths.sort();
-    let _ = writeln!(err, "warn: {repo} has {} {kind} files:", paths.len());
+    let _ = writeln!(err, "warn: {repo} has {} {kind}:", paths.len());
     for rel in &paths {
         let tag = if residue::is_spec_path(rel) {
             "spec "

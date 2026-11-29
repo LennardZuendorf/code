@@ -136,20 +136,21 @@ pub fn worktree_prune(main: &Path) -> Result<(), String> {
 /// The harness's own run folder; it is excluded from git and holds no user data.
 const RUN_DIR: &str = ".vibe/run/";
 
-/// Every git-ignored file in `dir`, relative to it and sorted, apart from the harness's own
-/// `.vibe/run/` stanza. `git worktree remove --force` deletes these without a trace, so they
-/// are named before removal.
-pub fn ignored(dir: &Path) -> Result<Vec<String>, String> {
-    let text = run(
-        dir,
-        &[
-            "ls-files",
-            "--others",
-            "--ignored",
-            "--exclude-standard",
-            "-z",
-        ],
-    )?;
+/// The spec areas of a worktree (see [`super::residue::is_spec_path`]).
+pub const SPEC_AREAS: [&str; 2] = ["docs/spec", "docs/superpowers"];
+
+/// `git ls-files` for the ignored, untracked paths in `dir`, apart from the harness's own
+/// `.vibe/run/` stanza, sorted. `extra` are further arguments (`--directory`, a pathspec).
+fn ls_ignored(dir: &Path, extra: &[&str]) -> Result<Vec<String>, String> {
+    let mut args = vec![
+        "ls-files",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "-z",
+    ];
+    args.extend_from_slice(extra);
+    let text = run(dir, &args)?;
     let mut out: Vec<String> = text
         .split('\0')
         .filter(|p| !p.is_empty() && !p.starts_with(RUN_DIR))
@@ -157,6 +158,44 @@ pub fn ignored(dir: &Path) -> Result<Vec<String>, String> {
         .collect();
     out.sort();
     Ok(out)
+}
+
+/// Every git-ignored file under the spec areas of `dir` ([`SPEC_AREAS`]), relative to it and
+/// sorted. The pathspec keeps git from walking build output elsewhere in the worktree; spec
+/// residue is decided per file, so these are never collapsed.
+pub fn ignored_spec(dir: &Path) -> Result<Vec<String>, String> {
+    let mut extra = vec!["--"];
+    extra.extend(SPEC_AREAS);
+    ls_ignored(dir, &extra)
+}
+
+/// Every git-ignored path in `dir` with wholly ignored folders collapsed to one `name/` entry
+/// (`target/`, `node_modules/`), relative to it and sorted, apart from the harness's own
+/// `.vibe/run/` stanza. `git worktree remove --force` deletes these without a trace, so they
+/// are named before removal, but a build folder is one line, not tens of thousands.
+pub fn ignored_collapsed(dir: &Path) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for entry in ls_ignored(dir, &["--directory"])? {
+        if must_expand(&entry) {
+            out.extend(ls_ignored(dir, &["--", &entry])?);
+        } else {
+            out.push(entry);
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// Whether a collapsed folder is the harness's run area or a spec area, or holds one: `.vibe/`
+/// is collapsed when the run dir is all it holds, `docs/` when only an ignored spec folder is
+/// in it. Those are listed file by file, so that only the run dir is left out and spec files
+/// stay per file. They are small.
+fn must_expand(entry: &str) -> bool {
+    entry.ends_with('/')
+        && (RUN_DIR.starts_with(entry)
+            || SPEC_AREAS
+                .iter()
+                .any(|area| format!("{area}/").starts_with(entry)))
 }
 
 /// The uncommitted paths in `dir`, untracked files included.
@@ -354,14 +393,14 @@ mod tests {
     }
 
     #[test]
-    fn ignored_lists_files_but_not_the_harness_run_dir() {
+    fn ignored_collapsed_names_folders_once_and_skips_the_harness_run_dir() {
         let s = scratch("vibe", "git-ignored");
         let repo = s.join("r");
         init_repo(&repo);
         fs::write(repo.join(".gitignore"), ".env\nbuild/\n/.vibe/run/\n").unwrap();
         git(&repo, &["add", "-A"]);
         git(&repo, &["commit", "-q", "-m", "ignore"]);
-        assert_eq!(ignored(&repo).unwrap(), Vec::<String>::new());
+        assert_eq!(ignored_collapsed(&repo).unwrap(), Vec::<String>::new());
         fs::create_dir_all(repo.join("build/deep")).unwrap();
         fs::create_dir_all(repo.join(".vibe/run/flow")).unwrap();
         fs::write(repo.join(".env"), "x\n").unwrap();
@@ -369,9 +408,39 @@ mod tests {
         fs::write(repo.join("build/b.bin"), "x\n").unwrap();
         fs::write(repo.join(".vibe/run/flow/state.json"), "{}\n").unwrap();
         fs::write(repo.join("tracked-not-ignored.txt"), "x\n").unwrap();
+        assert_eq!(ignored_collapsed(&repo).unwrap(), [".env", "build/"]);
+    }
+
+    #[test]
+    fn ignored_spec_lists_spec_files_one_by_one_and_nothing_else() {
+        let s = scratch("vibe", "git-ignored-spec");
+        let repo = s.join("r");
+        init_repo(&repo);
+        fs::write(
+            repo.join(".gitignore"),
+            ".env\nbuild/\ndocs/spec/features/x/\ndocs/superpowers/plans/*.md\n",
+        )
+        .unwrap();
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-q", "-m", "ignore"]);
+        for rel in [
+            ".env",
+            "build/a.bin",
+            "docs/spec/features/x/spec.md",
+            "docs/spec/features/x/deep/more.md",
+            "docs/superpowers/plans/p.md",
+        ] {
+            let path = repo.join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "x\n").unwrap();
+        }
         assert_eq!(
-            ignored(&repo).unwrap(),
-            [".env", "build/b.bin", "build/deep/a.bin"]
+            ignored_spec(&repo).unwrap(),
+            [
+                "docs/spec/features/x/deep/more.md",
+                "docs/spec/features/x/spec.md",
+                "docs/superpowers/plans/p.md"
+            ]
         );
     }
 
