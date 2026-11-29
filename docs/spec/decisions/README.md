@@ -1,6 +1,6 @@
 ---
 type: hub
-updated: 2026-10-24
+updated: 2026-11-29
 ---
 
 # Decisions
@@ -45,3 +45,4 @@ Index of the architecture decisions; each decision is its own note in this folde
 - [D46 — Promote, then delete](d46-promote-then-delete.md)
 - [D47 — Router + tooth](d47-router-tooth.md)
 - [D48 — Global store and harness projection (v0.5)](d48-global-store-and-projection.md)
+- [D49 — Task workspaces and one full `vibe` CLI (v0.5)](d49-task-workspaces-and-the-full-vibe-cli.md)

@@ -3,12 +3,12 @@ type: hub
 scope: implementation
 covers: feature sequence, binary gates, validation criteria, open decisions
 children: [concepts/feature-sequence.md, concepts/shared-feature-sequence.md, parts/spec/concepts/spec-feature-sequence.md, parts/flow/concepts/flow-feature-sequence.md, parts/instruct/concepts/instruct-feature-sequence.md, parts/cli/concepts/cli-feature-sequence.md, concepts/issue-catalog.md, concepts/feature-boundaries.md, concepts/delivered-features.md, concepts/spec-vs-implementation.md, decisions/README.md, questions/resolved-open-items.md]
-updated: 2026-11-12
+updated: 2026-11-29
 ---
 
 # vibe — Implementation Plan
 
-Single-purpose repo: build the self-hosting vibe workflow harness. This plan is current-only — delivered work collapses to notes, no long-horizon backlog. The active arc is v0.4: three tools, one language, no bundle — `spec`, `flow`, and `instruct` rewritten as independent static Rust binaries, sequenced as binary-gated features F1–F25 below. The queued arc is v0.5: the `vibe` CLI front door — worktree lifecycle, global spec management, global blocks (C1–C6, own section below).
+Single-purpose repo: build the self-hosting vibe workflow harness. This plan is current-only — delivered work collapses to notes, no long-horizon backlog. The active arc is v0.4: three tools, one language, no bundle — `spec`, `flow`, and `instruct` rewritten as independent static Rust binaries, sequenced as binary-gated features F1–F25 below. The queued arc is v0.5: the `vibe` CLI front door — task workspaces (C2, C3, C6 shipped as `vibe task`), global spec management, global blocks (C1–C6, own section below).
 
 **Active plan: Flow rows only.** On 2026-11-11 the owner narrowed the active implementation plan to the Flow rows (F5–F10) and deferred the instruct work and its integration contracts ([#83](https://github.com/LennardZuendorf/vibe/issues/83), [#84](https://github.com/LennardZuendorf/vibe/issues/84), [#85](https://github.com/LennardZuendorf/vibe/issues/85), [#86](https://github.com/LennardZuendorf/vibe/issues/86)) — deferred, not cancelled, and none of the four authorizes implementation. [Feature Sequence](concepts/feature-sequence.md) → Active focus holds the detail.
 

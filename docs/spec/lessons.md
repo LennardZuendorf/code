@@ -956,3 +956,57 @@ Tags make entries retrievable — scan for tags matching the work in hand.
 **Rule:** After both writers finish, retry the original stale token; require revision_changed, one publication and unchanged winner content/history. Require a fresh coherent reader snapshot after the writer finishes. Label timing by test name and child PID; keep send time, actual response wait and queue-drain totals distinct. Use one bounded integration receive guard separate from direct responsiveness, acquisition and publication/cancellation deadlines. Increasing that guard establishes no production latency improvement. Run host Clippy after adding tests and place test modules after production items.
 **Tags:** concurrency, timing, tests, verification, clippy
 **Date:** 2026-11-12
+
+### Assert absence on path components, not substrings
+**Pattern:** A test asserted that a path was absent from output by substring. Scratch paths embed generated names, so a substring can match inside a longer name, or miss, by accident.
+**Rule:** Assert absence on exact path components (split the path, compare each component), never on a substring of a path that can embed scratch or test names.
+**Tags:** tests, paths, fixtures, discriminating-tests
+**Date:** 2026-11-29
+
+### Verify the comparison premise against the producer before a parity test
+**Pattern:** The bootstrap parity test was written to compare a `vibe:flow` block against `install.sh --local`. `install.sh` writes no such block (only the legacy `vibe:rules` block), so the planned comparison had no second side.
+**Rule:** Before writing a parity test, run the producer and confirm it emits the thing to compare. Then pick the compared set from the producer's real output and name what is excluded and why.
+**Tags:** tests, parity, planning, install
+**Date:** 2026-11-29
+
+### Do not hold a short-timeout shared lock across slow external work
+**Pattern:** `task remove` held the registry lock, which other writers abandon after about two seconds, while it ran git worktree removal. A second command failed on a lock the first did not need.
+**Rule:** Take a per-resource lock for the whole operation. Take the shared lock only to read the entry and to apply the final change, and re-check under it that the entry is unchanged before applying.
+**Tags:** rust, locks, concurrency, registry, safety
+**Date:** 2026-11-29
+
+### Test lock-hold regressions in-process with an output-writer hook
+**Pattern:** A sleep-based test for "the registry lock is free during slow work" was timing-dependent and could pass while the lock was held.
+**Rule:** Probe the lock from inside the command: pass an output writer whose first write tries to acquire the lock and records the result. No sleeps. Plant the defect (hold the lock across the slow step) and watch the test fail.
+**Tags:** rust, locks, tests, concurrency, discriminating-tests
+**Date:** 2026-11-29
+
+### Prove kill recovery with a real SIGKILL at a deterministic point
+**Pattern:** Recovery from a killed `task start` was argued from code reading. A timed kill hits a different step on each run.
+**Rule:** SIGKILL a real process at a fixed point by blocking it in a git hook (`post-checkout`, which runs inside `git worktree add`). Wait for the hook's marker file, kill, then release the orphaned hook so no process or lock leaks. Assert the leftover state, then re-run and assert recovery.
+**Tags:** tests, recovery, locks, git, process
+**Date:** 2026-11-29
+
+### A path-listing warning must account for what `git status` hides
+**Pattern:** The removal warning listed only `git status` paths. Ignored files (`target/`, `node_modules/`) are hidden by default, so a removal dropped files the warning never named, and listing every file under a build folder drowned the real ones.
+**Rule:** List ignored files with a separate call. Collapse wholly ignored folders with `--directory` to one line each, and keep per-file lines only where the decision is per file (spec files). Restrict with a pathspec.
+**Tags:** git, safety, data-loss, warnings, parsing
+**Date:** 2026-11-29
+
+### vibe-core locks never expire; doctor and tests must account for that
+**Pattern:** A killed `task` run left its lock file, and later runs waited on it for a minute. `vibe doctor` named only the store lock. A test also waited on a held lock without checking the lock-wait constant, so it ran for the whole wait.
+**Rule:** `vibe doctor` names every lock file a command can leave behind (`workspaces.lock` and each `workspace-<id>.lock`) with its age. A test that waits on a held lock reads the wait constant first, or uses a seam for the attempt count, so a refusal is checked fast.
+**Tags:** rust, locks, doctor, recovery, tests
+**Date:** 2026-11-29
+
+### Run the whole preflight before any mutation
+**Pattern:** `archive` moved residue files before `remove` checked its own refusals (unrecognised files, entry paths). A refusal then left the workspace half-archived.
+**Rule:** Expose the refusing checks as one preflight and run all of it, for every step of a compound command, before the first file moves. Test that each refusal leaves every file in place.
+**Tags:** rust, safety, atomicity, archive, tests
+**Date:** 2026-11-29
+
+### Copy to a temporary name in the destination folder, then rename
+**Pattern:** The cross-device fallback of a file move copied straight to the destination, so a copy that failed half way left a partial file there.
+**Rule:** Copy to a temporary name in the destination folder, then rename into place. Clean the temporary file on every error path and keep the source until the rename succeeds. Test with a copy that fails half way and a rename that fails.
+**Tags:** rust, io, atomicity, safety, archive
+**Date:** 2026-11-29

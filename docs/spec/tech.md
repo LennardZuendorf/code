@@ -2,7 +2,7 @@
 type: hub
 scope: technical
 children: [tech/contracts.md, tech/rust.md, tech/instruct.md, tech/spec.md, tech/cli.md]
-updated: 2026-11-12
+updated: 2026-11-29
 ---
 
 # vibe — Technical Architecture
@@ -23,7 +23,7 @@ cursor as an absence-only fallback. Legacy-only targets keep their existing
 cursor until Rust migrates them. This source status does not establish a
 published release or an installed runtime. F7 transition gates/ledger and F8
 Rust injection remain target work. The queued v0.5 arc adds one front door —
-the `vibe` CLI — plus worktree lifecycle and a global spec space over the same
+the `vibe` CLI — plus task workspaces and a global spec space over the same
 three tools ([tech-cli.md](tech/cli.md)).
 
 ## Concepts
@@ -55,7 +55,7 @@ three tools ([tech-cli.md](tech/cli.md)).
 | [tech-rust.md](tech/rust.md) | Workspace, crates, shim discovery, oracles and parity, TUI, signals, distribution, CI. |
 | [tech-instruct.md](tech/instruct.md) | Tiers, budgets, block format, lints, sources and sync, platform file targets. |
 | [tech-spec.md](tech/spec.md) | Root discovery, migration, OpenSpec interchange, strictness, subagents, hooks. |
-| [tech-cli.md](tech/cli.md) | The `vibe` front door (v0.5): dispatcher, repo registry, worktree lifecycle, global spec space, global blocks. |
+| [tech-cli.md](tech/cli.md) | The `vibe` front door (v0.5): dispatcher, workspace registry, task workspaces, global spec space, global blocks. |
 
 ## Features
 

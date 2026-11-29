@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-10-19
+updated: 2026-11-29
 ---
 
 # Information Hierarchy
@@ -13,5 +13,5 @@ updated: 2026-10-19
 | `docs/spec/**` | What are we building, why, how, and what remains? |
 | The three skills (`spec`, `flow`, `instruct`) | What should the agent do right now, for which tool? |
 | The `flow` TUI | What are the live cursor, legal next states, and recent history, at a glance? |
-| `vibe worktree` (v0.5) | Where does this feature run, and what state is its isolated workspace in? |
+| `vibe task` (v0.5) | Where does this task run, and what state is its isolated workspace in? |
 | `~/.config/vibe/` global tier: registry, global lessons, global blocks (v0.5) | What do I carry across repos and machines — and what is every registered project doing? |
