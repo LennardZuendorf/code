@@ -54,6 +54,7 @@ impl std::error::Error for SpecError {}
 pub struct SpecApi {
     pub(crate) runtime: Runtime,
     pub(crate) control: Option<crate::InvocationControl>,
+    pub(crate) sink: Option<crate::feature_ops::SinkHandle>,
 }
 impl SpecApi {
     pub fn new(runtime: Runtime) -> Result<Self, SpecError> {
@@ -66,7 +67,18 @@ impl SpecApi {
         Ok(Self {
             runtime,
             control: None,
+            sink: None,
         })
+    }
+    /// Report committed feature changes (`spec_feature` `task` and `write`) to `sink`.
+    /// Without a sink, events are dropped. The sink runs on the calling thread after the
+    /// transaction has committed and its lock is released, so spec state is already
+    /// durable when it runs. A panicking sink unwinds the call after the write; it
+    /// never leaves a lock or a partial write behind. Events are not caught or retried.
+    #[must_use]
+    pub fn with_change_sink(mut self, sink: std::sync::Arc<dyn crate::ChangeSink>) -> Self {
+        self.sink = Some(crate::feature_ops::SinkHandle(sink));
+        self
     }
     pub fn resolve_context(
         &self,

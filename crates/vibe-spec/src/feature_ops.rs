@@ -13,6 +13,37 @@ use crate::tasks::{Form, TickError, tasks, tick};
 use crate::text::is_date;
 use crate::{ContextSelector, SpecApi, SpecContext, SpecError, SpecResponse, StorageMode};
 
+/// One committed change to a feature's bound artifacts.
+///
+/// A `task` op reports `id: Some(task id)` with `from`/`to` the task's status
+/// before and after (`todo` | `in-progress` | `done`). A `write` op reports
+/// `id: None` with `from`/`to` the feature digest before and after. `digest`
+/// is always the feature digest after the change, as `status` reports it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangeEvent {
+    pub feature: String,
+    pub id: Option<String>,
+    pub from: String,
+    pub to: String,
+    pub digest: String,
+}
+
+/// Receives one [`ChangeEvent`] per committed `task` or `write`, never for a
+/// refusal, a strategy write or a close. `emit` runs after the transaction
+/// has committed and its lock is released; it must not block for long.
+pub trait ChangeSink: Send + Sync {
+    fn emit(&self, event: &ChangeEvent);
+}
+
+/// The sink a `SpecApi` carries; `Debug` is opaque because sinks need not be.
+#[derive(Clone)]
+pub(crate) struct SinkHandle(pub(crate) std::sync::Arc<dyn ChangeSink>);
+impl std::fmt::Debug for SinkHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ChangeSink")
+    }
+}
+
 /// One `spec_feature` operation.
 #[derive(Clone, Debug)]
 pub enum FeatureOp {
@@ -205,7 +236,7 @@ impl SpecApi {
         call: &WriteCall,
     ) -> Result<SpecResponse, SpecError> {
         ensure_strategy(&call.path)?;
-        self.guarded_write(selector, call, |_, _| Ok(()))
+        self.guarded_write(selector, call, |_, _| Ok(None))
     }
 
     /// `validate` (spec only) and `drift` over the one resolved store.
@@ -410,9 +441,10 @@ impl SpecApi {
         self.guarded_write(selector, call, |context, files| {
             let layer = self.feature_layer(context, selector)?;
             let project = self.project_dir(context, selector)?;
-            locate(files, &call.feature, layer, project.as_deref())?;
+            let located = locate(files, &call.feature, layer, project.as_deref())?;
             ensure_bound(files, &call.feature, &call.path)
-                .map_err(|e| bound_elsewhere(e, files, call))
+                .map_err(|e| bound_elsewhere(e, files, call))?;
+            Ok(Some(located.source))
         })
     }
 
@@ -423,14 +455,15 @@ impl SpecApi {
         &self,
         selector: &ContextSelector,
         call: &WriteCall,
-        check: impl FnOnce(&SpecContext, &Files) -> Result<(), SpecError>,
+        check: impl FnOnce(&SpecContext, &Files) -> Result<Option<Vec<(String, String)>>, SpecError>,
     ) -> Result<SpecResponse, SpecError> {
         let token = self.resolve_context(selector)?.revision_token;
         let mut written = None;
+        let mut event = None;
         let response =
             crate::transaction::apply_reported_planned(self, selector, &token, &[], |context| {
                 let files = documents::collect(context)?;
-                check(context, &files)?;
+                let bound = check(context, &files)?;
                 collision(&files, &call.path)?;
                 let current = files.get(&call.path).map_or(&[][..], Vec::as_slice);
                 if vibe_core::markers::hash_bytes(current) != call.expected_revision {
@@ -443,14 +476,26 @@ impl SpecApi {
                     ));
                 }
                 let content = call.content.clone().into_bytes();
+                let revision = vibe_core::markers::hash_bytes(&content);
                 let mut fields = json!({
                     "path": call.path,
-                    "revision": vibe_core::markers::hash_bytes(&content),
+                    "revision": revision,
                 });
                 if !call.feature.is_empty() {
                     fields["feature"] = json!(call.feature);
                 }
                 written = Some(fields);
+                event = bound.map(|source| {
+                    let from = digest(&source);
+                    let to = digest(&with_revision(source, &call.path, &revision));
+                    ChangeEvent {
+                        feature: call.feature.clone(),
+                        id: None,
+                        from,
+                        digest: to.clone(),
+                        to,
+                    }
+                });
                 Ok((
                     vec![documents::Change {
                         path: call.path.clone(),
@@ -462,6 +507,7 @@ impl SpecApi {
         let context = response
             .context
             .ok_or_else(|| SpecError::new("invalid_context", "write result has no context"))?;
+        self.emit(event);
         let mut data = header(&context);
         if let (Some(out), Some(Value::Object(fields))) = (data.as_object_mut(), written) {
             out.extend(fields);
@@ -470,6 +516,14 @@ impl SpecApi {
             context: Some(context),
             data,
         })
+    }
+
+    /// Hand a committed change to the sink, if both exist. Called only after
+    /// the transaction returned, so the lock is released and the write is durable.
+    fn emit(&self, event: Option<ChangeEvent>) {
+        if let (Some(sink), Some(event)) = (&self.sink, event) {
+            sink.0.emit(&event);
+        }
     }
 
     /// Flip one box of one task of the bound plan. The plan is looked up,
@@ -484,6 +538,7 @@ impl SpecApi {
     ) -> Result<SpecResponse, SpecError> {
         let token = self.resolve_context(selector)?.revision_token;
         let mut done_fields = None;
+        let mut event = None;
         let response = crate::transaction::apply_reported_planned(
             self,
             selector,
@@ -521,6 +576,10 @@ impl SpecApi {
                         ),
                     ));
                 }
+                let from = tasks(text, form, &call.feature)
+                    .into_iter()
+                    .find(|t| t.id == call.id)
+                    .map_or("todo", |t| t.status);
                 let new = tick(text, form, &call.feature, &call.id, call.step, call.done)
                     .map_err(|e| tick_error(&e, call))?;
                 let status = tasks(&new, form, &call.feature)
@@ -528,12 +587,14 @@ impl SpecApi {
                     .find(|t| t.id == call.id)
                     .map_or("todo", |t| t.status);
                 let revision = vibe_core::markers::hash_bytes(&new);
-                let mut source = located.source;
-                for entry in &mut source {
-                    if entry.0 == path {
-                        entry.1.clone_from(&revision);
-                    }
-                }
+                let source = with_revision(located.source, &path, &revision);
+                event = Some(ChangeEvent {
+                    feature: call.feature.clone(),
+                    id: Some(call.id.clone()),
+                    from: from.to_owned(),
+                    to: status.to_owned(),
+                    digest: digest(&source),
+                });
                 done_fields = Some(json!({
                     "feature": call.feature,
                     "id": call.id,
@@ -554,6 +615,7 @@ impl SpecApi {
         let context = response
             .context
             .ok_or_else(|| SpecError::new("invalid_context", "task result has no context"))?;
+        self.emit(event);
         let mut data = header(&context);
         if let (Some(out), Some(Value::Object(fields))) = (data.as_object_mut(), done_fields) {
             out.extend(fields);
@@ -745,6 +807,20 @@ fn locate(
         source,
         plan,
     })
+}
+
+/// `source` with the revision of `path` replaced.
+fn with_revision(
+    mut source: Vec<(String, String)>,
+    path: &str,
+    revision: &str,
+) -> Vec<(String, String)> {
+    for entry in &mut source {
+        if entry.0 == path {
+            revision.clone_into(&mut entry.1);
+        }
+    }
+    source
 }
 
 /// Whole-feature digest: changes with any bound file, never gates a write.

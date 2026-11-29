@@ -52,6 +52,7 @@ impl crate::SpecApi {
         Self {
             runtime: self.runtime.clone(),
             control: Some(control),
+            sink: self.sink.clone(),
         }
     }
     pub(crate) fn project_results(

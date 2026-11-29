@@ -4,9 +4,10 @@ mod common;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use vibe_spec::{
-    ContextSelector, FeatureOp, FeatureOpRequest, Runtime, SpecApi, SpecError, SpecRequest,
-    StrategyOp, StrategyOpRequest, WriteDocumentRequest,
+    ChangeEvent, ChangeSink, ContextSelector, FeatureOp, FeatureOpRequest, Runtime, SpecApi,
+    SpecError, SpecRequest, StrategyOp, StrategyOpRequest, WriteDocumentRequest,
 };
 
 const PLAN: &str = "docs/superpowers/plans/2026-01-15-alpha.md";
@@ -1589,4 +1590,152 @@ fn close_of_an_openspec_name_is_openspec_unreadable() {
         "openspec_unreadable"
     );
     assert!(p.join("openspec/changes/omega").is_dir());
+}
+
+/// Records every event it is handed.
+#[derive(Default)]
+struct Recorder(Mutex<Vec<ChangeEvent>>);
+impl ChangeSink for Recorder {
+    fn emit(&self, event: &ChangeEvent) {
+        self.0.lock().unwrap().push(event.clone());
+    }
+}
+
+fn recording_api(p: &Path) -> (SpecApi, Arc<Recorder>) {
+    let sink = Arc::new(Recorder::default());
+    (api(p).with_change_sink(sink.clone()), sink)
+}
+
+fn run_with(api: &SpecApi, op: FeatureOp) -> Result<Value, SpecError> {
+    api.execute(SpecRequest::FeatureOp(FeatureOpRequest {
+        selector: ContextSelector::default(),
+        op,
+    }))
+    .map(|r| r.data)
+}
+
+fn events(sink: &Recorder) -> Vec<ChangeEvent> {
+    sink.0.lock().unwrap().clone()
+}
+
+#[test]
+fn a_tick_emits_one_event() {
+    let p = project("ft-sink-tick");
+    let (api, sink) = recording_api(&p);
+    let data = run_with(
+        &api,
+        FeatureOp::Task {
+            feature: "alpha".into(),
+            id: "Task 1".into(),
+            step: Some(2),
+            done: true,
+            expected_revision: plan_revision(&p, "alpha"),
+        },
+    )
+    .unwrap();
+    assert_eq!(data["status"], "done");
+    assert_eq!(
+        events(&sink),
+        vec![ChangeEvent {
+            feature: "alpha".into(),
+            id: Some("Task 1".into()),
+            from: "in-progress".into(),
+            to: "done".into(),
+            digest: data["digest"].as_str().unwrap().into(),
+        }]
+    );
+}
+
+#[test]
+fn a_refused_tick_emits_none() {
+    let p = project("ft-sink-refused");
+    let (api, sink) = recording_api(&p);
+    let tick = |id: &str, step: usize, revision: String| {
+        run_with(
+            &api,
+            FeatureOp::Task {
+                feature: "alpha".into(),
+                id: id.into(),
+                step: Some(step),
+                done: true,
+                expected_revision: revision,
+            },
+        )
+    };
+    assert_eq!(
+        tick("Task 1", 2, "0".into()).unwrap_err().code,
+        "revision_changed"
+    );
+    assert_eq!(
+        tick("Task 9", 1, plan_revision(&p, "alpha"))
+            .unwrap_err()
+            .code,
+        "task_not_found"
+    );
+    assert_eq!(
+        tick("Task 1", 1, plan_revision(&p, "alpha"))
+            .unwrap_err()
+            .code,
+        "already_set"
+    );
+    assert!(events(&sink).is_empty());
+}
+
+#[test]
+fn a_feature_write_emits_one_event_without_an_id() {
+    let p = project("ft-sink-write");
+    let (api, sink) = recording_api(&p);
+    let before = status(&p, Some("alpha")).unwrap()["features"][0]["digest"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let data = run_with(
+        &api,
+        FeatureOp::Write {
+            feature: "alpha".into(),
+            path: ALPHA_LOGICAL.into(),
+            content: "# Alpha plan\n\n### Task 1: First\n- [x] one\n- [x] two\n".into(),
+            expected_revision: plan_revision(&p, "alpha"),
+        },
+    )
+    .unwrap();
+    let after = status(&p, Some("alpha")).unwrap()["features"][0]["digest"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(before, after);
+    assert_eq!(data["revision"], plan_revision(&p, "alpha"));
+    assert_eq!(
+        events(&sink),
+        vec![ChangeEvent {
+            feature: "alpha".into(),
+            id: None,
+            from: before,
+            to: after.clone(),
+            digest: after,
+        }]
+    );
+    // A refused write and a strategy write emit nothing more.
+    let err = run_with(
+        &api,
+        FeatureOp::Write {
+            feature: "alpha".into(),
+            path: ALPHA_LOGICAL.into(),
+            content: "x".into(),
+            expected_revision: "0".into(),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "revision_changed");
+    let product = vibe_core::markers::hash_bytes(b"# Product\n");
+    api.execute(SpecRequest::StrategyOp(StrategyOpRequest {
+        selector: ContextSelector::default(),
+        op: StrategyOp::Write {
+            path: "spec/product.md".into(),
+            content: "# Product 2\n".into(),
+            expected_revision: product,
+        },
+    }))
+    .unwrap();
+    assert_eq!(events(&sink).len(), 1);
 }

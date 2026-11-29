@@ -74,7 +74,9 @@ pub use validate::{
     Diagnostic, ValidateRequest, ValidationFinding, ValidationResult, ValidationScope,
 };
 
-pub use feature_ops::{FeatureOp, FeatureOpRequest, StrategyOp, StrategyOpRequest};
+pub use feature_ops::{
+    ChangeEvent, ChangeSink, FeatureOp, FeatureOpRequest, StrategyOp, StrategyOpRequest,
+};
 pub use lessons::LessonsRequest;
 pub use query::{FeatureRequest, PlanRequest};
 
