@@ -30,7 +30,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { resolveRoot, resolveVibeDir, resolveSkillsDir, flowRuntimeDir, cursorEntryAbsent } from '../root.mjs';
-import { readCursor } from '../cursor.mjs';
+import { readCursor, validFeature } from '../cursor.mjs';
 import { loadMachine, stateOf } from '../machine.mjs';
 import { loadPolicy, decide } from '../policy.mjs';
 import { runDoctrine } from './doctrine.mjs';
@@ -1004,6 +1004,15 @@ const DELEGATE_TOOLS = new Set(['Agent', 'Task']);
 const DELEGATE_RULE =
   'accept met → run the transition · gap → re-dispatch with the finding · 3 gaps in one state → ask the human';
 
+const FEATURE_MAX = 64;
+
+// The cursor is a file a hand can edit, and this text lands in the model's
+// context: a feature with a control byte (a newline) or a huge length is
+// treated as absent, so `<feature>` stays literal instead of echoing it.
+function safeFeature(value) {
+  return validFeature(value) && value.length <= FEATURE_MAX ? value : null;
+}
+
 export function runDelegateReturnedHook(vibeDir, stdinText) {
   const none = { code: 0, stdout: '', stderr: '' };
   try {
@@ -1015,13 +1024,13 @@ export function runDelegateReturnedHook(vibeDir, stdinText) {
     }
     if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return none;
     if (!DELEGATE_TOOLS.has(payload.tool_name)) return none;
-    if (payload.agent_id) return none;
+    if (payload.agent_id !== undefined && payload.agent_id !== null) return none;
     const response = payload.tool_response;
     if (response && typeof response === 'object' && response.status === 'async_launched') return none;
 
     const cursor = readCursor(vibeDir);
     if (cursor.state === 'idle') return none;
-    const feature = typeof cursor.feature === 'string' && cursor.feature ? cursor.feature : null;
+    const feature = safeFeature(cursor.feature);
     const entry = stateOf(loadMachine(vibeDir), cursor.state);
     const writes = entry && Array.isArray(entry.writes) ? entry.writes : [];
     const artifact = writes.length > 0
