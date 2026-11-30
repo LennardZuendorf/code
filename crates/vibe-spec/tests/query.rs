@@ -384,10 +384,20 @@ fn an_unreadable_plan_is_exit_1_and_an_empty_plan_is_exit_0() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        /// Restores readable permissions on drop, so a failing assertion cannot leave a 000 file.
+        struct Restore(std::path::PathBuf);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o644));
+            }
+        }
         let rel = "docs/superpowers/plans/2026-02-01-locked.md";
         write(&p, rel, SP_PLAN);
+        let _restore = Restore(p.join(rel));
         std::fs::set_permissions(p.join(rel), std::fs::Permissions::from_mode(0o000)).unwrap();
-        if std::fs::read(p.join(rel)).is_err() {
+        if std::fs::read(p.join(rel)).is_ok() {
+            eprintln!("skipped: chmod 000 file is still readable (running as root?)");
+        } else {
             let locked = spec(&p, &["plan", "--feature", "locked"], &[]);
             assert_eq!(locked.code, 1, "{}", locked.stderr);
             assert!(locked.stdout.is_empty(), "{}", locked.text());
@@ -397,7 +407,6 @@ fn an_unreadable_plan_is_exit_1_and_an_empty_plan_is_exit_0() {
                 locked.stderr
             );
         }
-        std::fs::set_permissions(p.join(rel), std::fs::Permissions::from_mode(0o644)).unwrap();
     }
 }
 

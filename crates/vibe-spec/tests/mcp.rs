@@ -2255,6 +2255,39 @@ fn legacy_spec_feature_without_op_is_status() {
 }
 
 #[test]
+fn spec_feature_ops_address_a_feature_named_like_an_op() {
+    let (_s, code, store) = feature_repo();
+    let plan = code.join("docs/superpowers/plans/2026-01-20-status.md");
+    std::fs::write(&plan, "### Task 1\n- [ ] a\n").unwrap();
+    let other = code.join("docs/superpowers/plans/2026-01-21-task.md");
+    std::fs::write(&other, "### Task 1\n- [ ] b\n").unwrap();
+    let mut c = Client::new(&code, &store, false, &[]);
+    let read = c.call("spec_feature", json!({"op":"status","feature":"task"}));
+    assert_eq!(data(&read)["features"][0]["feature"], "task", "{read}");
+    assert_eq!(data(&read)["rows"][0]["id"], "Task 1");
+    let revision = data(&c.call("spec_feature", json!({"op":"status","feature":"status"})))
+        ["features"][0]["source"][0]["revision"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let ticked = c.call(
+        "spec_feature",
+        json!({"op":"task","feature":"status","id":"Task 1","step":1,"done":true,"expected_revision":revision}),
+    );
+    assert_eq!(data(&ticked)["feature"], "status", "{ticked}");
+    assert_eq!(data(&ticked)["status"], "done");
+    assert_eq!(
+        std::fs::read_to_string(&plan).unwrap(),
+        "### Task 1\n- [x] a\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&other).unwrap(),
+        "### Task 1\n- [ ] b\n"
+    );
+    c.close();
+}
+
+#[test]
 fn legacy_spec_feature_keeps_its_old_fields() {
     let (_s, code, store) = feature_repo();
     let mut c = Client::new(&code, &store, false, &[]);
