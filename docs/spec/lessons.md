@@ -1010,3 +1010,21 @@ Tags make entries retrievable — scan for tags matching the work in hand.
 **Tags:** spec, planning, query, drift, contracts
 **Date:** 2026-11-23
 
+### New data keys in shipped policy are behaviour the frozen oracle cannot judge
+**Pattern:** The parity oracle's normalizer drops unknown keys, so an `actor` arm in policy made the oracle warn for every caller while Rust skipped it. The committed corpus regenerates from live data, so the mismatch hid behind regeneration.
+**Rule:** Before adding a key to data a frozen oracle reads, trace what the oracle does with it. Regenerate the corpus and pin the divergence with a reason; never let regeneration alone be the proof.
+**Tags:** parity, oracles, policy, tests
+**Date:** 2026-11-30
+
+### A new hook event needs a path in every tier of the shim
+**Pattern:** `hook.sh` prefers the Rust binary, which knew only two events, so a new event would have silently done nothing wherever the binary was installed. The node and bash tiers handled it, which hid the gap.
+**Rule:** When adding a hook event, test with a fake binary on the discovery path and node present, and assert which tier answered.
+**Tags:** hooks, parity, verification, tests
+**Date:** 2026-11-30
+
+### Count only what the hook can see, and prove baseline by diff, not by count
+**Pattern:** A planned "n of 3" limit counted subagent returns, not gaps; subagent-driven development returns once per task. Delegates also reported "only baseline failures" by comparing failure counts.
+**Rule:** A limit must count the thing it names. Prove no-regression by diffing the normalised sorted FAIL-line sets against the pre-change commit in a throwaway worktree.
+**Tags:** verification, tests, injection, hooks
+**Date:** 2026-11-30
+
