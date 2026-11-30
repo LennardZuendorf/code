@@ -67,5 +67,21 @@ check('a task-status def without v const fails', (d) => edit(d, TASK, (s) => { s
 check('an invalid task-status golden that validates fails', (d) => writeFileSync(join(d, `${TFX}/status/invalid/v2.json`), readFileSync(join(d, `${TFX}/status/valid/full.json`))), 1, /status\/invalid\/v2\.json: validates, but must fail/);
 check('too few invalid task-status goldens fails the floor', (d) => { for (const f of ['v2', 'workspaces-not-array', 'missing-transitions', 'unknown-state']) unlinkSync(join(d, `${TFX}/status/invalid/${f}.json`)); }, 1, /task-status status: 1 invalid golden\(s\) \(floor 2\)/);
 
+const REVIEW = 'review.schema.json';
+const RFX = 'fixtures/review/review';
+check('a missing review schema fails', (d) => unlinkSync(join(d, REVIEW)), 1, /review\.schema\.json missing/);
+check('a review schema without compat fails', (d) => edit(d, REVIEW, ({ ['x-vibe-compat']: _, ...rest }) => rest), 1, /review\.schema\.json: x-vibe-compat must be/);
+check('an extra review exit code fails', (d) => edit(d, 'exit-codes.json', (c) => { c.contexts.review['4'] = 'new'; return c; }), 1, /review has/);
+check('a dropped review exit code fails', (d) => edit(d, 'exit-codes.json', (c) => { delete c.contexts.review['3']; return c; }), 1, /review has/);
+check('a finding that no longer requires evidence fails', (d) => edit(d, REVIEW, (s) => { s.$defs['review-finding'].required = s.$defs['review-finding'].required.filter((k) => k !== 'evidence'); return s; }), 1, /review-finding requires/);
+check('an evidence list that may be empty fails', (d) => edit(d, REVIEW, (s) => { delete s.$defs['review-finding'].properties.evidence.minItems; return s; }), 1, /finding-without-evidence\.json: validates, but must fail/);
+check('a widened severity enum fails', (d) => edit(d, REVIEW, (s) => { s.$defs['review-finding'].properties.severity.enum.push('blocker'); return s; }), 1, /review severity is/);
+check('a widened verdict enum fails', (d) => edit(d, REVIEW, (s) => { s.$defs.review.properties.verdict.enum.push('maybe'); return s; }), 1, /review verdict is/);
+check('a review def without v const fails', (d) => edit(d, REVIEW, (s) => { s.$defs.review.properties.v.const = 2; return s; }), 1, /review must require "v"/);
+check('a review unknown-field golden without one fails', (d) => writeFileSync(join(d, `${RFX}/valid/unknown-field.json`), readFileSync(join(d, `${RFX}/valid/minimal.json`))), 1, /review\/valid\/unknown-field\.json: holds no field outside/);
+check('an invalid review golden that validates fails', (d) => writeFileSync(join(d, `${RFX}/invalid/v2.json`), readFileSync(join(d, `${RFX}/valid/minimal.json`))), 1, /review\/invalid\/v2\.json: validates, but must fail/);
+check('too few invalid review goldens fails the floor', (d) => { for (const f of ['v2', 'bad-severity', 'bad-stage-outcome', 'bad-verdict', 'finding-without-evidence']) unlinkSync(join(d, `${RFX}/invalid/${f}.json`)); }, 1, /review: 1 invalid golden\(s\) \(floor 2\)/);
+check('a bad review tier in store settings is rejected', (d) => writeFileSync(join(d, `${SFX}/store/invalid/review-bad-tier.json`), readFileSync(join(d, `${SFX}/store/valid/review.json`))), 1, /store\/invalid\/review-bad-tier\.json: validates, but must fail/);
+
 console.log(`\n=== results: ${passed} passed, ${failed} failed ===`);
 process.exit(failed === 0 ? 0 : 1);

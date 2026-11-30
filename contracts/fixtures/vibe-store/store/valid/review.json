@@ -1,0 +1,1 @@
+{ "v": 1, "review": { "blocking_tiers": ["must_fix", "should_fix"], "sensitive_paths": ["infra/**", "migrations/**"], "instruction_files": ["REVIEW.md"], "rubric_checks": ["new branch has a test"], "limits": { "turns": 40, "wall_seconds": 900, "verifiers_parallel": 4, "runs_per_feature": 5 }, "findings_cap": 30, "skip_without_requirements": false } }

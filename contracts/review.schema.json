@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Review result v1",
+  "description": "The result file of one review run (latest.json): stage outcomes, findings and the derived verdict. The verdict is derived by the engine and is never supplied by a caller. Rejected findings appear only in the rejected list.",
+  "x-vibe-compat": "additive-within-major; readers-ignore-unknown-fields",
+  "$defs": {
+    "review": {
+      "type": "object",
+      "required": ["v", "run_id", "host", "candidate", "verdict", "stages", "findings"],
+      "properties": {
+        "v": { "const": 1 },
+        "run_id": { "type": "string", "pattern": "^rev-[0-9a-f]{12}-[0-9]+$" },
+        "host": { "type": "string", "minLength": 1 },
+        "candidate": { "$ref": "#/$defs/review-candidate" },
+        "verdict": { "type": "string", "enum": ["passed", "gaps_found", "human_needed"] },
+        "reason": { "type": "string", "minLength": 1, "description": "Why the verdict is human_needed: stale, incomplete or a requirement only a human can settle." },
+        "stages": { "type": "array", "items": { "$ref": "#/$defs/review-stage" } },
+        "findings": { "type": "array", "items": { "$ref": "#/$defs/review-finding" } },
+        "rejected": { "type": "array", "items": { "$ref": "#/$defs/review-finding" } },
+        "settings_ignored": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Repository settings that tried to loosen a global setting and were ignored." },
+        "ignored_files_not_copied": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "review-candidate": {
+      "type": "object",
+      "required": ["digest", "base"],
+      "properties": {
+        "digest": { "type": "string", "pattern": "^git-object:[0-9a-f]{40,64}$" },
+        "base": { "type": "string", "minLength": 1 }
+      }
+    },
+    "review-stage": {
+      "type": "object",
+      "required": ["id", "outcome"],
+      "properties": {
+        "id": { "type": "string", "enum": ["S-1", "S-2", "S-3"] },
+        "outcome": { "type": "string", "enum": ["ran", "could_not_run", "skipped"] },
+        "reason": { "type": "string", "minLength": 1, "description": "Required by the engine when the outcome is could_not_run or skipped." }
+      }
+    },
+    "review-finding": {
+      "type": "object",
+      "required": ["id", "stage", "severity", "category", "summary", "evidence", "verdict"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$" },
+        "stage": { "type": "string", "enum": ["S-1", "S-2", "S-3"] },
+        "severity": { "type": "string", "enum": ["must_fix", "should_fix", "could_fix"] },
+        "category": { "type": "string", "enum": ["requirement", "correctness", "security", "data", "performance", "stability", "tests", "maintainability", "contract"] },
+        "summary": { "type": "string", "minLength": 1 },
+        "evidence": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/review-evidence" } },
+        "verdict": { "type": "string", "enum": ["confirmed", "rejected", "disputed", "pending"] },
+        "pre_existing": { "type": "boolean" },
+        "acknowledged": { "type": "boolean" },
+        "check": { "type": "string", "minLength": 1, "description": "For a disputed finding: the one thing a human must check." },
+        "fix_prompt": { "type": "string", "minLength": 1 }
+      }
+    },
+    "review-evidence": {
+      "type": "object",
+      "required": ["file", "line"],
+      "properties": {
+        "file": { "type": "string", "minLength": 1 },
+        "line": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}
