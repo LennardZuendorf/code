@@ -999,8 +999,8 @@ Tags make entries retrievable — scan for tags matching the work in hand.
 **Date:** 2026-11-29
 
 ### vibe-core locks never expire; doctor and tests must account for that
-**Pattern:** A killed `task` run left its lock file, and later runs waited on it for a minute. `vibe config doctor` named only the store lock. A test also waited on a held lock without checking the lock-wait constant, so it ran for the whole wait.
-**Rule:** `vibe config doctor` names every lock file a command can leave behind (`workspaces.lock` and each `workspace-<id>.lock`) with its age. A test that waits on a held lock reads the wait constant first, or uses a seam for the attempt count, so a refusal is checked fast.
+**Pattern:** A killed `task` run left its lock file, and later runs waited on it for a minute. `vibe doctor` named only the store lock. A test also waited on a held lock without checking the lock-wait constant, so it ran for the whole wait.
+**Rule:** `vibe doctor` names every lock file a command can leave behind (`workspaces.lock` and each `workspace-<id>.lock`) with its age. A test that waits on a held lock reads the wait constant first, or uses a seam for the attempt count, so a refusal is checked fast.
 **Tags:** rust, locks, doctor, recovery, tests
 **Date:** 2026-11-29
 
@@ -1020,6 +1020,48 @@ Tags make entries retrievable — scan for tags matching the work in hand.
 **Rule:** Inspect the test wrapper before invoking an internal runner. Generate both raw and substituted plugin fixtures, set every required environment variable, and retain the exact successful command. Keep fixture setup failures distinct from product failures; never use live user configuration as the fixture.
 **Tags:** tests, node, plugins, fixtures, verification
 **Date:** 2026-11-12
+
+### Keep plan Spec: lines repo-relative
+**Pattern:** A plan header `**Spec:**` held an absolute path outside the project. The vibe-spec SF36 check (`this_repo_s_artifacts_pass`) failed.
+**Rule:** Write every `**Spec:**` reference in plans and designs as a repo-relative path. Run `vibe-spec validate --strict` after writing a plan.
+**Tags:** spec, plans, validate, paths
+**Date:** 2026-11-29
+
+### Probe the real host CLI before pinning its flags
+**Pattern:** The plan assumed `claude plugin marketplace remove` takes `--scope`; the real CLI rejects it. The Codex inline hooks shape was guessed until `codex app-server hooks/list` showed it.
+**Rule:** Run each host command in a disposable HOME and read the host's own listing before writing the adapter or its test. Record the tested host version in doctor.
+**Tags:** install, hosts, claude, codex, verification
+**Date:** 2026-11-29
+
+### A fake host CLI on PATH changes auto-detection
+**Pattern:** Tests put a fake host CLI on PATH, and the no-flag install then detected that host and changed the plan the test asserted.
+**Rule:** Fix the PATH and HOME of every install test, and name the hosts explicitly when the test is not about detection.
+**Tags:** install, tests, detection, fixtures
+**Date:** 2026-11-29
+
+### Under `set -e`, a non-final `test A && test B` never aborts
+**Pattern:** A shell check `test A && test B` in the middle of a script ignored a false result, because `set -e` skips failures inside `&&` lists that are not last.
+**Rule:** Write each assertion as its own `test ... || fail` line, or use `if`.
+**Tags:** shell, set-e, tests
+**Date:** 2026-11-29
+
+### Implement-first with mutation proofs still leaves gaps
+**Pattern:** Task 9 skipped TDD and used mutation proofs. Review still found untested paths: exact-line `.gitignore` idempotence, a foreign multicall file, the `.agents/flow/state.json` cursor path, and block-created removal.
+**Rule:** Write the failing test first. A mutation proof covers lines it mutates, not the paths no one thought of; list the uncovered paths and add tests before review.
+**Tags:** tdd, tests, review, install
+**Date:** 2026-11-29
+
+### Re-home every runtime write when embedded data replaces a data directory
+**Pattern:** An embedded-data fallback served flow reads from the binary, but some writes and script calls still assumed a repo data directory, so a repo with only a cursor failed.
+**Rule:** When data moves from files into the binary, list every runtime read, write and subprocess that assumed the directory and re-home each one. Test in a repo that has only the cursor.
+**Tags:** flow, embedded, install, runtime
+**Date:** 2026-11-29
+
+### Smoke payloads must use the host's real tool vocabulary
+**Pattern:** Smoke fixtures used invented tool names, so the guard matched nothing and the hooks looked green while real Codex and Droid patch tools passed unchecked.
+**Rule:** Take smoke payload tool names and field names from the host's own hook list or docs. Mark any unverified field as a named gap in doctor and the spec.
+**Tags:** hooks, tests, hosts, smoke, guard
+**Date:** 2026-11-29
 
 ### Keep early-exit consumers out of pipefail pipelines
 **Pattern:** On macOS, a successful `grep -q` closed the path-list pipe early. The producer received SIGPIPE, which made the coverage check report a scanned path as missing. A test revision passed vacuously when its oversized fixture was exported and prevented the filesystem walk from starting.
@@ -1064,8 +1106,20 @@ Tags make entries retrievable — scan for tags matching the work in hand.
 **Date:** 2026-11-23
 
 
-### After merging a command rename, grep every argv array in tests
-**Pattern:** Merging main's `vibe config <action>` rename into a branch with its own tests compiled cleanly, yet three tests still passed the old top-level argv (`store`, `sync`, `doctor`) and an expected command list lacked the branch's new commands. Only the test run exposed them.
-**Rule:** After a merge that renames or adds commands, search the test tree for the old argv and for hard-coded command lists, and fix helpers that branch on `args[0]`. Then run the whole test suite, not only the compile check.
-**Tags:** cli, merge, tests, migration
+### Re-fetch the base right before pushing a merge
+**Pattern:** A merge of `origin/main` was verified and pushed, and the PR stayed `CONFLICTING`. Main had gained a commit meanwhile that re-implemented `vibe flow` and moved `doctor`, `install` and `uninstall` back to the top level, so tests and docs edited for the earlier command tree were wrong again.
+**Rule:** Run `git fetch` and `git rev-list --count HEAD..origin/main` immediately before pushing a merge, and again after the push. If the base moved, merge again before doing more work on the old resolution. When two sides built the same capability, keep one implementation and port the other side's callers to it.
+**Tags:** merge, git, pr, planning
 **Date:** 2026-11-30
+
+### Merge a command-surface move by grepping every spelling, including split argv
+**Pattern:** Main moved `install`, `uninstall` and `doctor` under `vibe config` while the branch kept them top-level. After the textual merge, a one-line `sed` fixed `"config", "install"` pairs, but four tests that spelled the argv across lines (`"config",` then `"install",`) kept the old form and failed with `unrecognized subcommand`.
+**Rule:** When two sides disagree on a command tree, decide the tree first, then grep for each old spelling in single-line, multi-line and prose forms. Run the full workspace tests with `--no-fail-fast`: the first failing test binary otherwise hides the rest.
+**Tags:** merge, cli, tests, docs
+**Date:** 2026-11-29
+
+### A wall-time budget test depends on the checkout's live cursor
+**Pattern:** After the merge, `flow/tests/run.sh` failed `performance budget` (`doctor: 183ms > 150ms`) twice, while a clean checkout of main measured 100ms on the same load. The branch worktree held a live `.vibe/run/flow/state.json`; `doctor` validates a present cursor by spawning a subprocess. With the cursor moved aside the test passed (84ms) and `tests/run.sh` ended `ALL SUITES PASSED`.
+**Rule:** Compare a failing timing test against a clean checkout of the base on the same machine before calling it a regression. Run suites that time `doctor` with no live cursor in the worktree.
+**Tags:** tests, performance, flow, doctor, verification
+**Date:** 2026-11-29

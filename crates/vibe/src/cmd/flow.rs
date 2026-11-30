@@ -1,24 +1,25 @@
-//! `vibe flow`: embedded flow argv/stdio adapter.
+//! `vibe flow`: the flow tool's argv/stdio adapter, byte-for-byte what `vibe-flow` does.
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::PathBuf;
 
-use vibe_core::dirs::Env;
-use vibe_core::exit;
-
-/// Passes `args` to the flow tool; flow output reaches the writers byte for byte.
-pub fn flow(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
-    let Some(args) = args
-        .iter()
-        .map(|a| a.to_str())
-        .collect::<Option<Vec<&str>>>()
-    else {
-        let _ = writeln!(err, "vibe: flow arguments must be valid unicode");
-        return exit::USAGE;
-    };
+/// Runs the flow tool over `argv` (program name first) and writes its streams.
+pub fn run_argv(argv: &[OsString]) -> u8 {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let (code, stdout, stderr) = crate::flow::run_flow(&cwd, &args, &Env::from_process());
-    let _ = out.write_all(&stdout);
-    let _ = err.write_all(&stderr);
+    let (code, stdout, stderr) = vibe_flow::cli::run_embedded(
+        &cwd,
+        argv,
+        &vibe_flow::paths::Process,
+        Some(crate::payload::flow_embedding()),
+    );
+    let _ = std::io::stdout().write_all(&stdout);
+    let _ = std::io::stderr().write_all(&stderr);
     code
+}
+
+/// `vibe flow <args…>`: the tail runs as `vibe-flow <args…>`.
+pub fn flow(args: &[OsString]) -> u8 {
+    let mut argv = vec![OsString::from("vibe-flow")];
+    argv.extend_from_slice(args);
+    run_argv(&argv)
 }

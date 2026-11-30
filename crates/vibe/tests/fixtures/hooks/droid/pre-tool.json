@@ -1,0 +1,10 @@
+{
+  "hook_event_name": "PreToolUse",
+  "session_id": "droid-1",
+  "cwd": "/work/proj",
+  "tool_name": "Write",
+  "tool_input": {
+    "file_path": "/work/proj/src/a.rs",
+    "content": "x"
+  }
+}

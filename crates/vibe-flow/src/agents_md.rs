@@ -19,7 +19,7 @@ use vibe_core::markers::{self, Style};
 
 use crate::cmd::Outcome;
 use crate::paths::FlowPaths;
-use crate::policy::{load_policy, render_invariants};
+use crate::policy::{load_policy_paths, render_invariants};
 
 /// The marker owner: `spec` (10) < `flow` (20) < `instruct` (30).
 pub const OWNER: &str = "flow";
@@ -40,7 +40,7 @@ pub enum Mode {
 
 /// The composed block body, without a trailing newline.
 pub fn body(paths: &FlowPaths) -> String {
-    let loaded = load_policy(paths.data_dir());
+    let loaded = load_policy_paths(paths);
     let invariants = render_invariants(&loaded.policy);
     let mut text = String::from(
         "## Write invariants\n\n\

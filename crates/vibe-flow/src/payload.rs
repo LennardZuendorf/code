@@ -199,7 +199,7 @@ fn build(paths: &FlowPaths, seq: u64, events: Vec<Value>) -> Payload {
         Ok(cursor) => (cursor.state, cursor.feature),
         Err(_) => ("idle".to_string(), Value::Null),
     };
-    let machine = Machine::load(paths.data_dir()).ok();
+    let machine = Machine::load_paths(paths).ok();
     let level = level_line(&state, &feature, machine.as_ref());
     let mut edge = crate::orders::orders_text(paths, &state, &feature);
     let enrichment = crate::orders::enrichment(paths.root(), &state);

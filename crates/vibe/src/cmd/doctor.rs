@@ -1,16 +1,21 @@
-//! `vibe config doctor`: harness CLIs, store, state, lock and recorded hook binaries.
+//! `vibe doctor`: harness CLIs, store, state, lock and per-host findings (see [`checks`]).
+pub mod checks;
+
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use vibe_core::dirs::Env;
+use vibe_core::json::{self, Object, Value};
 use vibe_core::lock::STALE;
 
 use super::common;
-use crate::paths::Paths;
+use crate::localstate;
+use crate::paths::{Harness, Paths};
 use crate::workspace::git;
 use crate::{state, store};
+use checks::{Finding, Severity};
 
 /// Looks `name` up in the directories of `path_var`.
 pub fn find_on_path(name: &str, path_var: Option<&str>) -> Option<PathBuf> {
@@ -35,12 +40,6 @@ fn is_executable(path: &Path) -> bool {
 #[cfg(not(unix))]
 fn is_executable(path: &Path) -> bool {
     path.is_file()
-}
-
-/// The program path of a recorded hook command: the quoted first token.
-fn hook_binary(command: &str) -> Option<&str> {
-    let rest = command.strip_prefix('"')?;
-    rest.split_once('"').map(|(bin, _)| bin)
 }
 
 fn lock_line(path: &Path) -> String {
@@ -119,15 +118,15 @@ fn worktree_root(dir: &Path) -> Option<PathBuf> {
     fs::canonicalize(&top).ok().or(Some(top))
 }
 
-/// Prints one `problem:` line for each of `CLAUDE_PROJECT_DIR` and `VIBE_ROOT` that points into a
-/// different git work tree than `cwd`'s, and returns how many it printed. Silent when the
-/// variable is unset or empty, when `cwd` is not in git, and when the target is not in git
-/// either (a task-workspace root is such a folder and is the intended flow root).
-fn misrouted_context(env: &Env, cwd: &Path, out: &mut dyn Write) -> usize {
+/// One message for each of `CLAUDE_PROJECT_DIR` and `VIBE_ROOT` that points into a different
+/// git work tree than `cwd`'s. Silent when the variable is unset or empty, when `cwd` is not in
+/// git, and when the target is not in git either (a task-workspace root is such a folder and
+/// is the intended flow root).
+fn misrouted_context(env: &Env, cwd: &Path) -> Vec<String> {
     let Some(here) = worktree_root(cwd) else {
-        return 0;
+        return Vec::new();
     };
-    let mut problems = 0;
+    let mut messages = Vec::new();
     for key in ["CLAUDE_PROJECT_DIR", "VIBE_ROOT"] {
         let Some(target) = env.var(key).filter(|v| !v.is_empty()) else {
             continue;
@@ -136,27 +135,214 @@ fn misrouted_context(env: &Env, cwd: &Path, out: &mut dyn Write) -> usize {
             continue;
         };
         if there != here {
-            problems += 1;
-            let _ = writeln!(
-                out,
-                "problem: {key}={target} is a different worktree than {} \u{2014} flow state will be read from {target}",
+            messages.push(format!(
+                "{key}={target} is a different worktree than {} \u{2014} flow state will be read from {target}",
                 here.display()
-            );
+            ));
         }
     }
-    problems
+    messages
 }
 
-/// Runs `vibe config doctor` against `env` and the work tree of `cwd`. Exit 1 when a `problem` line is printed.
-pub fn doctor(
+/// What `vibe doctor` was asked.
+pub struct DoctorOpts<'a> {
+    /// The hosts named by flags; empty means the recorded and detected ones.
+    pub hosts: &'a [Harness],
+    /// The repository of `--local`.
+    pub local: Option<&'a Path>,
+    /// Print JSON.
+    pub json: bool,
+}
+
+fn number(n: usize) -> Value {
+    json::parse(&n.to_string()).unwrap_or(Value::Null)
+}
+
+/// The hosts to look at. Named hosts, else every host with a record (or, in a repository,
+/// a pointer record there) or a CLI on `PATH`. `None` when nothing is installed: there is
+/// nothing to examine, and doctor says so.
+fn pick_hosts(
     paths: &Paths,
-    env: &Env,
-    cwd: &Path,
-    out: &mut dyn Write,
-    _err: &mut dyn Write,
-) -> u8 {
+    state: &state::State,
+    opts: &DoctorOpts,
+    path_var: Option<&str>,
+) -> Option<Vec<Harness>> {
+    if !opts.hosts.is_empty() {
+        return Some(
+            Harness::ALL
+                .into_iter()
+                .filter(|h| opts.hosts.contains(h))
+                .collect(),
+        );
+    }
+    let recorded: Vec<Harness> = match opts.local {
+        None => Harness::ALL
+            .into_iter()
+            .filter(|h| state.host_records(*h))
+            .collect(),
+        Some(repo) => {
+            let local = localstate::load(&paths.with_root(repo), repo)
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            Harness::ALL
+                .into_iter()
+                .filter(|h| {
+                    local
+                        .records
+                        .iter()
+                        .any(|r| r.host.as_deref() == Some(h.id()))
+                        // Hermes keeps no project record: it falls back to the global file.
+                        || (*h == Harness::Hermes && state.host_records(*h))
+                })
+                .collect()
+        }
+    };
+    if recorded.is_empty() {
+        return None;
+    }
+    let mut hosts: Vec<Harness> = Harness::ALL
+        .into_iter()
+        .filter(|h| recorded.contains(h) || find_on_path(h.id(), path_var).is_some())
+        .collect();
+    hosts.dedup();
+    Some(hosts)
+}
+
+fn finding_value(f: &Finding) -> Value {
+    let mut o = Object::new();
+    o.insert("name", Value::str(f.name));
+    o.insert("severity", Value::str(f.severity.id()));
+    o.insert("host", f.host.map_or(Value::Null, |h| Value::str(h.id())));
+    o.insert("message", Value::str(&f.message));
+    Value::Object(o)
+}
+
+fn text_line(f: &Finding) -> String {
+    let word = match f.severity {
+        Severity::Failure => "problem",
+        Severity::Warning => "warning",
+        Severity::Note => "note",
+    };
+    let who = f.host.map_or(String::new(), |h| format!(" {}", h.id()));
+    let sep = if who.is_empty() { "" } else { ":" };
+    format!("{word}{who}{sep} {} [{}]", f.message, f.name)
+}
+
+/// Runs `vibe doctor` against the process environment. It reads and never writes: no lock is
+/// taken, and the only programs run are each host's `plugin list` and the recorded hook
+/// binary's `--version`. Exit 1 when a failure finding is reported; warnings and notes leave
+/// it 0. `--json` prints one JSON document and nothing else.
+pub fn doctor(paths: &Paths, opts: &DoctorOpts, out: &mut dyn Write, _err: &mut dyn Write) -> u8 {
+    let env = Env::from_process();
     let path_var = env.var("PATH");
-    for name in ["claude", "codex", "opencode", "droid", "vibe-spec"] {
+    let mut findings: Vec<Finding> = Vec::new();
+    let general = |name: &'static str, severity, message: String| Finding {
+        name,
+        severity,
+        host: None,
+        message,
+    };
+    let store_error = store::load(paths).err().map(|e| common::one_line(&e));
+    if let Some(e) = &store_error {
+        findings.push(general("store-invalid", Severity::Failure, e.clone()));
+    }
+    let (state, state_error) = match state::load(paths) {
+        Ok(s) => (s, None),
+        Err(e) => (state::State::default(), Some(common::one_line(&e))),
+    };
+    if let Some(e) = &state_error {
+        findings.push(general("state-invalid", Severity::Failure, e.clone()));
+    }
+    let mut hosts = Vec::new();
+    if state_error.is_none() {
+        match pick_hosts(paths, &state, opts, path_var) {
+            Some(h) => hosts = h,
+            None => findings.push(general(
+                "nothing-installed",
+                Severity::Note,
+                match opts.local {
+                    Some(repo) => format!("nothing installed in {}", repo.display()),
+                    None => "nothing installed \u{2014} run `vibe install`".to_string(),
+                },
+            )),
+        }
+        let inputs = checks::Inputs {
+            paths,
+            state: &state,
+            repo: opts.local,
+            named: opts.hosts,
+            path_var,
+        };
+        findings.extend(checks::check(&inputs, &hosts));
+    }
+    if let Some(repo) = opts.local {
+        let flow = vibe_flow::paths::FlowPaths::resolve(
+            Some(repo),
+            None,
+            repo,
+            &vibe_flow::paths::Process,
+        )
+        .with_embedded(crate::payload::flow_embedding());
+        if flow.data_dir().is_dir() {
+            findings.push(general(
+                "flow-data-overrides-embedded",
+                Severity::Warning,
+                format!(
+                    "repo-side flow data at {} overrides the binary's; delete it or re-run migration",
+                    flow.data_dir().display()
+                ),
+            ));
+        }
+        if let Some(why) = vibe_flow::doctor::data_problem(&flow) {
+            findings.push(general(
+                "flow-data-unresolved",
+                Severity::Failure,
+                format!(
+                    "the flow in {} would do nothing: {}",
+                    repo.display(),
+                    common::one_line(&why)
+                ),
+            ));
+        }
+    }
+    let misrouted = std::env::current_dir()
+        .map(|cwd| misrouted_context(&env, &cwd))
+        .unwrap_or_default();
+    if opts.json {
+        findings.extend(
+            misrouted
+                .iter()
+                .map(|m| general("misrouted-context", Severity::Failure, m.clone())),
+        );
+    }
+    let failed = !misrouted.is_empty() || findings.iter().any(|f| f.severity == Severity::Failure);
+    let lock = lock_line(&paths.lock_file());
+    if opts.json {
+        let mut doc = Object::new();
+        doc.insert("v", number(1));
+        doc.insert("ok", Value::Bool(!failed));
+        doc.insert(
+            "hosts",
+            Value::Array(hosts.iter().map(|h| Value::str(h.id())).collect()),
+        );
+        doc.insert("lock", Value::str(&lock));
+        doc.insert(
+            "findings",
+            Value::Array(findings.iter().map(finding_value).collect()),
+        );
+        let _ = writeln!(out, "{}", json::to_pretty(&Value::Object(doc)));
+        return u8::from(failed);
+    }
+    for name in [
+        "claude",
+        "codex",
+        "opencode",
+        "droid",
+        "hermes",
+        "omp",
+        "vibe-spec",
+    ] {
         match find_on_path(name, path_var) {
             Some(p) => {
                 let _ = writeln!(out, "found {name} {}", p.display());
@@ -166,38 +352,34 @@ pub fn doctor(
             }
         }
     }
-    let mut problems = 0;
-    match store::load(paths) {
-        Ok(_) => {
+    match &store_error {
+        None => {
             let _ = writeln!(out, "store ok");
         }
-        Err(e) => {
-            problems += 1;
-            let _ = writeln!(out, "problem store: {}", common::one_line(&e));
+        Some(e) => {
+            let _ = writeln!(out, "problem store: {e}");
         }
     }
-    match state::load(paths) {
-        Ok(s) => {
+    match &state_error {
+        None => {
             let _ = writeln!(out, "state ok");
-            for (id, cmd) in &s.owned.hooks {
-                if hook_binary(cmd).is_some_and(|b| !Path::new(b).exists()) {
-                    problems += 1;
-                    let _ = writeln!(
-                        out,
-                        "problem {id}: hook binary missing \u{2014} run `vibe config install`"
-                    );
-                }
-            }
         }
-        Err(e) => {
-            problems += 1;
-            let _ = writeln!(out, "problem state: {}", common::one_line(&e));
+        Some(e) => {
+            let _ = writeln!(out, "problem state: {e}");
         }
     }
-    problems += misrouted_context(env, cwd, out);
-    let _ = writeln!(out, "{}", lock_line(&paths.lock_file()));
+    for f in findings
+        .iter()
+        .filter(|f| !matches!(f.name, "store-invalid" | "state-invalid"))
+    {
+        let _ = writeln!(out, "{}", text_line(f));
+    }
+    for m in &misrouted {
+        let _ = writeln!(out, "problem: {m}");
+    }
+    let _ = writeln!(out, "{lock}");
     for line in workspace_lock_lines(&paths.store) {
         let _ = writeln!(out, "{line}");
     }
-    u8::from(problems > 0)
+    u8::from(failed)
 }

@@ -13,7 +13,7 @@ use std::process::Command;
 
 use common::git::{git, init_repo};
 use common::ws::{Fx, snapshot, write_cursor};
-use common::{Home, Out, fake_claude, output};
+use common::{Home, Out, fake_all, output};
 
 const USER_HOOK: &str = "/opt/thirdparty/bin/hook stop";
 const USER_CODEX_HOOK: &str = "orca-hook session-start";
@@ -56,7 +56,7 @@ fn user_home(fx: &Fx) -> Home {
     for dir in [".claude", ".codex", ".factory", ".config/opencode"] {
         fs::create_dir_all(home.path(dir)).unwrap();
     }
-    fake_claude(&home);
+    fake_all(&home);
     home.write_json(
         ".claude/settings.json",
         &format!(
@@ -104,10 +104,13 @@ fn vibe(home: &Home, cwd: &Path, args: &[&str]) -> Out {
 }
 
 /// `snapshot(home)` with the home path replaced by `<home>`, so runs in different homes compare.
+/// The fake host CLIs' `<id>-cwd.log` files record the directory each call ran in, which is the
+/// variable under test, so they are left out.
 fn home_shot(home: &Home) -> BTreeMap<String, String> {
     let from = home.dir.display().to_string();
     snapshot(&home.dir)
         .into_iter()
+        .filter(|(k, _)| !k.ends_with("-cwd.log"))
         .map(|(k, v)| (k.replace(&from, "<home>"), v.replace(&from, "<home>")))
         .collect()
 }
@@ -154,12 +157,17 @@ fn sequence(home: &Home, cwd: &Path, kit: &str) -> Vec<Step> {
     for args in [
         vec!["config", "init"],
         vec!["config", "sync", "--harness", ALL],
-        vec!["config", "install", "--toolkit", kit, "--harness", ALL],
+        vec!["install", "--toolkit", kit, "--harness", ALL],
         vec!["config", "status"],
-        vec!["config", "uninstall"],
+        vec!["uninstall"],
     ] {
         let first = step(home, cwd, &args, true);
-        mirror_claude(home, args[1]);
+        let verb = if args[0] == "config" {
+            args[1]
+        } else {
+            args[0]
+        };
+        mirror_claude(home, verb);
         let settled = home_shot(home);
         let again = step(home, cwd, &args, true);
         assert_eq!(
@@ -174,7 +182,7 @@ fn sequence(home: &Home, cwd: &Path, kit: &str) -> Vec<Step> {
     }
     // `doctor` last, on the uninstalled home; it must not write either.
     let before = home_shot(home);
-    let doc = step(home, cwd, &["config", "doctor"], false);
+    let doc = step(home, cwd, &["doctor"], false);
     assert_eq!(before, doc.home, "doctor wrote under the home");
     steps.push(doc);
     steps
@@ -219,7 +227,7 @@ fn store_sync_install_uninstall_doctor_are_cwd_independent() {
     // The install step really projected something (the comparison is not vacuous).
     let install = first
         .iter()
-        .find(|s| s.label.starts_with("config install"))
+        .find(|s| s.label.starts_with("install"))
         .unwrap();
     assert!(
         install.home.contains_key(".codex/hooks.json"),
@@ -230,8 +238,8 @@ fn store_sync_install_uninstall_doctor_are_cwd_independent() {
         install
             .home
             .iter()
-            .any(|(_, v)| v.contains("hook session-start --harness claude")),
-        "install wrote no hook"
+            .any(|(_, v)| v.contains("plugin\u{1f}install\u{1f}vibe@vibe")),
+        "install did not install the plugin into claude"
     );
     // User entries are intact while vibe is installed, not just after uninstall.
     for needle in [

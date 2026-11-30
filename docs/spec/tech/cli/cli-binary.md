@@ -8,21 +8,19 @@ updated: 2026-11-29
 
 # The vibe binary
 
-`crates/vibe`, bin `vibe`, embeds the `vibe-spec` and `vibe-flow` libraries. Both edges
-are enforced by the workspace graph test (`check_graph` allows exactly them; [D54](../../decisions/d54-task-workspaces-and-the-full-vibe-cli.md)).
-The tool crates never link each other, and spec vocabulary stays out of
-`vibe-core`. [D52](../../decisions/d52-one-product-four-concerns.md) makes embedding
-the remaining concerns the intended direction; each new edge needs the graph test
-amended in the same change.
+`crates/vibe`, bin `vibe`, embeds the shared `vibe-spec` and `vibe-flow` libraries.
+These are the only tool-crate edges, enforced by the workspace graph test (`check_graph` allows exactly them; [D54](../../decisions/d54-task-workspaces-and-the-full-vibe-cli.md)), and
+concern vocabulary stays out of `vibe-core`. This is the direction of
+[D52](../../decisions/d52-one-product-four-concerns.md); `vibe-instruct` joins when it exists.
 
 ## Implemented source surface
 
-`vibe config` exposes exactly seven operations: `init`, `import-mcp`, `status`,
-`sync`, `install`, `uninstall`, `doctor`. Their flags and handlers are preserved;
-see [Global store and projection](cli-store.md). Top-level commands are
-`config`, `hook`, `spec`, `flow`, `task` and generated `help`. Bare `vibe config` shows usage
-and exits 2 without effects. Old `store`, `sync`, `install`, `uninstall` and
-`doctor` commands are removed without aliases; they exit 2 before effects.
+`vibe config` exposes four store operations: `init`, `import-mcp`, `status`, `sync`;
+see [Global store and projection](cli-store.md). Top-level commands are `config`,
+`install`, `uninstall`, `doctor`, `hook`, `spec`, `flow`, `task` and generated `help`.
+The installer release keeps `install`, `uninstall` and `doctor` at the top level
+(D48 amended); `config install|uninstall|doctor`, `store` and bare `sync` do not
+exist and exit 2 before effects. Bare `vibe config` shows usage and exits 2 without effects.
 `config store` and `config hook` do not exist.
 
 Embedded `vibe spec`
@@ -30,9 +28,21 @@ needs no peer or Node; `VIBE_SPEC_BIN` is deprecated and ignored. Raw spec argum
 `vibe-spec` remains available for installed skills/hooks. Central source delivery
 does not change release/installer distribution.
 
-The front door owns SessionStart projection only, one entry per harness merged
-by `vibe config install` (D48). It registers no plugin hook. Spec, flow and instruct
+`vibe install` wires six hosts (claude, codex, droid, opencode, hermes, omp) at global
+or local scope, and the hooks run through `vibe hook <event> --host <id>`
+([installer](../../areas/installer.md), D48 amended). Spec, flow and instruct
 retain their own hook ownership (D25).
+
+## Known guard gaps
+
+`vibe doctor` names these; none is faked away.
+
+- Shell writes are warn-only; the guard blocks edit tools.
+- Codex and Droid patch-tool coverage rests on an unverified payload field and fails open.
+- Codex hooks need one-time trust in `/hooks`.
+- OpenCode has no Stop that can force a continue.
+- Hermes Stop (`pre_verify`) fires only after edits, and the hook cwd may differ.
+- Hermes and OpenCode show guard warnings only through the relay.
 
 ## Task workspaces and the planned surface
 

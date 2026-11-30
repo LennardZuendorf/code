@@ -13,7 +13,7 @@ Current C0 configuration and embedded spec behavior is in [the binary contract](
 task workspaces are in [worktree lifecycle](cli-worktree.md).
 
 - A host lacks a carrier (hooks, MCP) → the adapter degrades to files and
-  `vibe config doctor` names the missing capability; no command fails.
+  `vibe doctor` names the missing capability; no command fails.
 - Not a git repo (and no `--repo`) → `task start` exits 1 with one line.
 - No registry / empty registry → `space list` prints "no repos registered",
   exit 0.

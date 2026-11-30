@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 jobs:
-  # A markdown-only PR cannot break Rust or bash 3.2, yet the macOS and Windows
+  # A markdown-only PR cannot break Rust or bash 3.2, yet the macOS and Linux
   # legs cost up to ~2 h of runner time each — #122 changed two .md files and
   # still queued six Rust legs. Classify the diff once, then let those two
   # families skip when nothing executable changed. `push` to main always runs
@@ -178,85 +178,6 @@ jobs:
       - name: Migrate sweep (zero literals)
         run: cargo run -q --locked -p vibe-spec -- migrate --to docs/spec --check
 
-  plugin-validate:
-    # F19: `claude plugin validate --strict` is an acceptance gate only where the
-    # CLI exists — and no stock runner ships it, which made the check inside
-    # tests/run.sh a permanent SKIP (green by absence, not by passing). This job
-    # is the place the gate is real: it installs the pinned CLI and runs the
-    # script in fail-closed mode, which exits non-zero when `claude` is missing,
-    # so a dropped package, a broken install or a removed binary is a red run
-    # rather than a quiet skip. tests/run.sh keeps the soft SKIP on purpose:
-    # every other runner and every developer box without Claude Code must not go
-    # red for a tool it does not have.
-    #
-    # The version is pinned by hand: the validator's rules change between
-    # releases, and an auto-floating CLI would turn someone else's release into
-    # this repo's red build. Bump deliberately.
-    name: plugin — claude plugin validate --strict (pinned CLI)
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20.19'
-
-      - name: Install Claude Code CLI (pinned)
-        run: npm install --global @anthropic-ai/claude-code@2.1.310
-
-      - name: plugin validate (fail-closed)
-        # The gate owns the verdict: a missing CLI must surface as the script's
-        # own FAIL line, not as an opaque `command not found` from a diagnostic
-        # line above it, so the version probe is deliberately non-fatal.
-        run: |
-          claude --version || echo "claude --version failed — the script below owns the verdict"
-          VIBE_PLUGIN_VALIDATE=require bash spec/tests/plugin-validate.sh
-
-  plugin-install:
-    # vibe#71: `codex plugin add` DROPPED a symlinked skill dir from its
-    # per-user cache and Droid left skills/ empty, so the Codex and Factory
-    # packages now ship REAL skill trees materialized by build-plugin.sh.
-    # The consequence is proven end to end HERE, not by inspection: install
-    # each package into a throwaway HOME and read the HOST's own cache. It
-    # cannot live in the suites job — that runner has no host CLI, so the leg
-    # would only ever SKIP, and green by absence is the failure mode this job
-    # exists to kill. --require-host turns "no host really installed anything"
-    # into a red run for the same reason.
-    #
-    # CLIs are pinned by hand: cache layout and validator rules change between
-    # releases, and an auto-floating CLI would turn someone else's release into
-    # this repo's red build. Bump deliberately.
-    #
-    # Droid is deliberately NOT installed: its marketplace rejects every source
-    # for a CI-less credential, so the script asserts the payload property the
-    # drop depends on (real skills/, zero symlinks) and prints a SKIP naming the
-    # refusal. Installing a CLI that can only ever refuse would be a fake leg.
-    name: plugin — install lands real skills in the Codex cache (pinned CLIs)
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20.19'
-
-      - name: Install host CLIs (pinned)
-        run: |
-          npm install --global @anthropic-ai/claude-code@2.1.310 @openai/codex@0.164.0
-          claude --version || echo "claude --version failed — the script below owns the verdict"
-          codex --version || echo "codex --version failed — the script below owns the verdict"
-
-      - name: Install each plugin into a temp HOME and read the host cache
-        run: bash flow/tests/adapters/plugin-install.sh --require-host
-
   macos:
     # js-core/8: stock macOS ships bash 3.2 (Apple freezes it at the last
     # GPLv2 release) — the only way to know tests/run.sh's bash-3.2 fix
@@ -329,15 +250,15 @@ jobs:
         uses: EmbarkStudios/cargo-deny-action@v2
 
   rust-test:
-    # F4: unit + integration tests on 3 OS × stable + MSRV. RUSTUP_TOOLCHAIN
+    # F4: unit + integration tests on 2 OS × stable + MSRV. RUSTUP_TOOLCHAIN
     # overrides rust-toolchain.toml so the stable leg really runs stable.
     # Tests that spawn bash or compare the corpus byte-for-byte are
-    # cfg(unix); Windows runs the rest.
+    # cfg(unix). Windows is not a target (macOS and Linux only).
     name: rust — test (${{ matrix.os }}, ${{ matrix.toolchain }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest]
         toolchain: [stable, '1.88']
     needs: [changes]
     if: always() && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true')

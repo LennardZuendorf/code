@@ -172,6 +172,51 @@ fn check_machine(vibe_dir: &Path, jq_present: bool) -> String {
     ok("machine", "state-machine.json present")
 }
 
+/// The core checks for a repository whose flow data is the binary's own: there is no data
+/// home to look at, so the data, the machine and the cursor are read the way the hooks read
+/// them (in-process, through [`crate::paths::FlowPaths`]).
+fn check_embedded(paths: &crate::paths::FlowPaths) -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    let mut lines = String::new();
+    if paths.embedded_skill("spec").is_some() {
+        lines.push_str(&ok(
+            "core.spec",
+            &format!("flow data: embedded (vibe {version})"),
+        ));
+    } else {
+        lines.push_str(&warn("core.spec", "the embedded spec skill is missing"));
+    }
+    lines.push_str(&ok(
+        "core.vibe",
+        &format!("flow data: embedded (vibe {version})"),
+    ));
+    let machine = Machine::load_paths(paths);
+    lines.push_str(&match &machine {
+        Ok(_) => ok("machine", "state-machine.json embedded"),
+        Err(_) => warn("machine", "the embedded state-machine.json is not valid"),
+    });
+    let has_cursor = paths.cursor_path().exists() || paths.legacy_cursor_path().exists();
+    lines.push_str(&if !has_cursor {
+        ok("cursor", "no flow cursor (idle) — normal when not mid-flow")
+    } else {
+        match crate::cursor::read_cursor(paths) {
+            Ok(cursor) => ok(
+                "cursor",
+                &format!(
+                    "flow cursor valid ({} feature={})",
+                    cursor.state,
+                    jq_feature_or_none(&cursor.feature)
+                ),
+            ),
+            Err(reason) => warn(
+                "cursor",
+                &format!("flow cursor present but invalid — {reason}; `vibe flow state set idle` resets it"),
+            ),
+        }
+    });
+    lines
+}
+
 /// jq's `.feature // "none"` interpolation: a string raw, anything else
 /// compact JSON.
 fn jq_feature_or_none(feature: &serde_json::Value) -> String {
@@ -493,6 +538,32 @@ fn root_for_report(paths: &crate::paths::FlowPaths) -> PathBuf {
     paths.root().to_path_buf()
 }
 
+/// Why the flow of a repository that has a cursor would do nothing, or `None` when its data
+/// resolves: the state machine loads, the write policy loads with rules, and the guard and the
+/// Stop gate are enabled. A repository without a cursor has no flow to check.
+pub fn data_problem(paths: &crate::paths::FlowPaths) -> Option<String> {
+    if !paths.repo_has_flow() {
+        return None;
+    }
+    if let Err(err) = crate::machine::Machine::load_paths(paths) {
+        return Some(err);
+    }
+    let policy = crate::policy::load_policy_paths(paths);
+    if let Some(first) = policy.errors.first() {
+        return Some(first.clone());
+    }
+    if policy.policy.rules.is_empty() {
+        return Some("the write policy has no rules".to_string());
+    }
+    if !paths.flow_enabled() {
+        return Some(format!(
+            "the guard and the Stop gate are off: {} has no scripts/detect-context.sh",
+            paths.data_dir().display()
+        ));
+    }
+    None
+}
+
 /// `doctor`: the report, exit 0.
 pub fn run(paths: &crate::paths::FlowPaths, options: &Options) -> Outcome {
     let home = options.home.clone().unwrap_or_else(|| {
@@ -510,10 +581,14 @@ pub fn run(paths: &crate::paths::FlowPaths, options: &Options) -> Outcome {
     let mut stdout = format!("# vibe doctor — {}\n", root.display());
     stdout.push_str(&check_tool_jq(&jq));
     stdout.push_str(&check_tool_node(&node));
-    stdout.push_str(&check_link_or_dir("core.spec", &skills_dir.join("spec")));
-    stdout.push_str(&check_link_or_dir("core.vibe", vibe_dir));
-    stdout.push_str(&check_machine(vibe_dir, jq.0));
-    stdout.push_str(&check_cursor(vibe_dir, jq.0));
+    if paths.uses_embedded() {
+        stdout.push_str(&check_embedded(paths));
+    } else {
+        stdout.push_str(&check_link_or_dir("core.spec", &skills_dir.join("spec")));
+        stdout.push_str(&check_link_or_dir("core.vibe", vibe_dir));
+        stdout.push_str(&check_machine(vibe_dir, jq.0));
+        stdout.push_str(&check_cursor(vibe_dir, jq.0));
+    }
     let adapter = check_adapter(&root);
     stdout.push_str(&adapter.lines);
     stdout.push_str(&check_instruction_coverage(vibe_dir, &adapter, &home));

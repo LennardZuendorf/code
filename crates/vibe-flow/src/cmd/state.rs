@@ -64,7 +64,7 @@ pub fn run_set(
             ),
         );
     }
-    let machine = match Machine::load(paths.data_dir()) {
+    let machine = match Machine::load_paths(paths) {
         Ok(machine) => machine,
         Err(err) => {
             return Outcome::new(

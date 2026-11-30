@@ -25,7 +25,7 @@ fn str_field<'a>(v: &'a Value, key: &str) -> &'a str {
 
 /// Checks `cargo metadata --no-deps --format-version 1` output: the member
 /// set is exactly [`MEMBERS`], member edges target [`CORE`] except the
-/// front door's `vibe -> vibe-spec` and `vibe -> vibe-flow` edges, core depends on no member, and every
+/// embedded `vibe -> vibe-spec` and `vibe -> vibe-flow` edges, core depends on no member, and every
 /// external dependency is in [`ALLOWED_EXTERNAL`] or the exact spec-only
 /// MCP SDK/runtime selection. Returns how many members were examined.
 pub fn check_graph(meta: &Value) -> Result<usize, Vec<String>> {
@@ -218,6 +218,26 @@ mod tests {
             .unwrap()
             .push(path("vibe-spec"));
         assert_eq!(check_graph(&m).unwrap(), 5);
+        // The hook engine embeds the flow's guard and stop gate the same way.
+        m["packages"][4]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(path("vibe-flow"));
+        assert_eq!(check_graph(&m).unwrap(), 5);
+        m["packages"][2]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(path("vibe-flow"));
+        assert!(
+            check_graph(&m)
+                .unwrap_err()
+                .iter()
+                .any(|e| e.contains("vibe-parity depends on tool crate vibe-flow"))
+        );
+        m["packages"][2]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
         m["packages"][3]["dependencies"]
             .as_array_mut()
             .unwrap()

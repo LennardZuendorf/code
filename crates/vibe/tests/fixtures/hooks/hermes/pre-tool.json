@@ -1,0 +1,16 @@
+{
+  "hook_event_name": "pre_tool_call",
+  "tool_name": "write_file",
+  "tool_input": {
+    "path": "/work/proj/src/a.rs",
+    "content": "x"
+  },
+  "session_id": "h-1",
+  "cwd": "/work/proj",
+  "profile": "default",
+  "extra": {
+    "task_id": "t-1",
+    "tool_call_id": "c-1",
+    "kanban_task_id": ""
+  }
+}

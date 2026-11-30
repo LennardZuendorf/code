@@ -1,41 +1,52 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! `vibe config doctor` misrouted-context check (#105): `CLAUDE_PROJECT_DIR` / `VIBE_ROOT` pointing at
-//! a different git worktree than the one the command runs in. The base doctor cases live in
-//! `cmd_status.rs`.
+#![cfg(unix)]
+//! `vibe doctor` end to end: broken-wiring fixtures first (each one must produce its own named
+//! finding), then the clean tree. A check that examines nothing would pass every fixture's
+//! clean twin, so the clean test also pins the exact set of informational findings.
+mod cmd_support;
 mod common;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
-use common::git::{git, init_repo};
-use common::ws::Fx;
-use common::{Out, output};
+use cmd_support::*;
+use common::{Home, Out};
+use vibe_core::json::{self, Value};
 
-/// A main checkout `<base>/main/app` and a linked worktree `<base>/wt`.
-fn two_worktrees(fx: &Fx) -> (PathBuf, PathBuf) {
-    let main = fx.base.join("main").join("app");
-    init_repo(&main);
-    let linked = fx.base.join("wt");
-    git(
-        &main,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "-b",
-            "other",
-            linked.to_str().unwrap(),
-        ],
-    );
-    (main, fs::canonicalize(linked).unwrap())
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const HOSTS: [&str; 6] = ["claude", "codex", "droid", "opencode", "hermes", "omp"];
+
+fn assert_ok(out: &Out) {
+    assert_eq!(out.code, 0, "{}\n{}", out.text(), out.stderr);
 }
 
-fn doctor(fx: &Fx, cwd: &Path, env: &[(&str, &Path)]) -> Out {
-    let mut cmd = fx.command(cwd);
-    cmd.args(["config", "doctor"]);
-    for (k, v) in env {
-        cmd.env(k, v);
-    }
-    let o = output(&mut cmd).unwrap();
+/// A host CLI that logs its calls and answers `plugin list` with `<home>/<id>-list.txt`.
+fn fake_listing(home: &Home, id: &str) {
+    let dir = home.bin_dir();
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\037' \"$@\" >> '{log}'\nprintf '\\n' >> '{log}'\n\
+         if [ \"$1\" = plugin ] && [ \"$2\" = list ]; then cat '{list}' 2>/dev/null; fi\nexit 0\n",
+        log = home.path(&format!("{id}-argv.log")).display(),
+        list = home.path(&format!("{id}-list.txt")).display(),
+    );
+    common::write_exec(&dir.join(id), &script);
+}
+
+/// Runs the copy `bin` of vibe in `home`, with the fake CLIs on `PATH`.
+fn run_copy(home: &Home, bin: &Path, args: &[&str]) -> Out {
+    let o = Command::new(bin)
+        .args(args)
+        .current_dir(&home.dir)
+        .env_clear()
+        .env("HOME", &home.dir)
+        .env("LC_ALL", "C")
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", home.path("bin").display()),
+        )
+        .output()
+        .unwrap();
     Out {
         code: o.status.code().unwrap_or(-1),
         stdout: o.stdout,
@@ -43,138 +54,1137 @@ fn doctor(fx: &Fx, cwd: &Path, env: &[(&str, &Path)]) -> Out {
     }
 }
 
-fn misrouted(text: &str) -> Vec<&str> {
-    text.lines()
-        .filter(|l| l.contains("is a different worktree than"))
+fn listing(id: &str) -> String {
+    listing_scoped(id, "user")
+}
+
+/// What the host's `plugin list` prints for vibe installed at `scope` (Claude's block shows
+/// it as `Scope:`).
+fn listing_scoped(id: &str, scope: &str) -> String {
+    match id {
+        "claude" => format!(
+            "Installed plugins:\n\n  \u{276f} vibe@vibe\n    Version: {VERSION}\n    Scope: {scope}\n    Status: \u{2714} enabled\n"
+        ),
+        "codex" => format!(
+            "PLUGIN     STATUS              VERSION  SOURCE\nvibe@vibe  installed, enabled  {VERSION}  /x\n"
+        ),
+        "droid" => format!("Installed plugins:\nActive:\n  vibe@{VERSION}  [user]  abc\n"),
+        _ => format!("Marketplace Plugins:\n\n  vibe@vibe ({VERSION}) (user)\n"),
+    }
+}
+
+struct Fx {
+    home: Home,
+    kit: PathBuf,
+    /// The copy of vibe the install recorded; not inside the build directory, so the
+    /// multicall links exist beside it.
+    bin: PathBuf,
+}
+
+/// A home with all six hosts installed by a copy of vibe, fake CLIs that list the plugin, and
+/// the Hermes hooks approved: the clean tree.
+fn fixture(name: &str) -> Fx {
+    let home = Home::with_store(name);
+    for id in ["claude", "codex", "droid", "omp", "hermes"] {
+        fake_listing(&home, id);
+    }
+    let kit = toolkit(&home);
+    let bin = home.path("pkg/vibe");
+    common::copy_exec(Path::new(env!("CARGO_BIN_EXE_vibe")), &bin);
+    let fx = Fx { home, kit, bin };
+    let out = fx.install(&[
+        "--claude",
+        "--codex",
+        "--droid",
+        "--opencode",
+        "--hermes",
+        "--omp",
+    ]);
+    assert_ok(&out);
+    for id in ["claude", "codex", "droid", "omp"] {
+        fx.home.write(&format!("{id}-list.txt"), &listing(id));
+    }
+    fx.approve_hermes();
+    fx
+}
+
+impl Fx {
+    fn install(&self, extra: &[&str]) -> Out {
+        let mut args = vec!["install", "--toolkit", self.kit.to_str().unwrap()];
+        args.extend_from_slice(extra);
+        run_copy(&self.home, &self.bin, &args)
+    }
+
+    fn approve_hermes(&self) {
+        let cmds = vibe::adapters::hermes::hook_commands(&self.bin).unwrap();
+        let items: Vec<String> = cmds
+            .iter()
+            .map(|c| {
+                format!(
+                    "{{\"event\":\"{}\",\"command\":{}}}",
+                    c.event,
+                    json::to_pretty(&Value::str(&c.command))
+                )
+            })
+            .collect();
+        self.home.write(
+            ".hermes/shell-hooks-allowlist.json",
+            &format!("{{\"approvals\":[{}]}}", items.join(",")),
+        );
+    }
+
+    fn doctor(&self, args: &[&str]) -> Out {
+        let mut all = vec!["doctor", "--json"];
+        all.extend_from_slice(args);
+        // A short limit keeps the fixtures that hang a host program fast.
+        self.home.vibe(&all, &[("VIBE_DOCTOR_TIMEOUT_MS", "400")])
+    }
+}
+
+type Finding = (String, String, Option<String>);
+
+/// The findings of a `--json` run: name, severity, host.
+fn findings(out: &Out) -> Vec<Finding> {
+    let doc = json::parse(&out.text())
+        .unwrap_or_else(|e| panic!("stdout is not JSON ({e}): {}\n{}", out.text(), out.stderr));
+    doc.path(&["findings"])
+        .and_then(Value::as_array)
+        .unwrap()
+        .iter()
+        .map(|f| {
+            let get = |k: &str| f.path(&[k]).and_then(Value::as_str).map(str::to_string);
+            (get("name").unwrap(), get("severity").unwrap(), get("host"))
+        })
         .collect()
 }
 
-#[test]
-fn doctor_flags_claude_project_dir_in_other_worktree() {
-    let fx = Fx::new("doctor-cpd");
-    let (main, linked) = two_worktrees(&fx);
-    let out = doctor(&fx, &main, &[("CLAUDE_PROJECT_DIR", &linked)]);
-    assert_eq!(out.code, 1, "{}\n{}", out.text(), out.stderr);
-    let want = format!(
-        "problem: CLAUDE_PROJECT_DIR={p} is a different worktree than {m} \u{2014} flow state will be read from {p}",
-        p = linked.display(),
-        m = fs::canonicalize(&main).unwrap().display(),
-    );
-    assert!(out.text().lines().any(|l| l == want), "{}", out.text());
+/// The messages of the findings called `names`, joined.
+fn findings_text(out: &Out, names: &[&str]) -> String {
+    let doc = json::parse(&out.text()).unwrap();
+    doc.path(&["findings"])
+        .and_then(Value::as_array)
+        .unwrap()
+        .iter()
+        .filter(|f| {
+            f.path(&["name"])
+                .and_then(Value::as_str)
+                .is_some_and(|n| names.contains(&n))
+        })
+        .filter_map(|f| f.path(&["message"]).and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn names(out: &Out) -> BTreeSet<String> {
+    findings(out).into_iter().map(|f| f.0).collect()
+}
+
+fn failures(out: &Out) -> BTreeSet<String> {
+    findings(out)
+        .into_iter()
+        .filter(|f| f.1 == "failure")
+        .map(|f| f.0)
+        .collect()
+}
+
+fn set(items: &[&str]) -> BTreeSet<String> {
+    items.iter().map(|s| s.to_string()).collect()
+}
+
+/// What a clean six-host install reports: capability notes and warnings only.
+fn clean_names() -> BTreeSet<String> {
+    set(&[
+        "apply-patch-guard-gap",
+        "codex-hook-trust-required",
+        "droid-matchers-unverified",
+        "hermes-stop-after-edits-only",
+        "hook-cwd-may-differ",
+        "omp-duplicate-skills",
+        "opencode-no-stop-continue",
+        "plugin-scope",
+    ])
+}
+
+fn edit_state(fx: &Fx, f: impl FnOnce(&mut Value)) {
+    let path = state_path(&fx.home);
+    let mut doc = json::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+    f(&mut doc);
+    fs::write(path, json::to_pretty(&doc)).unwrap();
+}
+
+fn at<'a>(v: &'a mut Value, keys: &[&str]) -> &'a mut json::Object {
+    let mut cur = v;
+    for k in keys {
+        cur = cur.as_object_mut().unwrap().get_mut(k).unwrap();
+    }
+    cur.as_object_mut().unwrap()
+}
+
+/// Replaces the vibe binary with a script that prints `version`.
+fn fake_version(fx: &Fx, version: &str) {
+    fs::remove_file(&fx.bin).unwrap();
+    common::write_exec(&fx.bin, &format!("#!/bin/sh\necho 'vibe {version}'\n"));
+}
+
+fn version_parts() -> (u32, u32, u32) {
+    let mut p = VERSION.split('.').map(|n| n.parse::<u32>().unwrap());
+    (p.next().unwrap(), p.next().unwrap(), p.next().unwrap())
+}
+
+// --- broken wiring: each fixture has its own name ----------------------------------------
+
+type Mutate = fn(&Fx);
+
+fn broken_fixtures() -> Vec<(&'static str, Mutate, &'static [&'static str])> {
+    vec![
+        (
+            "plugin not listed by the host CLI",
+            |fx| {
+                fx.home.write("claude-list.txt", "Installed plugins:\n");
+            },
+            &["plugin-not-listed"],
+        ),
+        (
+            "plugin disabled",
+            |fx| {
+                fx.home.write(
+                    "codex-list.txt",
+                    "PLUGIN     STATUS\nvibe@vibe  installed, disabled\n",
+                );
+            },
+            &["plugin-disabled"],
+        ),
+        (
+            "plugin recorded half-installed",
+            |fx| {
+                edit_state(fx, |d| {
+                    at(d, &["owned", "plugin_actions", "omp"])
+                        .insert("installed", Value::Bool(false));
+                });
+            },
+            &["plugin-install-incomplete"],
+        ),
+        (
+            "marketplace directory deleted",
+            |fx| {
+                fs::remove_dir_all(
+                    fx.home
+                        .path(&format!(".local/share/vibe/plugins/{VERSION}")),
+                )
+                .unwrap();
+            },
+            &["marketplace-dir-missing"],
+        ),
+        (
+            "hooks file names another binary",
+            |fx| {
+                let path = fx.home.path(&format!(
+                    ".local/share/vibe/plugins/{VERSION}/claude/hooks/hooks.json"
+                ));
+                let text = fs::read_to_string(&path).unwrap();
+                fs::write(path, text.replace(fx.bin.to_str().unwrap(), "/gone/vibe")).unwrap();
+            },
+            &["hooks-not-registered"],
+        ),
+        (
+            "hook binary moved",
+            |fx| {
+                fs::rename(&fx.bin, fx.home.path("pkg/moved")).unwrap();
+            },
+            &["hook-binary-missing", "multicall-links-missing"],
+        ),
+        (
+            "hook binary of another minor",
+            |fx| {
+                let (major, minor, _) = version_parts();
+                fake_version(fx, &format!("{major}.{}.0", minor + 1));
+            },
+            &["hook-binary-version-mismatch"],
+        ),
+        (
+            "store block edited by hand",
+            |fx| {
+                let path = fx.home.path(".claude/CLAUDE.md");
+                let text = fs::read_to_string(&path).unwrap();
+                fs::write(path, text.replace("AGENTS.md", "OTHER.md")).unwrap();
+            },
+            &["store-not-projected"],
+        ),
+        (
+            "multicall link deleted",
+            |fx| {
+                fs::remove_file(fx.home.path("pkg/vibe-spec")).unwrap();
+            },
+            &["multicall-links-missing"],
+        ),
+        (
+            "hermes hooks not approved",
+            |fx| {
+                fs::remove_file(fx.home.path(".hermes/shell-hooks-allowlist.json")).unwrap();
+            },
+            &["hermes-hooks-not-approved"],
+        ),
+        (
+            "hermes hooks removed from config.yaml",
+            |fx| {
+                fx.home.write(".hermes/config.yaml", "model: x\n");
+            },
+            &["hooks-not-registered"],
+        ),
+        (
+            "hermes config with duplicate keys",
+            |fx| {
+                let path = fx.home.path(".hermes/config.yaml");
+                let mut text = fs::read_to_string(&path).unwrap();
+                text.push_str("hooks:\n  pre_tool_call: []\n");
+                fs::write(path, text).unwrap();
+            },
+            &["hermes-duplicate-hook-keys"],
+        ),
+        (
+            "hermes store instructions too long",
+            |fx| {
+                fx.home
+                    .write(".config/vibe/AGENTS.md", &"word ".repeat(2100));
+            },
+            &["hermes-context-spill"],
+        ),
+        (
+            "opencode plugin file replaced by the user's",
+            |fx| {
+                fx.home.write(
+                    ".config/opencode/plugins/vibe.ts",
+                    "export default {id:'mine'}\n",
+                );
+            },
+            &["hooks-not-registered", "opencode-user-owned-plugin"],
+        ),
+    ]
+}
+
+/// Replaces the vibe binary with a script.
+fn script_bin(fx: &Fx, body: &str) {
+    fs::remove_file(&fx.bin).unwrap();
+    common::write_exec(&fx.bin, &format!("#!/bin/sh\n{body}\n"));
+}
+
+/// A fixture, what it must add to the clean baseline, and a fragment its message must carry.
+type Strict = (&'static str, Mutate, &'static [&'static str], &'static str);
+
+/// The hook binary, the host listing and the inputs doctor reads, each broken its own way.
+fn strict_fixtures() -> Vec<Strict> {
+    vec![
+        (
+            "hook binary not executable",
+            |fx| {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&fx.bin, fs::Permissions::from_mode(0o644)).unwrap();
+            },
+            &["hook-binary-unrunnable"],
+            "--version",
+        ),
+        (
+            "hook binary prints no version",
+            |fx| script_bin(fx, "echo hello world"),
+            &["hook-binary-unrunnable"],
+            "printed no version",
+        ),
+        (
+            "hook binary hangs",
+            |fx| script_bin(fx, "exec sleep 30"),
+            &["hook-binary-unrunnable"],
+            "no answer",
+        ),
+        (
+            "hook binary exits non-zero",
+            |fx| script_bin(fx, "echo boom >&2; exit 3"),
+            &["hook-binary-unrunnable"],
+            "exit status: 3",
+        ),
+        (
+            "hook binary fails without a word",
+            |fx| script_bin(fx, "exit 4"),
+            &["hook-binary-unrunnable"],
+            "exit status: 4",
+        ),
+        (
+            "plugin list fails",
+            |fx| {
+                fx.home.write_exec(
+                    "bin/claude",
+                    "#!/bin/sh\necho 'claude exploded' >&2\nexit 1\n",
+                );
+            },
+            &["plugin-list-failed"],
+            "exploded",
+        ),
+        (
+            "plugin list hangs",
+            |fx| {
+                fx.home
+                    .write_exec("bin/claude", "#!/bin/sh\nexec sleep 30\n");
+            },
+            &["plugin-list-failed"],
+            "no answer",
+        ),
+        (
+            "store.json invalid",
+            |fx| fx.home.write(".config/vibe/store.json", "{ nope"),
+            &["store-invalid"],
+            "",
+        ),
+        (
+            "state.json invalid",
+            |fx| fx.home.write(".local/state/vibe/state.json", "{ nope"),
+            &["state-invalid"],
+            "",
+        ),
+        (
+            "host CLI gone",
+            |fx| fs::remove_file(fx.home.path("bin/codex")).unwrap(),
+            &["host-cli-missing"],
+            "codex",
+        ),
+        (
+            "host lists another scope",
+            |fx| {
+                fx.home
+                    .write("claude-list.txt", &listing_scoped("claude", "project"));
+            },
+            &["plugin-scope-mismatch"],
+            "project",
+        ),
+    ]
 }
 
 #[test]
-fn doctor_flags_vibe_root() {
-    let fx = Fx::new("doctor-vroot");
-    let (main, linked) = two_worktrees(&fx);
-    let out = doctor(&fx, &linked, &[("VIBE_ROOT", &main)]);
-    assert_eq!(out.code, 1, "{}\n{}", out.text(), out.stderr);
-    let want = format!(
-        "problem: VIBE_ROOT={p} is a different worktree than {m} \u{2014} flow state will be read from {p}",
-        p = main.display(),
-        m = linked.display(),
+fn doctor_names_each_broken_wiring_fixture() {
+    let base = {
+        let fx = fixture("doctor-base");
+        let out = fx.doctor(&[]);
+        assert_ok(&out);
+        names(&out)
+    };
+    assert_eq!(base, clean_names());
+    let mut seen = BTreeSet::new();
+    let all = broken_fixtures()
+        .into_iter()
+        .map(|(l, m, e)| (l, m, e, ""))
+        .chain(strict_fixtures());
+    for (label, mutate, expect, fragment) in all {
+        let fx = fixture("doctor-broken");
+        mutate(&fx);
+        let out = fx.doctor(&[]);
+        let got = names(&out);
+        let added: BTreeSet<String> = got.difference(&base).cloned().collect();
+        assert_eq!(added, set(expect), "{label}: {got:?}\n{}", out.text());
+        // Every fixture except the warning-only ones fails the run.
+        let fails = failures(&out);
+        let said = findings_text(&out, expect);
+        assert!(
+            said.contains(fragment),
+            "{label}: {fragment:?} not in {said:?}"
+        );
+        let warn_only = expect.iter().all(|n| {
+            matches!(
+                *n,
+                "host-cli-missing"
+                    | "hermes-hooks-not-approved"
+                    | "hermes-duplicate-hook-keys"
+                    | "hermes-context-spill"
+                    | "opencode-user-owned-plugin"
+            )
+        });
+        if warn_only {
+            assert_eq!(out.code, 0, "{label}: {}", out.text());
+        } else {
+            assert_eq!(out.code, 1, "{label}: {}", out.text());
+            assert!(!fails.is_empty(), "{label}: {}", out.text());
+        }
+        seen.extend(added);
+    }
+    // Every named broken-wiring finding has a fixture, and no fixture adds anything else.
+    assert_eq!(
+        seen,
+        set(&[
+            "hermes-context-spill",
+            "hermes-duplicate-hook-keys",
+            "hermes-hooks-not-approved",
+            "hook-binary-missing",
+            "hook-binary-unrunnable",
+            "hook-binary-version-mismatch",
+            "hooks-not-registered",
+            "host-cli-missing",
+            "marketplace-dir-missing",
+            "multicall-links-missing",
+            "opencode-user-owned-plugin",
+            "plugin-disabled",
+            "plugin-install-incomplete",
+            "plugin-list-failed",
+            "plugin-not-listed",
+            "plugin-scope-mismatch",
+            "state-invalid",
+            "store-invalid",
+            "store-not-projected",
+        ])
     );
-    assert!(out.text().lines().any(|l| l == want), "{}", out.text());
 }
 
 #[test]
-fn doctor_silent_when_equal_or_unset() {
-    let fx = Fx::new("doctor-quiet");
-    let (main, linked) = two_worktrees(&fx);
-    let sub = main.join("src");
-    fs::create_dir_all(&sub).unwrap();
-    let cases: Vec<(&Path, Vec<(&str, &Path)>)> = vec![
-        (&main, vec![]),
-        (&main, vec![("CLAUDE_PROJECT_DIR", &main)]),
-        (&sub, vec![("CLAUDE_PROJECT_DIR", &main)]),
-        (&main, vec![("CLAUDE_PROJECT_DIR", &sub)]),
-        (&linked, vec![("VIBE_ROOT", &linked)]),
-    ];
-    for (cwd, env) in cases {
-        let out = doctor(&fx, cwd, &env);
-        assert_eq!(out.code, 0, "{env:?}\n{}\n{}", out.text(), out.stderr);
-        assert!(misrouted(&out.text()).is_empty(), "{}", out.text());
+fn doctor_clean_tree_exits_0() {
+    let fx = fixture("doctor-clean");
+    let before = snapshot(&fx.home);
+    let calls_before: Vec<_> = HOSTS
+        .iter()
+        .map(|id| fx.home.host_calls(id).len())
+        .collect();
+    let out = fx.doctor(&[]);
+    assert_ok(&out);
+    assert!(failures(&out).is_empty(), "{}", out.text());
+    assert_eq!(names(&out), clean_names());
+    // The text form agrees and never prints a problem line.
+    let text = fx.home.vibe(&["doctor"], &[]);
+    assert_ok(&text);
+    assert!(!text.text().contains("problem"), "{}", text.text());
+    assert!(
+        text.text().lines().any(|l| l == "store ok"),
+        "{}",
+        text.text()
+    );
+    // Doctor reads; it changes nothing (no lock, no state write) and the only host calls it
+    // makes are `plugin list`.
+    assert_eq!(snapshot(&fx.home), before);
+    for (id, n) in HOSTS.iter().zip(calls_before) {
+        for call in &fx.home.host_calls(id)[n..] {
+            assert_eq!(&call[..], ["plugin", "list"], "{id}: doctor ran {call:?}");
+        }
     }
 }
 
 #[test]
-fn doctor_silent_when_cwd_is_not_in_git_or_target_is_not_a_worktree() {
-    let fx = Fx::new("doctor-nogit");
-    let (main, linked) = two_worktrees(&fx);
-    // cwd outside git: nothing to compare against.
-    let out = doctor(&fx, &fx.plain_dir(), &[("CLAUDE_PROJECT_DIR", &linked)]);
-    assert_eq!(out.code, 0, "{}\n{}", out.text(), out.stderr);
-    assert!(misrouted(&out.text()).is_empty(), "{}", out.text());
-    // target outside git (a task-workspace root is such a folder): not a different worktree.
-    let out = doctor(&fx, &main, &[("CLAUDE_PROJECT_DIR", &fx.plain_dir())]);
-    assert_eq!(out.code, 0, "{}\n{}", out.text(), out.stderr);
-    assert!(misrouted(&out.text()).is_empty(), "{}", out.text());
-}
+fn doctor_minor_mismatch_is_finding_patch_is_note() {
+    let (major, minor, patch) = version_parts();
+    let fx = fixture("doctor-minor");
+    fake_version(&fx, &format!("{major}.{}.0", minor + 1));
+    let out = fx.doctor(&[]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    let f = findings(&out);
+    assert!(
+        f.iter()
+            .any(|f| f.0 == "hook-binary-version-mismatch" && f.1 == "failure"),
+        "{f:?}"
+    );
+    assert!(!names(&out).contains("hook-binary-patch-differs"));
 
-fn lock_lines(text: &str) -> Vec<&str> {
-    text.lines()
-        .filter(|l| l.starts_with("workspace lock "))
-        .collect()
+    let fx = fixture("doctor-patch");
+    fake_version(&fx, &format!("{major}.{minor}.{}", patch + 1));
+    let out = fx.doctor(&[]);
+    assert_ok(&out);
+    let f = findings(&out);
+    assert!(
+        f.iter()
+            .any(|f| f.0 == "hook-binary-patch-differs" && f.1 == "note"),
+        "{f:?}"
+    );
+    assert!(!names(&out).contains("hook-binary-version-mismatch"));
 }
 
 #[test]
-fn doctor_lists_workspace_lock_files_with_their_age() {
-    let fx = Fx::new("doctor-ws-locks");
-    let store = fx.store();
-    fs::create_dir_all(&store).unwrap();
-    // A killed `task start` leaves its per-workspace lock; a killed registry writer, the registry's.
-    fs::write(store.join("workspace-login-fix.lock"), "4242:1:0").unwrap();
-    fs::write(store.join("workspaces.lock"), "4243:1:0").unwrap();
-    let old = store.join("workspace-old-one.lock");
-    fs::write(&old, "4244:1:0").unwrap();
-    let hours_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 3600);
-    fs::File::options()
-        .write(true)
-        .open(&old)
-        .unwrap()
-        .set_modified(hours_ago)
-        .unwrap();
-    // Not a workspace lock: left out.
-    fs::write(store.join("unrelated.lock"), "1:1:1").unwrap();
-
-    let out = doctor(&fx, &fx.plain_dir(), &[]);
-    assert_eq!(
-        out.code,
-        0,
-        "a lock file is a report, not a problem: {}",
+fn doctor_without_records_says_nothing_is_installed() {
+    let home = Home::with_store("doctor-nothing");
+    let out = home.vibe(&["doctor", "--json"], &[]);
+    // A clean machine before `vibe install` is not a failure (the release check runs
+    // `vibe doctor` right after a dry run), but it says what it did not examine.
+    assert_ok(&out);
+    assert_eq!(names(&out), set(&["nothing-installed"]), "{}", out.text());
+    // A host the user names has to be installed.
+    let out = home.vibe(&["doctor", "--json", "--codex"], &[]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(
+        failures(&out).contains("plugin-not-installed"),
+        "{}",
         out.text()
     );
-    let text = out.text();
-    let lines = lock_lines(&text);
-    assert_eq!(lines.len(), 3, "{text}");
-    let find = |name: &str| {
-        lines
-            .iter()
-            .find(|l| l.contains(&store.join(name).display().to_string()))
-            .copied()
-            .unwrap_or_else(|| panic!("{name} is named: {text}"))
-    };
-    let fresh = find("workspace-login-fix.lock");
-    assert!(
-        fresh.contains("held by 4242") && fresh.contains("age "),
-        "{fresh}"
-    );
-    assert!(find("workspaces.lock").contains("held by 4243"), "{text}");
-    let stale = find("workspace-old-one.lock");
-    assert!(
-        stale.contains("old")
-            && stale.contains("age 3h")
-            && stale.contains("owner liveness unverified")
-            && stale.contains("verify the holder stopped"),
-        "{stale}"
-    );
-    assert!(!text.contains("unrelated.lock"), "{text}");
 }
 
 #[test]
-fn doctor_prints_no_workspace_lock_line_when_there_are_none() {
-    let fx = Fx::new("doctor-ws-no-locks");
-    let out = doctor(&fx, &fx.plain_dir(), &[]);
-    assert_eq!(out.code, 0, "{}", out.text());
-    assert!(lock_lines(&out.text()).is_empty(), "{}", out.text());
+fn a_named_host_without_a_plugin_fails() {
+    let fx = fixture("doctor-named");
+    edit_state(&fx, |d| {
+        at(d, &["owned", "plugin_actions"]).remove("claude");
+    });
+    // Not named: the host is merely not installed.
+    let out = fx.doctor(&[]);
+    assert!(
+        findings(&out)
+            .iter()
+            .any(|f| f.0 == "plugin-not-installed" && f.1 == "note"),
+        "{}",
+        out.text()
+    );
+    // Named: the user expects it.
+    let out = fx.doctor(&["--claude"]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(failures(&out).contains("plugin-not-installed"));
+}
+
+#[test]
+fn host_flags_select_the_hosts_doctor_examines() {
+    let fx = fixture("doctor-select");
+    let out = fx.doctor(&["--codex"]);
+    assert_ok(&out);
+    let f = findings(&out);
+    assert!(
+        f.iter()
+            .all(|f| f.2.as_deref() == Some("codex") || f.2.is_none()),
+        "{f:?}"
+    );
+    assert!(names(&out).contains("codex-hook-trust-required"));
+    assert!(!names(&out).contains("opencode-no-stop-continue"));
+    // An unreadable listing of the selected host fails only that selection.
+    fx.home.write("codex-list.txt", "");
+    assert_eq!(fx.doctor(&["--codex"]).code, 1);
+    assert_eq!(fx.doctor(&["--omp"]).code, 0);
+}
+
+#[test]
+fn doctor_json_shape() {
+    let fx = fixture("doctor-json");
+    let out = fx.doctor(&[]);
+    let doc = json::parse(&out.text()).unwrap();
+    assert_eq!(
+        doc.path(&["v"]).and_then(|v| match v {
+            Value::Number(n) => Some(n.as_str().to_string()),
+            _ => None,
+        }),
+        Some("1".to_string())
+    );
+    assert_eq!(doc.path(&["ok"]), Some(&Value::Bool(true)));
+    let list = doc.path(&["findings"]).and_then(Value::as_array).unwrap();
+    assert!(!list.is_empty());
+    for f in list {
+        let sev = f.path(&["severity"]).and_then(Value::as_str).unwrap();
+        assert!(["failure", "warning", "note"].contains(&sev), "{sev}");
+        let name = f.path(&["name"]).and_then(Value::as_str).unwrap();
+        assert!(
+            !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c == '-'),
+            "{name}"
+        );
+        assert!(f.path(&["message"]).and_then(Value::as_str).is_some());
+        assert!(f.path(&["host"]).is_some());
+    }
+    // Stable names and severities.
+    let sev = |name: &str| {
+        findings(&out)
+            .into_iter()
+            .find(|f| f.0 == name)
+            .map(|f| f.1)
+            .unwrap()
+    };
+    assert_eq!(sev("opencode-no-stop-continue"), "note");
+    assert_eq!(sev("hermes-stop-after-edits-only"), "note");
+    assert_eq!(sev("codex-hook-trust-required"), "warning");
+    // stdout is the JSON document alone.
+    assert!(out.text().trim_start().starts_with('{'));
+    // A failure flips `ok`.
+    fx.home.write("claude-list.txt", "");
+    let out = fx.doctor(&[]);
+    let doc = json::parse(&out.text()).unwrap();
+    assert_eq!(doc.path(&["ok"]), Some(&Value::Bool(false)));
+}
+
+// --- local scope and the user's own files ------------------------------------------------
+
+fn local_fixture(name: &str) -> (Fx, PathBuf) {
+    let home = Home::with_store(name);
+    for id in ["claude", "codex", "droid", "omp", "hermes"] {
+        fake_listing(&home, id);
+    }
+    let kit = toolkit(&home);
+    let bin = home.path("pkg/vibe");
+    common::copy_exec(Path::new(env!("CARGO_BIN_EXE_vibe")), &bin);
+    let fx = Fx { home, kit, bin };
+    let repo = fx.home.path("repo");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    let out = fx.install(&[
+        "--claude",
+        "--codex",
+        "--opencode",
+        "--hermes",
+        "--local",
+        repo.to_str().unwrap(),
+    ]);
+    assert_ok(&out);
+    fx.home
+        .write("claude-list.txt", &listing_scoped("claude", "project"));
+    fx.home.write("codex-list.txt", &listing("codex"));
+    fx.approve_hermes();
+    (fx, repo)
+}
+
+#[test]
+fn local_doctor_names_the_scope_fallbacks() {
+    let (fx, repo) = local_fixture("doctor-local");
+    let out = fx.doctor(&["--local", repo.to_str().unwrap()]);
+    assert_ok(&out);
+    let n = names(&out);
+    assert!(n.contains("codex-no-project-scope"), "{n:?}");
+    assert!(n.contains("hermes-local-falls-back-to-global"), "{n:?}");
+    assert!(failures(&out).is_empty(), "{}", out.text());
+    // The repository's own plugin file is what OpenCode reads there.
+    fs::remove_file(repo.join(".opencode/plugins/vibe.ts")).unwrap();
+    let out = fx.doctor(&["--local", repo.to_str().unwrap(), "--opencode"]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(
+        failures(&out).contains("plugin-not-installed"),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn a_stale_claude_marketplace_declaration_is_named() {
+    let (fx, repo) = local_fixture("doctor-stale-decl");
+    let gone = fx.home.path("plugins-gone");
+    fx.home.write(
+        "repo/.claude/settings.json",
+        &format!(
+            "{{\"extraKnownMarketplaces\":{{\"vibe\":{{\"source\":{{\"source\":\"directory\",\"path\":\"{}\"}}}}}}}}\n",
+            gone.display()
+        ),
+    );
+    let out = fx.doctor(&["--local", repo.to_str().unwrap()]);
+    assert!(
+        names(&out).contains("claude-stale-marketplace-declaration"),
+        "{}",
+        out.text()
+    );
+    // A declaration that points at a directory that exists is fine.
+    fs::create_dir_all(&gone).unwrap();
+    let out = fx.doctor(&["--local", repo.to_str().unwrap()]);
+    assert!(!names(&out).contains("claude-stale-marketplace-declaration"));
+}
+
+#[test]
+fn a_user_owned_opencode_plugin_is_named_and_never_counted_as_installed() {
+    let home = Home::with_store("doctor-opencode-owned");
+    let kit = toolkit(&home);
+    home.write(
+        ".config/opencode/plugins/vibe.ts",
+        "export default { id: \"vibe-flow\" }\n",
+    );
+    let out = home.vibe(
+        &["install", "--toolkit", kit.to_str().unwrap(), "--opencode"],
+        &[],
+    );
+    // The installer refuses to overwrite a file that is not its own.
+    assert!(out.text().contains("vibe.ts"), "{}", out.text());
+    let out = home.vibe(&["doctor", "--json", "--opencode"], &[]);
+    assert!(
+        names(&out).contains("opencode-user-owned-plugin"),
+        "{}",
+        out.text()
+    );
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(failures(&out).contains("plugin-not-installed"));
+}
+
+#[test]
+fn doctor_text_lines_carry_the_finding_name() {
+    let fx = fixture("doctor-text");
+    fx.home.write("claude-list.txt", "");
+    let out = fx.home.vibe(&["doctor"], &[]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    let line = out
+        .text()
+        .lines()
+        .find(|l| l.contains("plugin-not-listed"))
+        .map(str::to_string)
+        .unwrap_or_default();
+    assert!(line.starts_with("problem claude: "), "{}", out.text());
+    assert!(
+        out.text()
+            .lines()
+            .any(|l| l.starts_with("note ") && l.contains("opencode-no-stop-continue")),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn the_unrecorded_multicall_links_beside_an_installed_binary_are_checked() {
+    // A binary outside a build directory gets the links at install; one without them is
+    // reported even when the state never recorded them.
+    let fx = fixture("doctor-links-unrecorded");
+    edit_state(&fx, |d| {
+        at(d, &["owned"]).insert("links", Value::Array(Vec::new()));
+    });
+    fs::remove_file(fx.home.path("pkg/vibe-flow")).unwrap();
+    let out = fx.doctor(&[]);
+    assert!(
+        names(&out).contains("multicall-links-missing"),
+        "{}",
+        out.text()
+    );
+}
+
+// --- fix round 1 ----------------------------------------------------------------------
+
+#[test]
+fn a_droid_row_under_inactive_is_a_disabled_plugin() {
+    // Verified against droid 0.228.0: a plugin whose `enabledPlugins` entry is false is listed
+    // under an `Inactive:` heading with the words `not enabled` (never `disabled`).
+    let fx = fixture("doctor-droid-inactive");
+    fx.home.write(
+        "droid-list.txt",
+        &format!("Installed plugins:\nInactive:\n  vibe@{VERSION}  [user]  abc  not enabled\n"),
+    );
+    let out = fx.doctor(&["--droid"]);
+    assert!(failures(&out).contains("plugin-disabled"), "{}", out.text());
+}
+
+#[test]
+fn another_plugins_disabled_row_does_not_fail_vibe() {
+    let fx = fixture("doctor-other-rows");
+    // Codex: a table, one row per plugin, no blank lines.
+    fx.home.write(
+        "codex-list.txt",
+        &format!(
+            "PLUGIN     STATUS              VERSION  SOURCE\nvibe@vibe  installed, enabled  {VERSION}  /x\nother@m    installed, disabled 1.0  /y\n"
+        ),
+    );
+    // Droid: rows under a heading.
+    fx.home.write(
+        "droid-list.txt",
+        &format!("Installed plugins:\nActive:\n  vibe@{VERSION}  [user]  abc\n  other@m  [user]  def (disabled)\n"),
+    );
+    // Claude: one block per plugin; the next block is the disabled one.
+    fx.home.write(
+        "claude-list.txt",
+        &format!(
+            "{}\n  \u{276f} other@m\n    Version: 1\n    Scope: user\n    Status: \u{2718} disabled\n",
+            listing("claude")
+        ),
+    );
+    let out = fx.doctor(&[]);
+    assert_ok(&out);
+    assert!(!names(&out).contains("plugin-disabled"), "{}", out.text());
+    // Vibe's own block says disabled: that is a failure.
+    fx.home.write(
+        "claude-list.txt",
+        &format!(
+            "Installed plugins:\n\n  \u{276f} vibe@vibe\n    Version: {VERSION}\n    Scope: user\n    Status: \u{2718} disabled\n"
+        ),
+    );
+    let out = fx.doctor(&["--claude"]);
+    assert!(failures(&out).contains("plugin-disabled"), "{}", out.text());
+}
+
+#[test]
+fn the_recorded_scope_is_said_where_the_listing_hides_it() {
+    let fx = fixture("doctor-scope-note");
+    let out = fx.doctor(&[]);
+    let hosts: BTreeSet<String> = findings(&out)
+        .into_iter()
+        .filter(|f| f.0 == "plugin-scope")
+        .map(|f| {
+            assert_eq!(f.1, "note");
+            f.2.unwrap()
+        })
+        .collect();
+    // Claude, Droid and OMP print the scope and it matches; the others do not show it.
+    assert_eq!(hosts, set(&["codex", "opencode", "hermes"]));
+    assert!(findings_text(&out, &["plugin-scope"]).contains("user"));
+    // Droid and OMP print the scope too: a listing that disagrees is a finding.
+    fx.home.write(
+        "droid-list.txt",
+        &format!("Active:\n  vibe@{VERSION}  [project]  abc\n"),
+    );
+    fx.home.write(
+        "omp-list.txt",
+        &format!("  vibe@vibe ({VERSION}) (project)\n"),
+    );
+    let out = fx.doctor(&[]);
+    let hosts: BTreeSet<String> = findings(&out)
+        .into_iter()
+        .filter(|f| f.0 == "plugin-scope-mismatch")
+        .filter_map(|f| f.2)
+        .collect();
+    assert_eq!(hosts, set(&["droid", "omp"]), "{}", out.text());
+}
+
+#[test]
+fn a_user_scope_listing_for_a_project_record_is_a_mismatch() {
+    let (fx, repo) = local_fixture("doctor-scope-local");
+    fx.home.write("claude-list.txt", &listing("claude"));
+    let out = fx.doctor(&["--local", repo.to_str().unwrap()]);
+    assert_eq!(out.code, 1, "{}", out.text());
+    assert!(
+        failures(&out).contains("plugin-scope-mismatch"),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn programs_that_print_a_lot_still_answer() {
+    let fx = fixture("doctor-big-output");
+    // >300 KB on stdout would fill the pipe if nobody drained it until the child exited.
+    script_bin(
+        &fx,
+        &format!("echo 'vibe {VERSION}'\nhead -c 400000 /dev/zero | tr '\\0' x\necho"),
+    );
+    fx.home.write(
+        "claude-list.txt",
+        &format!("{}{}", listing("claude"), "padding\n".repeat(50_000)),
+    );
+    let out = fx.doctor(&[]);
+    assert_ok(&out);
+    assert_eq!(names(&out), clean_names(), "{}", out.text());
+}
+
+#[test]
+fn omp_duplicate_skills_needs_the_plugins_skills_and_a_vibe_hub_link() {
+    let fx = fixture("doctor-omp-dups");
+    assert!(names(&fx.doctor(&[])).contains("omp-duplicate-skills"));
+    // The hub entries are not vibe's: nothing recorded them.
+    edit_state(&fx, |d| {
+        at(d, &["owned"]).insert("links", Value::Array(Vec::new()));
+    });
+    let out = fx.doctor(&["--omp"]);
+    assert!(
+        !names(&out).contains("omp-duplicate-skills"),
+        "{}",
+        out.text()
+    );
+    // The plugin carries no skills any more.
+    let fx = fixture("doctor-omp-noskills");
+    fs::remove_dir_all(
+        fx.home
+            .path(&format!(".local/share/vibe/plugins/{VERSION}/omp/skills")),
+    )
+    .unwrap();
+    let out = fx.doctor(&["--omp"]);
+    assert!(
+        !names(&out).contains("omp-duplicate-skills"),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn the_user_owned_opencode_plugin_is_described_by_its_own_id() {
+    let home = Home::with_store("doctor-opencode-id");
+    home.write(
+        ".config/opencode/plugins/vibe.ts",
+        "export default { id: \"other-id\", setup() {} }\n",
+    );
+    let out = home.vibe(&["doctor", "--json", "--opencode"], &[]);
+    let said = findings_text(&out, &["opencode-user-owned-plugin"]);
+    assert!(
+        said.contains("other-id") && !said.contains("vibe-flow"),
+        "{said}"
+    );
+    home.write(".config/opencode/plugins/vibe.ts", "export default {}\n");
+    let out = home.vibe(&["doctor", "--json", "--opencode"], &[]);
+    let said = findings_text(&out, &["opencode-user-owned-plugin"]);
+    assert!(
+        !said.is_empty() && !said.contains("vibe-flow") && !said.contains("id `"),
+        "{said}"
+    );
+}
+
+#[test]
+fn codex_trust_is_a_warning_and_exits_0() {
+    let fx = fixture("doctor-codex-trust");
+    let out = fx.doctor(&["--codex"]);
+    assert_ok(&out);
+    assert!(
+        findings(&out)
+            .iter()
+            .any(|f| f.0 == "codex-hook-trust-required" && f.1 == "warning"),
+        "{}",
+        out.text()
+    );
+}
+
+/// `vibe doctor` misrouted-context check (#105): `CLAUDE_PROJECT_DIR` / `VIBE_ROOT` pointing at a
+/// different git worktree than the one the command runs in; and the workspace-lock report of
+/// `vibe task` (#44).
+mod context {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use crate::common::git::{git, init_repo};
+    use crate::common::ws::Fx;
+    use crate::common::{Out, output};
+
+    /// A main checkout `<base>/main/app` and a linked worktree `<base>/wt`.
+    fn two_worktrees(fx: &Fx) -> (PathBuf, PathBuf) {
+        let main = fx.base.join("main").join("app");
+        init_repo(&main);
+        let linked = fx.base.join("wt");
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "other",
+                linked.to_str().unwrap(),
+            ],
+        );
+        (main, fs::canonicalize(linked).unwrap())
+    }
+
+    fn doctor(fx: &Fx, cwd: &Path, env: &[(&str, &Path)]) -> Out {
+        let mut cmd = fx.command(cwd);
+        cmd.args(["doctor"]);
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        let o = output(&mut cmd).unwrap();
+        Out {
+            code: o.status.code().unwrap_or(-1),
+            stdout: o.stdout,
+            stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+        }
+    }
+
+    fn misrouted(text: &str) -> Vec<&str> {
+        text.lines()
+            .filter(|l| l.contains("is a different worktree than"))
+            .collect()
+    }
+
+    #[test]
+    fn doctor_flags_claude_project_dir_in_other_worktree() {
+        let fx = Fx::new("doctor-cpd");
+        let (main, linked) = two_worktrees(&fx);
+        let out = doctor(&fx, &main, &[("CLAUDE_PROJECT_DIR", &linked)]);
+        assert_eq!(out.code, 1, "{}\n{}", out.text(), out.stderr);
+        let want = format!(
+            "problem: CLAUDE_PROJECT_DIR={p} is a different worktree than {m} \u{2014} flow state will be read from {p}",
+            p = linked.display(),
+            m = fs::canonicalize(&main).unwrap().display(),
+        );
+        assert!(out.text().lines().any(|l| l == want), "{}", out.text());
+    }
+
+    #[test]
+    fn doctor_flags_vibe_root() {
+        let fx = Fx::new("doctor-vroot");
+        let (main, linked) = two_worktrees(&fx);
+        let out = doctor(&fx, &linked, &[("VIBE_ROOT", &main)]);
+        assert_eq!(out.code, 1, "{}\n{}", out.text(), out.stderr);
+        let want = format!(
+            "problem: VIBE_ROOT={p} is a different worktree than {m} \u{2014} flow state will be read from {p}",
+            p = main.display(),
+            m = linked.display(),
+        );
+        assert!(out.text().lines().any(|l| l == want), "{}", out.text());
+    }
+
+    #[test]
+    fn doctor_silent_when_equal_or_unset() {
+        let fx = Fx::new("doctor-quiet");
+        let (main, linked) = two_worktrees(&fx);
+        let sub = main.join("src");
+        fs::create_dir_all(&sub).unwrap();
+        let cases: Vec<(&Path, Vec<(&str, &Path)>)> = vec![
+            (&main, vec![]),
+            (&main, vec![("CLAUDE_PROJECT_DIR", &main)]),
+            (&sub, vec![("CLAUDE_PROJECT_DIR", &main)]),
+            (&main, vec![("CLAUDE_PROJECT_DIR", &sub)]),
+            (&linked, vec![("VIBE_ROOT", &linked)]),
+        ];
+        for (cwd, env) in cases {
+            let out = doctor(&fx, cwd, &env);
+            assert_eq!(out.code, 0, "{env:?}\n{}\n{}", out.text(), out.stderr);
+            assert!(misrouted(&out.text()).is_empty(), "{}", out.text());
+        }
+    }
+
+    #[test]
+    fn doctor_silent_when_cwd_is_not_in_git_or_target_is_not_a_worktree() {
+        let fx = Fx::new("doctor-nogit");
+        let (main, linked) = two_worktrees(&fx);
+        // cwd outside git: nothing to compare against.
+        let out = doctor(&fx, &fx.plain_dir(), &[("CLAUDE_PROJECT_DIR", &linked)]);
+        assert_eq!(out.code, 0, "{}\n{}", out.text(), out.stderr);
+        assert!(misrouted(&out.text()).is_empty(), "{}", out.text());
+        // target outside git (a task-workspace root is such a folder): not a different worktree.
+        let out = doctor(&fx, &main, &[("CLAUDE_PROJECT_DIR", &fx.plain_dir())]);
+        assert_eq!(out.code, 0, "{}\n{}", out.text(), out.stderr);
+        assert!(misrouted(&out.text()).is_empty(), "{}", out.text());
+    }
+
+    fn lock_lines(text: &str) -> Vec<&str> {
+        text.lines()
+            .filter(|l| l.starts_with("workspace lock "))
+            .collect()
+    }
+
+    #[test]
+    fn doctor_lists_workspace_lock_files_with_their_age() {
+        let fx = Fx::new("doctor-ws-locks");
+        let store = fx.store();
+        fs::create_dir_all(&store).unwrap();
+        // A killed `task start` leaves its per-workspace lock; a killed registry writer, the registry's.
+        fs::write(store.join("workspace-login-fix.lock"), "4242:1:0").unwrap();
+        fs::write(store.join("workspaces.lock"), "4243:1:0").unwrap();
+        let old = store.join("workspace-old-one.lock");
+        fs::write(&old, "4244:1:0").unwrap();
+        let hours_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 3600);
+        fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(hours_ago)
+            .unwrap();
+        // Not a workspace lock: left out.
+        fs::write(store.join("unrelated.lock"), "1:1:1").unwrap();
+
+        let out = doctor(&fx, &fx.plain_dir(), &[]);
+        assert_eq!(
+            out.code,
+            0,
+            "a lock file is a report, not a problem: {}",
+            out.text()
+        );
+        let text = out.text();
+        let lines = lock_lines(&text);
+        assert_eq!(lines.len(), 3, "{text}");
+        let find = |name: &str| {
+            lines
+                .iter()
+                .find(|l| l.contains(&store.join(name).display().to_string()))
+                .copied()
+                .unwrap_or_else(|| panic!("{name} is named: {text}"))
+        };
+        let fresh = find("workspace-login-fix.lock");
+        assert!(
+            fresh.contains("held by 4242") && fresh.contains("age "),
+            "{fresh}"
+        );
+        assert!(find("workspaces.lock").contains("held by 4243"), "{text}");
+        let stale = find("workspace-old-one.lock");
+        assert!(
+            stale.contains("old")
+                && stale.contains("age 3h")
+                && stale.contains("owner liveness unverified")
+                && stale.contains("verify the holder stopped"),
+            "{stale}"
+        );
+        assert!(!text.contains("unrelated.lock"), "{text}");
+    }
+
+    #[test]
+    fn doctor_prints_no_workspace_lock_line_when_there_are_none() {
+        let fx = Fx::new("doctor-ws-no-locks");
+        let out = doctor(&fx, &fx.plain_dir(), &[]);
+        assert_eq!(out.code, 0, "{}", out.text());
+        assert!(lock_lines(&out.text()).is_empty(), "{}", out.text());
+    }
 }

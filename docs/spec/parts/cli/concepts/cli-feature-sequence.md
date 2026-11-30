@@ -15,7 +15,7 @@ additional spec-only C1/F22 carve-out. It does not complete C1–C6 or F21/F22.
 | Order | Feature | Deliverable | Test | Status | Starts when |
 |---:|---|---|---|---|---|
 | C0 | global-store | `crates/vibe`: `config init/import-mcp/status/sync/install/uninstall/doctor` and stable `hook session-start` over Claude, Codex, OpenCode, Factory ([D48](../../../decisions/d48-global-store-and-projection.md)) | Idempotent install; real-shaped preserve; fail-open hook; E2E gated (`VIBE_E2E=1`) | DONE | — |
-| C1 | cli-core | `crates/vibe`: Flow and Steering embedded beside the delivered Spec, with no peer dispatch ([D52](../../../decisions/d52-one-product-four-concerns.md)); Flow is embedded and `vibe flow ...` passthrough shipped with C2 ([D54](../../../decisions/d54-task-workspaces-and-the-full-vibe-cli.md)); the `repos.json` registry is superseded by `workspaces.json` (D54); `space list`; `config doctor` registry checks | Module-boundary checks; registry floor test | NOT STARTED | F22 |
+| C1 | cli-core | `crates/vibe`: Flow and Steering embedded beside the delivered Spec, with no peer dispatch ([D52](../../../decisions/d52-one-product-four-concerns.md)); Flow is embedded and `vibe flow ...` passthrough shipped with C2 ([D54](../../../decisions/d54-task-workspaces-and-the-full-vibe-cli.md)); the `repos.json` registry is superseded by `workspaces.json` (D54); `space list`; `doctor` registry checks | Module-boundary checks; registry floor test | NOT STARTED | F22 |
 | C2 | task-lifecycle | `vibe task start/list/status/remove` (#44, #136, #137, #109): worktree per repo + isolated `.vibe/run/`; mid-flow remove refusal; registry entry dropped | Refusal discriminates vs naive removal; cursor isolation per worktree; fresh non-git target exits 1 with one line | DONE | — (C1 dependency dropped, D54) |
 | C3 | task-bootstrap | Bootstrap on `task start` (#45): `.vibe/spec.json` root pointer, `vibe-flow init`, AGENTS.md blocks incl. merged lessons; staleness in `list` | Byte-parity of bootstrapped files vs `install.sh --local` on the same tree; bootstrap idempotent on re-run | DONE | — |
 | C4 | global-lessons | Global library at `~/.config/vibe/spec/lessons.md`; `lessons-for` global source (repo wins on tag conflict); `space lessons edit/promote` | Merged-answer goldens (repo-only, global-only, conflict); promote drops repo-pattern prose; absence is clean, not warned | NOT STARTED | F16, C1 |
@@ -31,7 +31,7 @@ C2, C3 and C6 shipped together as `vibe task` on one branch (one PR, owner prefe
 | #44 | `task list`/`remove`, registry, mid-flow refusal | DONE (this branch) |
 | #45 | Bootstrap, AGENTS.md blocks, parity with `install.sh --local` | DONE (this branch) |
 | #48 | `task archive` | DONE (this branch) |
-| #105 | Per-user config commands proven from a main checkout and linked worktrees; `config doctor` misrouted-context check | DONE (this branch) |
+| #105 | Per-user config commands proven from a main checkout and linked worktrees; `doctor` misrouted-context check | DONE (this branch) |
 | #109 | Partial-create recovery (`creating`, resumable `start`) | DONE (this branch) |
 | #111 | Two-repo end-to-end run (`VIBE_E2E=1`) | DONE (this branch: scratch two-repo e2e; the manual run on real repos is still to be recorded) |
 | #136 | `task start` with brief seeding | DONE (this branch) |

@@ -24,10 +24,28 @@ impl Machine {
     /// unparseable or non-object document is an `Err` naming the reason.
     pub fn load(data_dir: &Path) -> Result<Machine, String> {
         let path = data_dir.join("state-machine.json");
-        let show = path.display();
+        let show = path.display().to_string();
         let bytes = std::fs::read(&path).map_err(|err| format!("cannot read {show}: {err}"))?;
+        Machine::parse(&bytes, &show)
+    }
+
+    /// [`Machine::load`] for a resolved layout: the repository's own machine, else the
+    /// embedded one.
+    pub fn load_paths(paths: &crate::paths::FlowPaths) -> Result<Machine, String> {
+        let show = if paths.uses_embedded() {
+            "the embedded state-machine.json".to_string()
+        } else {
+            paths.machine_path().display().to_string()
+        };
+        let bytes = paths
+            .read_data("state-machine.json")
+            .map_err(|err| format!("cannot read {show}: {err}"))?;
+        Machine::parse(&bytes, &show)
+    }
+
+    fn parse(bytes: &[u8], show: &str) -> Result<Machine, String> {
         let value: Value =
-            serde_json::from_slice(&bytes).map_err(|err| format!("cannot parse {show}: {err}"))?;
+            serde_json::from_slice(bytes).map_err(|err| format!("cannot parse {show}: {err}"))?;
         if !value.is_object() {
             return Err(format!(
                 "state-machine.json at {show} is not a valid machine document (top-level {})",

@@ -2,9 +2,13 @@
 pub mod claude;
 pub mod codex;
 pub mod factory;
+pub mod hermes;
+pub mod omp;
 pub mod opencode;
+pub mod plugin;
 pub(crate) mod shared;
 pub mod skills;
+pub(crate) mod yaml;
 
 use std::path::{Path, PathBuf};
 
@@ -37,6 +41,9 @@ pub enum Mode {
     Hook,
     /// `vibe config sync`: everything.
     Sync,
+    /// `vibe install`: everything, with the install's own plans for the hosts that have one
+    /// (Hermes plans its one file in the install step, so its projection stands down).
+    Install,
 }
 
 /// The harness's configuration directory.
@@ -46,6 +53,8 @@ pub fn config_dir(paths: &Paths, h: Harness) -> &Path {
         Harness::Codex => &paths.codex_dir,
         Harness::Opencode => &paths.opencode_dir,
         Harness::Droid => &paths.factory_dir,
+        Harness::Hermes => &paths.hermes_dir,
+        Harness::Omp => &paths.omp_dir,
     }
 }
 
@@ -72,15 +81,22 @@ pub fn project(ctx: &Ctx, h: Harness) -> Projection {
         Harness::Codex => codex::project(ctx, h),
         Harness::Opencode => opencode::project(ctx, h),
         Harness::Droid => factory::project(ctx, h),
+        Harness::Omp => omp::project(ctx, h),
+        Harness::Hermes => hermes::project(ctx, h),
     }
 }
 
 /// The skills directories the effective set needs: the shared hub when any of Codex,
-/// OpenCode or Factory is in the set, Claude's own directory when Claude is.
+/// OpenCode, Factory, OMP or Hermes (through `skills.external_dirs`) is in the set, Claude's own directory when Claude is.
 pub fn skill_dirs(ctx: &Ctx) -> Vec<PathBuf> {
     let has = |h: Harness| ctx.harnesses.contains(&h);
     let mut dirs = Vec::new();
-    if has(Harness::Codex) || has(Harness::Opencode) || has(Harness::Droid) {
+    if has(Harness::Codex)
+        || has(Harness::Opencode)
+        || has(Harness::Droid)
+        || has(Harness::Omp)
+        || has(Harness::Hermes)
+    {
         dirs.push(ctx.paths.agents_skills.clone());
     }
     if has(Harness::Claude) {
@@ -109,6 +125,10 @@ pub fn plan_hook_install(ctx: &Ctx, h: Harness) -> Projection {
         Harness::Codex => codex::plan_hook_install(ctx, h),
         Harness::Opencode => opencode::plan_hook_install(ctx, h),
         Harness::Droid => factory::plan_hook_install(ctx, h),
+        // OMP installs through its plugin CLI (`plugin::plan_install`), not a hook entry.
+        Harness::Omp => Projection::default(),
+        // Hermes: hooks, hub and servers are one file, planned together with the scope.
+        Harness::Hermes => hermes::plan_install(ctx, &crate::paths::Scope::Global),
     }
 }
 
@@ -119,5 +139,7 @@ pub fn plan_uninstall(ctx: &Ctx, h: Harness) -> Projection {
         Harness::Codex => codex::plan_uninstall(ctx, h),
         Harness::Opencode => opencode::plan_uninstall(ctx, h),
         Harness::Droid => factory::plan_uninstall(ctx, h),
+        Harness::Omp => omp::plan_uninstall(ctx, h),
+        Harness::Hermes => hermes::plan_uninstall(ctx, h),
     }
 }

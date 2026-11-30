@@ -1,0 +1,6 @@
+{
+  "hook_event_name": "SessionStart",
+  "session_id": "codex-1",
+  "cwd": "/work/proj",
+  "source": "startup"
+}

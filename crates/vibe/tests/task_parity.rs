@@ -1,17 +1,22 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! Parity of a task workspace's bootstrap with `install.sh --local` (design §5.4 "Parity").
+//! Parity of a task workspace's bootstrap with the repo-local install (design §5.4 "Parity").
 //!
-//! The compared set is exactly two items, built on twin scratch repositories:
+//! The legacy `install.sh --local` writer is gone (main's `install.sh` only fetches the binary),
+//! so the reference is now the repo-local path of the one binary: `vibe install --local` for the
+//! ignore stanza and `vibe flow render agents-md --write` for the flow block, both run as real
+//! subprocesses on a twin scratch repository.
+//!
+//! The compared set is exactly two items:
 //!
 //! 1. the flow "write invariants" block body, which both writers render from the same policy
 //!    data, and
-//! 2. the ignore stanza that keeps the mutable run state out of git.
+//! 2. the ignore line that keeps the mutable run state out of git.
 //!
-//! Everything else `install.sh` writes (the legacy `.agents/skills/**` copy, `.claude/`, the
-//! install manifest, the instructions block) is excluded on purpose: it is the pre-F23 layout.
+//! Everything else the repo-local install writes (the plugin install calls, the instructions
+//! block, the install state) is excluded on purpose.
 //!
-//! This test needs `bash`, `node` and `install.sh`. It fails loudly when any is missing; a
-//! silent skip would let the two writers drift unnoticed.
+//! This test needs `git`. It fails loudly when it is missing; a silent skip would let the two
+//! writers drift unnoticed.
 mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,40 +34,40 @@ fn repo_root() -> PathBuf {
     fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap()
 }
 
-/// Installs the flow half into `target` with the real `install.sh`, failing loudly on any
-/// missing prerequisite.
-fn install_legacy(target: &Path, home: &Path) {
-    let script = repo_root().join("install.sh");
-    assert!(
-        script.is_file(),
-        "install.sh missing at {}",
-        script.display()
-    );
-    let bash = Command::new("bash").arg("--version").output();
-    assert!(
-        bash.is_ok_and(|o| o.status.success()),
-        "bash is required for the parity test"
-    );
-    let node = Command::new("node").arg("--version").output();
-    assert!(
-        node.is_ok_and(|o| o.status.success()),
-        "node is required for the parity test: install.sh renders the legacy flow block with it"
-    );
-    let out = Command::new("bash")
-        .arg(&script)
-        .arg(target)
-        .args(["--local", "--yes", "--platform", "claude"])
+/// Runs the real `vibe` binary in `dir` with a scrubbed environment; `bin` holds a fake `claude`.
+fn run_vibe(dir: &Path, home: &Path, args: &[&str]) {
+    let out = Command::new(env!("CARGO_BIN_EXE_vibe"))
+        .args(args)
+        .current_dir(dir)
         .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", home.join("bin").display()),
+        )
         .env("HOME", home)
+        .env("LC_ALL", "C")
         .output()
         .unwrap();
     assert!(
         out.status.success(),
-        "install.sh failed: {}{}",
+        "vibe {args:?} failed: {}{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+/// Installs the repo-local half into `target` with the real binary: `install --local`, then the
+/// flow block render over the flow data already in `target`.
+fn install_local(target: &Path, home: &Path) {
+    let bin = home.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    common::write_exec(&bin.join("claude"), "#!/bin/sh\nexit 0\n");
+    run_vibe(
+        target,
+        home,
+        &["install", "--local", target.to_str().unwrap(), "--claude"],
+    );
+    run_vibe(target, home, &["flow", "render", "agents-md", "--write"]);
 }
 
 fn copy_tree(src: &Path, dst: &Path) {
@@ -85,19 +90,25 @@ fn bootstrap_matches_install_sh_on_shared_files() {
     let home = base.join("home");
     fs::create_dir_all(&home).unwrap();
 
-    // Twin A: the legacy install.
+    // Both twins carry this repository's own flow data, without the runtime cursor.
+    let flow_src = repo_root().join(".agents/skills/vibe");
+    let seed = |repo: &Path| {
+        let data = repo.join(".agents/skills/vibe");
+        copy_tree(&flow_src, &data);
+        let _ = fs::remove_file(data.join("state.json"));
+        commit_all(repo, "add flow data");
+    };
+
+    // Twin A: the repo-local install.
     let legacy = base.join("legacy");
     init_repo(&legacy);
-    install_legacy(&legacy, &home);
+    seed(&legacy);
+    install_local(&legacy, &home);
 
     // Twin B: a repo carrying the same flow data, bootstrapped as a task workspace.
     let main = base.join("main");
     init_repo(&main);
-    let data = main.join(".agents/skills/vibe");
-    copy_tree(&legacy.join(".agents/skills/vibe"), &data);
-    // The legacy copy carries the seeded runtime cursor; a fresh checkout would not.
-    let _ = fs::remove_file(data.join("state.json"));
-    commit_all(&main, "add flow data");
+    seed(&main);
 
     let ws = base.join("ws/parity");
     fs::create_dir_all(&ws).unwrap();
@@ -147,34 +158,31 @@ fn bootstrap_matches_install_sh_on_shared_files() {
     let legacy_agents = fs::read_to_string(legacy.join("AGENTS.md")).unwrap();
     let task_agents = fs::read_to_string(ws.join("AGENTS.md")).unwrap();
 
-    // Item 1: the flow block body. The task workspace owns it as `vibe:flow`
-    // (`vibe-flow render agents-md`); install.sh still renders the same policy-derived
-    // text through the legacy node engine into its `vibe:rules` block.
-    let task_body = markers::find(&task_agents, Style::Html, "flow")
-        .unwrap()
-        .expect("task workspace AGENTS.md has no vibe:flow block")
-        .body;
-    let legacy_body = normalise_legacy_body(&legacy_rules_body(&legacy_agents));
+    // Item 1: the flow block body, `vibe:flow` in both files.
+    let body = |text: &str, who: &str| {
+        markers::find(text, Style::Html, "flow")
+            .unwrap()
+            .unwrap_or_else(|| panic!("{who} AGENTS.md has no vibe:flow block"))
+            .body
+    };
+    let task_body = body(&task_agents, "task workspace");
+    let legacy_body = body(&legacy_agents, "repo-local install");
     // Population: the compared text carries the rendered rules, not just a heading.
-    assert!(
-        task_body.contains("## Write invariants")
-            && task_body.lines().filter(|l| l.starts_with("- `")).count() >= 5,
-        "task flow block is not populated:\n{task_body}"
-    );
-    assert!(
-        legacy_body.contains("## Write invariants")
-            && legacy_body.lines().filter(|l| l.starts_with("- `")).count() >= 5,
-        "legacy rules block is not populated:\n{legacy_body}"
-    );
+    for (who, text) in [("task", &task_body), ("repo-local", &legacy_body)] {
+        assert!(
+            text.contains("## Write invariants")
+                && text.lines().filter(|l| l.starts_with("- `")).count() >= 5,
+            "{who} flow block is not populated:\n{text}"
+        );
+    }
     assert_eq!(
         legacy_body.trim_end(),
         task_body.trim_end(),
-        "flow block body diverged between install.sh and the task bootstrap"
+        "flow block body diverged between the repo-local install and the task bootstrap"
     );
 
-    // Item 2: the run-state ignore stanza.
-    let legacy_stanza =
-        legacy_cursor_stanza(&fs::read_to_string(legacy.join(".gitignore")).unwrap());
+    // Item 2: the run-state ignore line.
+    let gitignore = fs::read_to_string(legacy.join(".gitignore")).unwrap();
     let exclude = git_common_dir(&path).join("info/exclude");
     let task_stanza = fs::read_to_string(&exclude).unwrap();
     let task_stanza = task_stanza
@@ -182,20 +190,20 @@ fn bootstrap_matches_install_sh_on_shared_files() {
         .filter(|l| !l.trim().is_empty() && !l.starts_with('#'))
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(!legacy_stanza.is_empty(), "legacy ignore stanza is empty");
     assert!(!task_stanza.is_empty(), "task ignore stanza is empty");
-    // By design the two differ in location and path only: install.sh still keeps the pre-F23
-    // cursor `.agents/skills/vibe/state.json` in the tracked `.gitignore`, while the task
-    // bootstrap ignores the run directory `/.vibe/run/` (which holds the cursor) through the
-    // worktree's `info/exclude`, so it never edits a tracked file. Normalise that one
-    // path; the stanza shape (one anchored ignore line, nothing else) must still match.
-    assert_eq!(
-        legacy_stanza.replace(".agents/skills/vibe/state.json", "/.vibe/run/"),
-        task_stanza,
-        "run-state ignore stanza diverged"
+    // By design the two differ in location: the repo-local install edits the tracked
+    // `.gitignore` (which also lists `last-inject`, `spec-session` and `install-state.json`),
+    // while the task bootstrap ignores the run directory, which holds the cursor, through the
+    // worktree's `info/exclude` so it never edits a tracked file. The run-directory line itself
+    // (anchored in the exclude file) must match.
+    assert!(
+        gitignore
+            .lines()
+            .any(|l| l == task_stanza.trim_start_matches('/')),
+        "run-state ignore line diverged: {task_stanza:?} not in\n{gitignore}"
     );
     // And each ignores its own cursor for real.
-    assert!(ignored(&legacy, ".agents/skills/vibe/state.json"));
+    assert!(ignored(&legacy, ".vibe/run/flow/state.json"));
     assert!(ignored(&path, ".vibe/run/flow/state.json"));
 }
 
@@ -219,51 +227,4 @@ fn ignored(repo: &Path, rel: &str) -> bool {
         .status()
         .unwrap()
         .success()
-}
-
-/// The legacy cursor ignore line: the non-comment line after the cursor comment.
-fn legacy_cursor_stanza(gitignore: &str) -> String {
-    let mut lines = gitignore.lines();
-    while let Some(line) = lines.next() {
-        if line.starts_with("# vibe mutable flow cursor") {
-            return lines.next().unwrap_or_default().to_string();
-        }
-    }
-    String::new()
-}
-
-/// The `## Write invariants` section of the legacy block, with the one intentional wording
-/// difference mapped onto the Rust text: the enforcer command name (`detect-context.sh decide`
-/// vs `vibe-flow policy decide`). The legacy `vibe:rules` block also carries a "managed by"
-/// preamble and other channel sections (delegation, workflows) that `vibe-flow render
-/// agents-md` does not own; they sit outside the compared section. The rule list in it is
-/// compared byte for byte.
-fn normalise_legacy_body(body: &str) -> String {
-    let start = body.find("## Write invariants").unwrap_or(body.len());
-    let section = &body[start..];
-    let end = section[2..].find("\n## ").map_or(section.len(), |i| i + 2);
-    section[..end]
-        .replace(
-            "bash .agents/skills/vibe/scripts/detect-context.sh decide <path>",
-            "vibe-flow policy decide <path>",
-        )
-        .replace("`detect-context.sh decide`", "`vibe-flow policy decide`")
-}
-
-fn legacy_rules_body(text: &str) -> String {
-    let mut out = String::new();
-    let mut inside = false;
-    for line in text.lines() {
-        if line.trim() == "<!-- /vibe:rules -->" {
-            inside = false;
-        }
-        if inside {
-            out.push_str(line);
-            out.push('\n');
-        }
-        if line.trim() == "<!-- vibe:rules -->" {
-            inside = true;
-        }
-    }
-    out
 }

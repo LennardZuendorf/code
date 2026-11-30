@@ -43,10 +43,10 @@ _tt="$(tr -s '[:space:]' ' ' < "$_tmpl")"
 for _gone in 'The gate teeth live in' 'Approvals are enforced by' 'until F22 ships the binary'; do
   if [[ "$_tt" == *"$_gone"* ]]; then fail "skill-revision/26" "template drops '$_gone'"; else pass "skill-revision/26" "template drops '$_gone'"; fi
 done
-assert_contains "skill-revision/26" "template says gates are a convention" "$_tt" \
-  'Gates are a convention today: `/flow` asks for a `confirm` token, and no hook or script checks it.'
-assert_contains "skill-revision/26" "template says the writer does not gate" "$_tt" \
-  '`set-state.sh` writes the cursor; it does not gate. No hook enforces the two approvals; honor them yourself.'
+assert_contains "skill-revision/26" "template names the cursor writer" "$_tt" \
+  'The underlying command is `vibe flow state set <flow.phase> [feature]`.'
+assert_contains "skill-revision/26" "template says the writer refuses a gated edge without --confirm" "$_tt" \
+  '`vibe flow state set` refuses a gated edge without `--confirm`, and no hook checks that the approval was real; honor the two approvals yourself.'
 assert_contains "skill-revision/26" "template working model line" "$_tt" \
   'design → plan →[gate] impl → verify →[gate] compound'
 _cmds="$(awk '/^## Commands/{f=1;next} /^## /{f=0} f' "$_tmpl")"
@@ -94,8 +94,8 @@ assert_eq "skill-revision/27" "README has no F1–F24 count and no create-issues
 _has "$_README" 'cargo install --locked' && _r=0 || _r=1
 assert_eq "skill-revision/27" "README installs vibe-spec with cargo install --locked" "0" "$_r"
 assert_contains "skill-revision/27" "README tells how to check the binary" "$(_flat "$_README")" 'vibe-spec --version'
-assert_contains "skill-revision/27" "README says a plain install does not ship the binary" "$(_flat "$_README")" 'A plain install does **not** ship it'
-assert_contains "skill-revision/27" "README shipped heading names the dev build" "$(cat "$_README")" 'v0.3.x, plus the vibe-spec dev build'
+assert_contains "skill-revision/27" "README says the bootstrapper links vibe-spec" "$(_flat "$_README")" 'links `vibe-spec` and `vibe-flow` beside it'
+assert_contains "skill-revision/27" "README shipped heading names the release" "$(cat "$_README")" 'Shipped today (0.4.0, pre-release)'
 _has "$_README" '^#+ Install' && _r=0 || _r=1
 assert_eq "skill-revision/27" "README has an Install section" "0" "$_r"
 

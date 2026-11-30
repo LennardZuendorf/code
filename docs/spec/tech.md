@@ -19,9 +19,12 @@ One orchestrator session does the work and Flow guides it
 ([D53](decisions/d53-one-orchestrator-session-guided.md)). Flow starts a process
 itself only for an independent check.
 
-The product target is one installation entry point; release mechanics follow
-[D52](decisions/d52-one-product-four-concerns.md) in the installer slice. Shell
-and JS fallbacks remain until their replacements are proven. Delivery status lives
+The product ships as one `vibe` binary on one release train, installed by the
+POSIX `install.sh` bootstrapper and wired into each agent by `vibe install`, with
+one embedded plugin payload per agent family
+([D52](decisions/d52-one-product-four-concerns.md), [installer](areas/installer.md)).
+The `vibe` crate is the only crate that embeds `vibe-spec` and `vibe-flow`; core
+depends on neither. Shell and JS fallbacks remain until their replacements are proven. Delivery status lives
 in [plan.md](plan.md) and the [product milestones](concepts/product-milestones.md).
 
 ## Concepts

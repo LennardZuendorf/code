@@ -52,7 +52,7 @@ lines="$(wc -l < "$SHIM" | tr -d ' ')"
 assert_eq "f6/shim" "the shim stays within 40 lines ($lines)" "$([[ "$lines" -le 40 ]] && echo ok)" "ok"
 assert_contains "f6/shim" "the shim declares the POSIX shell" "$(head -1 "$SHIM")" "#!/bin/sh"
 assert_not_contains "f6/shim" "the shim never downloads (no curl/wget/git clone)" "$(grep -nE 'curl|wget|git +clone|npm|pip' "$SHIM")" "curl"
-assert_eq "f6/shim" "the shim is executable (hooks.json invokes it directly)" \
+assert_eq "f6/shim" "the shim is executable (the adapters invoke it directly)" \
   "$([[ -x "$SHIM" ]] && echo yes)" "yes"
 if command -v shellcheck >/dev/null 2>&1; then
   sc="$(shellcheck --shell=sh "$SHIM" 2>&1)"
@@ -332,28 +332,7 @@ done
 kill "$HOLDER" 2>/dev/null
 
 echo ""
-echo "=== f6/wiring — plugin hooks.json and the Claude adapter both route through the shim ==="
-HJ="$SRC_ROOT/flow/hooks/hooks.json"
-if [[ -f "$HJ" ]]; then
-  pass "f6/wiring" "flow/hooks/hooks.json exists"
-  assert_eq "f6/wiring" "hooks.json is valid JSON" "$(jq -e . "$HJ" >/dev/null 2>&1 && echo ok)" "ok"
-  for pair in "PreToolUse pre-tool-use-guard" "Stop stop-gate"; do
-    ev="${pair%% *}"; hook="${pair##* }"
-    cmds="$(jq -r --arg e "$ev" '[.hooks[$e][]?.hooks[]?.command // empty] | join(" | ")' "$HJ")"
-    assert_contains "f6/wiring" "$ev invokes the shim with '$hook'" "$cmds" "bin/hook.sh\" $hook"
-    # the literal `${CLAUDE_PLUGIN_ROOT}` is what hooks.json must contain
-    # shellcheck disable=SC2016
-    assert_contains "f6/wiring" "$ev command is \${CLAUDE_PLUGIN_ROOT}-relative" "$cmds" '${CLAUDE_PLUGIN_ROOT}'
-  done
-  timeouts="$(jq -r '[.hooks[][]?.hooks[] | select(.timeout != 10)] | length' "$HJ")"
-  assert_eq "f6/wiring" "every hooks.json entry carries timeout: 10" "$timeouts" "0"
-  matcher="$(jq -r '.hooks.PreToolUse[0].matcher' "$HJ")"
-  for tool in Edit Write NotebookEdit Bash; do
-    assert_contains "f6/wiring" "the PreToolUse matcher still intercepts $tool" "$matcher" "$tool"
-  done
-else
-  fail "f6/wiring" "flow/hooks/hooks.json is missing"
-fi
+echo "=== f6/wiring — the Claude adapter routes through the shim ==="
 # The adapter is a shim caller now, not a node-first engine caller.
 for hook in pre-tool-use-guard stop-gate; do
   body="$(cat "$SRC_ROOT/.claude/hooks/$hook.sh")"

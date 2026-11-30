@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# spec/tests/hooks.sh — the spec hook shim, the generated plugin hooks and the
-# committed payload fixtures. Needs jq and target/debug/vibe-spec.
+# spec/tests/hooks.sh — the spec hook shim and the committed payload
+# fixtures. Needs jq and target/debug/vibe-spec.
 #
 # Usage: bash spec/tests/hooks.sh
 set -uo pipefail
@@ -145,26 +145,6 @@ test_newer_binary() {
   check HOOK-NEWER "newer debug binary beats older release" "debug" "$out"
 }
 
-test_generated_hooks() {
-  local f="$ROOT/plugin/hooks/hooks.json" v
-  v="$(jq -r '.hooks.SessionStart[] | select(.matcher != null) | .matcher' "$f" 2>/dev/null)"
-  check HOOK-GEN "SessionStart matcher" "startup|clear|compact" "$v"
-  v="$(jq -r '.hooks.PreToolUse[0].matcher' "$f" 2>/dev/null)"
-  check HOOK-GEN "PreToolUse matcher" "Edit|Write|MultiEdit|NotebookEdit|Bash" "$v"
-  v="$(jq -r '.hooks.PostToolUse[0].matcher' "$f" 2>/dev/null)"
-  check HOOK-GEN "PostToolUse matcher" "Edit|Write|MultiEdit" "$v"
-  v="$(jq -r '.hooks.SessionStart[] | select(.matcher == null) | .hooks[0].timeout' "$f" 2>/dev/null)"
-  check HOOK-GEN "doctrine SessionStart timeout" "10" "$v"
-  v="$(jq -r '.hooks.Stop | length' "$f" 2>/dev/null)"
-  check HOOK-GEN "Stop entry" "1" "$v"
-}
-
-test_drift() {
-  local rc
-  ( cd "$ROOT" && bash build-plugin.sh --check >/dev/null 2>&1 ); rc=$?
-  check HOOK-DRIFT "build-plugin.sh --check exits 0" "0" "$rc"
-}
-
 test_missing_binary
 test_pass_through
 test_crash
@@ -172,8 +152,6 @@ test_nonexistent_binary
 test_usage_errors
 test_block_without_tmpdir
 test_newer_binary
-test_generated_hooks
-test_drift
 
 echo ""
 echo "=== hooks: $PASS passed, $FAIL failed ==="

@@ -1,0 +1,6 @@
+{
+  "hook_event_name": "UserPromptSubmit",
+  "session_id": "omp-1",
+  "cwd": "/work/proj",
+  "prompt": "hello"
+}

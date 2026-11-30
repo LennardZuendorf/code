@@ -1,0 +1,17 @@
+{
+  "hook_event_name": "pre_verify",
+  "tool_name": null,
+  "tool_input": null,
+  "session_id": "h-1",
+  "cwd": "/work/proj",
+  "profile": "default",
+  "extra": {
+    "platform": "cli",
+    "model": "m",
+    "coding": true,
+    "attempt": 0,
+    "final_response": "done",
+    "changed_paths": ["src/a.rs"],
+    "kanban_task_id": ""
+  }
+}

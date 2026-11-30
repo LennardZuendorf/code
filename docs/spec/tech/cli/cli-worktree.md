@@ -38,7 +38,7 @@ Skip-if-present and byte-stable. The root gets `vibe:workspace` (05), `vibe:less
 - **Order.** One per-workspace lock (`<store>/workspace-<id>.lock`) covers the whole `start`, `remove` or `archive`. The registry lock is taken inside, before the file is read, and held only for a read or the final write. `remove` and `archive` re-check under it that the entry is unchanged before dropping it.
 - **No expiry.** vibe-core locks never expire by age. A killed run leaves its lock and the next run for that workspace waits (about a minute), then refuses with `verify the holder before manual recovery`.
 - **Recovery.** Confirm the holder is gone, delete the named lock file, re-run the same command. A `creating` entry resumes; `remove` also cleans it.
-- **Doctor.** `vibe config doctor` prints one `workspace lock <path> (age ...)` line per `workspaces.lock` and `workspace-<id>.lock` in the store; an old one adds `owner liveness unverified`. It also reports a `CLAUDE_PROJECT_DIR` or `VIBE_ROOT` that points at another git worktree.
+- **Doctor.** `vibe doctor` prints one `workspace lock <path> (age ...)` line per `workspaces.lock` and `workspace-<id>.lock` in the store; an old one adds `owner liveness unverified`. It also reports a `CLAUDE_PROJECT_DIR` or `VIBE_ROOT` that points at another git worktree.
 
 ## Against D51 and the multi-repo contract
 

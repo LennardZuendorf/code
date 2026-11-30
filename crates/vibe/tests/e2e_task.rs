@@ -431,7 +431,7 @@ fn wait_for(path: &Path, within: Duration, what: &str) {
 /// A real `vibe task start` is SIGKILLed while it holds its workspace lock. Git's
 /// `post-checkout` hook is the seam: it runs inside `git worktree add`, which `task start` runs
 /// under the lock, and blocks until the test lets it go, so the kill lands at a known point and
-/// not on a race. Proves the lock outlives the process, `vibe config doctor` names it, and removing it
+/// not on a race. Proves the lock outlives the process, `vibe doctor` names it, and removing it
 /// by hand lets `task start` resume the `creating` workspace.
 #[test]
 fn killed_start_leaves_a_lock_that_doctor_names_and_removing_it_resumes() {
@@ -509,7 +509,7 @@ fn killed_start_leaves_a_lock_that_doctor_names_and_removing_it_resumes() {
         || fx.registry().to_string(),
     );
 
-    let out = fx.vibe(&plain, &["config", "doctor"]);
+    let out = fx.vibe(&plain, &["doctor"]);
     let text = out.text();
     let named = text
         .lines()
@@ -535,7 +535,7 @@ fn killed_start_leaves_a_lock_that_doctor_names_and_removing_it_resumes() {
     });
     f.check(
         "doctor no longer lists a workspace lock",
-        !fx.vibe(&plain, &["config", "doctor"])
+        !fx.vibe(&plain, &["doctor"])
             .text()
             .lines()
             .any(|l| l.starts_with("workspace lock ")),
