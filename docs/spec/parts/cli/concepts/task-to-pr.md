@@ -18,7 +18,7 @@ The end goal (owner, 2026-11-28, tracker #139): open a terminal in a codebase fo
 
 ## What ships
 
-Steps 1 to 3 and 6, plus the progress view (`vibe task list` and `status`), ship as `vibe task` ([D49](../../../decisions/d49-task-workspaces-and-the-full-vibe-cli.md)). `start` prints `next: cd <ws> && claude`; it does not launch the harness.
+Steps 1 to 3 and 6, plus the progress view (`vibe task list` and `status`), ship as `vibe task` ([D54](../../../decisions/d54-task-workspaces-and-the-full-vibe-cli.md)). `start` prints `next: cd <ws> && claude`; it does not launch the harness.
 
 ## What is open
 

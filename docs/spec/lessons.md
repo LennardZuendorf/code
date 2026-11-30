@@ -955,6 +955,11 @@ Tags make entries retrievable — scan for tags matching the work in hand.
 **Pattern:** Windows contention exceeded a bounded wait, bulk-data response tests hit a harness guard, and host Clippy found a test module before production items after the tests passed.
 **Rule:** After both writers finish, retry the original stale token; require revision_changed, one publication and unchanged winner content/history. Require a fresh coherent reader snapshot after the writer finishes. Label timing by test name and child PID; keep send time, actual response wait and queue-drain totals distinct. Use one bounded integration receive guard separate from direct responsiveness, acquisition and publication/cancellation deadlines. Increasing that guard establishes no production latency improvement. Run host Clippy after adding tests and place test modules after production items.
 **Tags:** concurrency, timing, tests, verification, clippy
+
+### Rename commands across subprocesses and abbreviated references
+**Pattern:** The config namespace migration updated public fixtures but missed a nested subprocess invoking the removed sync command. Full-suite execution caught usage exit 2 where the lock control expected exit 1. Final review also found abbreviated store-command spellings in current spec notes.
+**Rule:** Inventory direct argv arrays, helper-generated calls and nested executable scripts before renaming a CLI. Search both full executable spellings and abbreviated command names in current contracts. Run the complete package suite and inspect remaining hits by meaning; keep intentional rejection cases and stored-data literals unchanged.
+**Tags:** cli, migration, subprocesses, fixtures, documentation
 **Date:** 2026-11-12
 
 ### Assert absence on path components, not substrings
@@ -994,8 +999,8 @@ Tags make entries retrievable — scan for tags matching the work in hand.
 **Date:** 2026-11-29
 
 ### vibe-core locks never expire; doctor and tests must account for that
-**Pattern:** A killed `task` run left its lock file, and later runs waited on it for a minute. `vibe doctor` named only the store lock. A test also waited on a held lock without checking the lock-wait constant, so it ran for the whole wait.
-**Rule:** `vibe doctor` names every lock file a command can leave behind (`workspaces.lock` and each `workspace-<id>.lock`) with its age. A test that waits on a held lock reads the wait constant first, or uses a seam for the attempt count, so a refusal is checked fast.
+**Pattern:** A killed `task` run left its lock file, and later runs waited on it for a minute. `vibe config doctor` named only the store lock. A test also waited on a held lock without checking the lock-wait constant, so it ran for the whole wait.
+**Rule:** `vibe config doctor` names every lock file a command can leave behind (`workspaces.lock` and each `workspace-<id>.lock`) with its age. A test that waits on a held lock reads the wait constant first, or uses a seam for the attempt count, so a refusal is checked fast.
 **Tags:** rust, locks, doctor, recovery, tests
 **Date:** 2026-11-29
 
@@ -1010,3 +1015,57 @@ Tags make entries retrievable — scan for tags matching the work in hand.
 **Rule:** Copy to a temporary name in the destination folder, then rename into place. Clean the temporary file on every error path and keep the source until the rename succeeds. Test with a copy that fails half way and a rename that fails.
 **Tags:** rust, io, atomicity, safety, archive
 **Date:** 2026-11-29
+### Run plugin tests through their generated fixture contract
+**Pattern:** A direct Node invocation omitted the plugin paths that its Rust wrapper generates, so it failed before testing plugin behavior. The fixture-backed command and wrapper passed all 16 tests.
+**Rule:** Inspect the test wrapper before invoking an internal runner. Generate both raw and substituted plugin fixtures, set every required environment variable, and retain the exact successful command. Keep fixture setup failures distinct from product failures; never use live user configuration as the fixture.
+**Tags:** tests, node, plugins, fixtures, verification
+**Date:** 2026-11-12
+
+### Keep early-exit consumers out of pipefail pipelines
+**Pattern:** On macOS, a successful `grep -q` closed the path-list pipe early. The producer received SIGPIPE, which made the coverage check report a scanned path as missing. A test revision passed vacuously when its oversized fixture was exported and prevented the filesystem walk from starting.
+**Rule:** Feed early-exit consumers by redirection. Keep large fixtures out of child environments and prove the regression fails against the original implementation. Use the command's help or the checked-in suite before assuming a subcommand or prerequisite. Resolve scratch roots before using them for managed storage fixtures.
+**Tags:** bash, ci, tests, portability
+**Date:** 2026-11-20
+
+### Separate roadmap gates from delivery evidence
+**Pattern:** The Flow register marked both F9 and F10 unblocked after F8 merged, even though F10 still required F9. The attached worktree could be read while its first cursor write needed write permission.
+**Rule:** Check each row's immediate prerequisites before changing its status. Record source, hosted CI, release artifacts and installed proof separately. Verify write access at the actual destination before advancing a flow.
+**Tags:** planning, dependencies, release, worktrees
+**Date:** 2026-11-20
+
+### Verify rendered and machine-readable planning views
+**Pattern:** A Markdown table ended before its new delivery rows. An initial plan probe counted unused JSON fields. The corrected probe showed that the legacy plan resolved correctly but still parsed zero rows.
+**Rule:** Check that inserted table rows belong to the rendered table. Inspect the actual response keys and assert the expected plan population.
+**Tags:** planning, documentation, cli, verification
+**Date:** 2026-11-20
+
+### Trace a roadmap change through every status mirror
+**Pattern:** Reopening Instruct in the product milestones left old deferral statements in a runtime note, the issue catalog and the roadmap index.
+**Rule:** Search for the superseded status after updating its source. Reconcile each live mirror and label earlier phases as historical. Keep edited notes inside their line budgets. Put exact test counts in verification receipts instead of durable spec prose.
+**Tags:** planning, documentation, issue-tracking
+**Date:** 2026-11-21
+
+### Reference status examples from their canonical grammar
+**Pattern:** The drift checker counted status words quoted in a live feature plan as pending units.
+**Rule:** Refer to the canonical status grammar in explanatory prose. Keep literal status tokens in real rows and executable fixtures.
+**Tags:** spec, planning, drift, documentation
+**Date:** 2026-11-21
+
+### Bind verification to the staged worktree
+**Pattern:** The skills suite failed in a fresh planning worktree because it expected the candidate binary under that worktree's target directory. The literal sweep had already built the same candidate in an isolated target.
+**Rule:** Check fixed executable paths before running a suite. Bridge the verified candidate build under an ignored target directory and verify the bridge is ignored.
+**Tags:** tests, verification, worktrees, skills
+**Date:** 2026-11-21
+
+### Parse every grammar the docs teach, and make an empty answer speak
+**Pattern:** `vibe-spec plan` read only the `| Unit | Status |` table of a fallback feature plan, while the plan reference teaches units as `### <feature>/<n>` headings. A plan written exactly as taught answered zero rows with exit 0 — indistinguishable from a finished plan, and the same silence that hid a milestone counter reading 0 while holding seven issues.
+**Rule:** A query over a documented format accepts every grammar its own reference teaches, and prefers the explicit form (a status table) over a derived one (headings plus checkboxes). When the answer is empty, name the file and the accepted grammars on stderr so "no rows" never reads as "nothing to do"; keep exit 0 for a genuinely empty plan and exit 1 only when the file cannot be read.
+**Tags:** spec, planning, query, drift, contracts
+**Date:** 2026-11-23
+
+
+### After merging a command rename, grep every argv array in tests
+**Pattern:** Merging main's `vibe config <action>` rename into a branch with its own tests compiled cleanly, yet three tests still passed the old top-level argv (`store`, `sync`, `doctor`) and an expected command list lacked the branch's new commands. Only the test run exposed them.
+**Rule:** After a merge that renames or adds commands, search the test tree for the old argv and for hard-coded command lists, and fix helpers that branch on `args[0]`. Then run the whole test suite, not only the compile check.
+**Tags:** cli, merge, tests, migration
+**Date:** 2026-11-30

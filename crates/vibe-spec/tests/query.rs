@@ -79,6 +79,104 @@ fn plan_falls_back_to_the_unit_status_table() {
 }
 
 #[test]
+fn a_fallback_plan_without_a_table_reads_its_unit_headings() {
+    let p = project("q-plan-head");
+    let plan = "---\ntype: feature-plan\nfeature: auth\n---\n\n# Plan\n\n## Units\n\n### auth/1 — Record the choice\n\n- [x] write it\n- [x] read it\n\n### auth/2 – Publish it\n\n- [x] first\n- [ ] second\n\n### auth/3: Wire it\n\n- [ ] only\n\n### auth/4\n\nNothing to tick yet.\n\n## Notes\n\n- [x] not a unit step\n\n```md\n### auth/9 — fenced\n- [ ] ignored\n```\n\n### other/1 — another feature\n\n- [ ] ignored\n";
+    write(&p, "docs/spec/features/auth/plan.md", plan);
+    let out = spec(&p, &["plan", "--feature", "auth", "--json"], &[]);
+    assert_eq!(
+        v(&out),
+        json!({
+            "v": 1,
+            "feature": "auth",
+            "source": { "kind": "plan", "path": "docs/spec/features/auth/plan.md" },
+            "rows": [
+                { "id": "auth/1", "status": "done", "title": "Record the choice" },
+                { "id": "auth/2", "status": "in-progress", "title": "Publish it" },
+                { "id": "auth/3", "status": "todo", "title": "Wire it" },
+                { "id": "auth/4", "status": "todo" }
+            ]
+        })
+    );
+    #[cfg(unix)]
+    common::assert_spec_json("plan", out.text().trim_end());
+    let text = spec(&p, &["plan", "--feature", "auth"], &[]);
+    assert_eq!(
+        text.text(),
+        "auth/1\tdone\tRecord the choice\nauth/2\tin-progress\tPublish it\nauth/3\ttodo\tWire it\nauth/4\ttodo\n"
+    );
+}
+
+#[test]
+fn a_unit_table_still_wins_over_headings() {
+    let p = project("q-plan-both");
+    let plan = "| Unit | Status |\n|---|---|\n| auth/1 | DONE |\n\n### auth/1 — Record the choice\n\n- [ ] write it\n";
+    write(&p, "docs/spec/features/auth/plan.md", plan);
+    let got = v(&spec(&p, &["plan", "--feature", "auth", "--json"], &[]));
+    assert_eq!(got["rows"], json!([{ "id": "auth/1", "status": "DONE" }]));
+}
+
+#[test]
+fn an_empty_fallback_plan_names_only_the_forms_the_fallback_reads() {
+    let p = project("q-plan-empty");
+    write(
+        &p,
+        "docs/spec/features/auth/plan.md",
+        "### Task 1: a superpowers heading this file never answers to\n\n- [ ] write it\n",
+    );
+    let out = spec(&p, &["plan", "--feature", "auth", "--json"], &[]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(v(&out)["rows"], json!([]));
+    assert!(
+        out.stderr.contains("docs/spec/features/auth/plan.md")
+            && out.stderr.contains("no unit rows in a fallback plan"),
+        "stderr was {:?}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.contains("`| Unit | Status |`") && out.stderr.contains("`### auth/<n>`"),
+        "the fallback's own forms are missing from {:?}",
+        out.stderr
+    );
+    assert!(
+        !out.stderr.contains("### Task <n>:"),
+        "the fallback names a form it never reads: {:?}",
+        out.stderr
+    );
+}
+
+#[test]
+fn an_empty_superpowers_plan_names_only_the_task_headings() {
+    let p = project("q-plan-empty-sp");
+    std::fs::create_dir_all(p.join("docs/spec")).unwrap();
+    write(
+        &p,
+        "docs/superpowers/plans/2026-01-01-tab.md",
+        "# Tab\n\n| Unit | Status |\n|---|---|\n| tab/1 | done |\n",
+    );
+    let out = spec(&p, &["plan", "--feature", "tab", "--json"], &[]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(v(&out)["rows"], json!([]));
+    assert!(
+        out.stderr
+            .contains("docs/superpowers/plans/2026-01-01-tab.md")
+            && out.stderr.contains("no unit rows in a superpowers plan"),
+        "stderr was {:?}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.contains("`### Task <n>:`"),
+        "the superpowers form is missing from {:?}",
+        out.stderr
+    );
+    assert!(
+        !out.stderr.contains("| Unit | Status |") && !out.stderr.contains("tab/<n>"),
+        "the superpowers plan names forms it never reads: {:?}",
+        out.stderr
+    );
+}
+
+#[test]
 fn feature_reports_its_layer_and_docs() {
     let p = project("q-feature");
     write(&p, ".spec/features/auth/product.md", "x\n");
@@ -140,6 +238,34 @@ fn exit_codes_follow_the_contract() {
     assert_eq!(spec(&none, &["feature", "auth"], &[]).code, 3);
 }
 
+/// The slug has no trailing hyphen (contract, Feature identity). `validate`
+/// always said so; the queries served `auth-` anyway and handed back rows
+/// from `2026-01-01-auth-.md`, so one artifact had two identities.
+#[test]
+fn a_trailing_hyphen_is_refused_by_both_queries_and_never_served() {
+    let p = project("q-slug-edge");
+    std::fs::create_dir_all(p.join(".spec")).unwrap();
+    write(
+        &p,
+        "docs/superpowers/plans/2026-01-01-auth-.md",
+        "### Task 1: do it\n",
+    );
+    let plan = spec(&p, &["plan", "--feature", "auth-", "--json"], &[]);
+    assert_eq!(plan.code, 2, "plan served `auth-`: {}", plan.text());
+    let feature = spec(&p, &["feature", "auth-"], &[]);
+    assert_eq!(
+        feature.code,
+        2,
+        "feature served `auth-`: {}",
+        feature.text()
+    );
+    // `auth-` is no alias for `auth`: the artifact is named `-auth-.md`, which
+    // binds nothing, so `auth` is a plain miss and the refusal above is what
+    // keeps the file unreachable.
+    let miss = spec(&p, &["plan", "--feature", "auth", "--json"], &[]);
+    assert_eq!(miss.code, 1, "{}", miss.text());
+}
+
 #[test]
 fn a_root_outside_the_project_reports_absolute_paths() {
     let p = project("q-out-proj");
@@ -191,4 +317,228 @@ fn a_directory_named_like_a_plan_is_skipped() {
     write(&p, ".spec/features/dd/product.md", "x\n");
     let got = v(&spec(&p, &["feature", "dd", "--json"], &[]));
     assert_eq!(got["layer"], "fallback");
+}
+
+// ── `.vibe/spec.json` `featureLayer` (D45, #125) ────────────────────────────
+// The key selects a layer and never switches silently: the selected layer
+// answers, or the read is refused naming the artifact the other layer holds.
+
+#[test]
+fn feature_layer_vibe_wins_over_a_superpowers_plan() {
+    let p = project("q-layer-vibe");
+    write(&p, ".vibe/spec.json", "{\"featureLayer\": \"vibe\"}\n");
+    write(&p, "docs/spec/features/auth/plan.md", FALLBACK_PLAN);
+    write(&p, "docs/superpowers/plans/2026-02-01-auth.md", SP_PLAN);
+    let plan = v(&spec(&p, &["plan", "--feature", "auth", "--json"], &[]));
+    assert_eq!(
+        plan["source"]["path"],
+        json!("docs/spec/features/auth/plan.md"),
+        "the fallback layer wins when featureLayer says vibe"
+    );
+    assert_eq!(
+        plan["rows"],
+        json!([
+            { "id": "auth/1", "status": "DONE" },
+            { "id": "auth/2", "status": "IN PROGRESS" }
+        ])
+    );
+    let feature = v(&spec(&p, &["feature", "auth", "--json"], &[]));
+    assert_eq!(feature["layer"], json!("fallback"));
+    assert_eq!(
+        feature["docs"][0]["path"],
+        json!("docs/spec/features/auth/plan.md")
+    );
+}
+
+#[test]
+fn feature_layer_superpowers_refuses_instead_of_reading_the_fallback_layer() {
+    let p = project("q-layer-sp");
+    write(
+        &p,
+        ".vibe/spec.json",
+        "{\"featureLayer\": \"superpowers\"}\n",
+    );
+    write(&p, "docs/spec/features/auth/plan.md", FALLBACK_PLAN);
+    let out = spec(&p, &["plan", "--feature", "auth", "--json"], &[]);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert!(out.stdout.is_empty(), "{}", out.text());
+    assert!(
+        out.stderr.contains("featureLayer")
+            && out.stderr.contains("docs/spec/features/auth/plan.md"),
+        "stderr was {:?}",
+        out.stderr
+    );
+    let out = spec(&p, &["feature", "auth"], &[]);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert!(
+        out.stderr.contains("featureLayer"),
+        "stderr was {:?}",
+        out.stderr
+    );
+}
+
+#[test]
+fn feature_layer_vibe_refuses_when_the_fallback_layer_holds_no_plan() {
+    let p = project("q-layer-empty");
+    write(&p, ".vibe/spec.json", "{\"featureLayer\": \"vibe\"}\n");
+    write(&p, "docs/spec/README.md", "x\n");
+    write(&p, "docs/superpowers/plans/2026-02-01-auth.md", SP_PLAN);
+    let out = spec(&p, &["plan", "--feature", "auth", "--json"], &[]);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert!(out.stdout.is_empty(), "{}", out.text());
+    assert!(
+        out.stderr.contains("featureLayer")
+            && out.stderr.contains("docs/spec/features/auth/plan.md")
+            && out
+                .stderr
+                .contains("docs/superpowers/plans/2026-02-01-auth.md"),
+        "the refusal names both candidates; stderr was {:?}",
+        out.stderr
+    );
+    let out = spec(&p, &["feature", "auth"], &[]);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert!(
+        out.stderr.contains("featureLayer") && out.stderr.contains("docs/superpowers"),
+        "stderr was {:?}",
+        out.stderr
+    );
+}
+
+#[test]
+fn feature_layer_vibe_refuses_an_empty_fallback_folder() {
+    let p = project("q-layer-emptyfolder");
+    write(&p, ".vibe/spec.json", "{\"featureLayer\": \"vibe\"}\n");
+    std::fs::create_dir_all(p.join("docs/spec/features/auth")).unwrap();
+    let out = spec(&p, &["feature", "auth", "--json"], &[]);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert!(
+        out.stderr.contains("featureLayer") && out.stderr.contains("docs/spec/features/auth"),
+        "stderr was {:?}",
+        out.stderr
+    );
+    assert!(out.stdout.is_empty(), "{}", out.text());
+}
+
+#[test]
+fn an_unknown_feature_layer_is_a_config_error() {
+    let p = project("q-layer-bad");
+    write(&p, ".vibe/spec.json", "{\"featureLayer\": \"openspec\"}\n");
+    write(&p, "docs/spec/features/auth/plan.md", FALLBACK_PLAN);
+    for args in [
+        vec!["plan", "--feature", "auth", "--json"],
+        vec!["feature", "auth", "--json"],
+    ] {
+        let out = spec(&p, &args, &[]);
+        assert_eq!(out.code, 2, "{args:?}: {}", out.stderr);
+        assert!(
+            out.stderr.contains("`featureLayer`")
+                && out.stderr.contains("\"vibe\"")
+                && out.stderr.contains("\"superpowers\""),
+            "the error names the allowed values; stderr was {:?}",
+            out.stderr
+        );
+    }
+}
+
+#[test]
+fn without_the_key_superpowers_still_wins() {
+    let p = project("q-layer-default");
+    write(&p, "docs/spec/features/auth/plan.md", FALLBACK_PLAN);
+    write(&p, "docs/superpowers/plans/2026-02-01-auth.md", SP_PLAN);
+    let plan = v(&spec(&p, &["plan", "--feature", "auth", "--json"], &[]));
+    assert_eq!(
+        plan["source"]["path"],
+        json!("docs/superpowers/plans/2026-02-01-auth.md")
+    );
+    let feature = v(&spec(&p, &["feature", "auth", "--json"], &[]));
+    assert_eq!(feature["layer"], json!("superpowers"));
+}
+
+// ── Two backends holding one name (#126) ───────────────────────────────────
+// The contract: "Two backends holding one name is an error, not a precedence
+// question"; each refusal names both candidates, and a total miss names the
+// feature and both candidate roots. Neither selector may diverge.
+
+#[test]
+fn plan_refuses_a_name_both_backends_hold() {
+    let p = project("q-amb-plan");
+    write(&p, "docs/spec/README.md", "x\n");
+    write(&p, "docs/superpowers/plans/2026-01-01-auth.md", SP_PLAN);
+    write(&p, "openspec/changes/auth/proposal.md", "## Why\n\nx\n");
+    let out = spec(&p, &["plan", "--feature", "auth"], &[]);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert!(out.stdout.is_empty(), "{}", out.text());
+    assert!(
+        out.stderr
+            .contains("docs/superpowers/plans/2026-01-01-auth.md")
+            && out.stderr.contains("openspec/changes/auth"),
+        "the refusal names both candidates; stderr was {:?}",
+        out.stderr
+    );
+}
+
+#[test]
+fn feature_refuses_a_name_both_backends_hold() {
+    let p = project("q-amb-feature");
+    write(&p, "docs/spec/README.md", "x\n");
+    write(&p, "docs/superpowers/plans/2026-01-01-auth.md", SP_PLAN);
+    write(&p, "openspec/changes/auth/proposal.md", "## Why\n\nx\n");
+    let out = spec(&p, &["feature", "auth"], &[]);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert!(out.stdout.is_empty(), "{}", out.text());
+    assert!(
+        out.stderr
+            .contains("docs/superpowers/plans/2026-01-01-auth.md")
+            && out.stderr.contains("openspec/changes/auth"),
+        "the refusal names both candidates, as `plan` does; stderr was {:?}",
+        out.stderr
+    );
+}
+
+#[test]
+fn plan_miss_names_the_feature_and_both_candidate_roots() {
+    let p = project("q-miss-plan");
+    write(&p, "docs/spec/README.md", "x\n");
+    let out = spec(&p, &["plan", "--feature", "ghost"], &[]);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert!(
+        out.stderr.contains("ghost")
+            && out.stderr.contains("docs/superpowers/plans")
+            && out.stderr.contains("openspec/changes")
+            && out.stderr.contains("docs/spec/features/ghost"),
+        "the miss states the feature and both candidate roots; stderr was {:?}",
+        out.stderr
+    );
+}
+
+#[test]
+fn feature_miss_names_the_feature_and_both_candidate_roots() {
+    let p = project("q-miss-feature");
+    write(&p, "docs/spec/README.md", "x\n");
+    let out = spec(&p, &["feature", "ghost"], &[]);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert!(
+        out.stderr.contains("ghost")
+            && out.stderr.contains("docs/superpowers/specs")
+            && out.stderr.contains("openspec/changes")
+            && out.stderr.contains("docs/spec/features/ghost"),
+        "the miss states the feature and both candidate roots; stderr was {:?}",
+        out.stderr
+    );
+}
+
+#[test]
+fn an_openspec_only_name_is_not_reported_as_superpowers_absence_alone() {
+    let p = project("q-openspec-only");
+    write(&p, "docs/spec/README.md", "x\n");
+    write(&p, "openspec/changes/auth/proposal.md", "## Why\n\nx\n");
+    for args in [vec!["plan", "--feature", "auth"], vec!["feature", "auth"]] {
+        let out = spec(&p, &args, &[]);
+        assert_eq!(out.code, 1, "{args:?}: {}", out.stderr);
+        assert!(
+            out.stderr.contains("openspec/changes/auth") && !out.stderr.contains("both backends"),
+            "a sole openspec holder is named as such, never as ambiguity; stderr was {:?}",
+            out.stderr
+        );
+    }
 }

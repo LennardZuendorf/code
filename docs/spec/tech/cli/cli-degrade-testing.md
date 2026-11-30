@@ -8,7 +8,12 @@ updated: 2026-11-29
 
 # Degrade rules, contracts, testing
 
-- No peers installed → dispatch subcommands print one advice line, exit 0.
+The following registry and lifecycle rules govern queued C1, C4 and C5 and the shipped task workspaces.
+Current C0 configuration and embedded spec behavior is in [the binary contract](cli-binary.md);
+task workspaces are in [worktree lifecycle](cli-worktree.md).
+
+- A host lacks a carrier (hooks, MCP) → the adapter degrades to files and
+  `vibe config doctor` names the missing capability; no command fails.
 - Not a git repo (and no `--repo`) → `task start` exits 1 with one line.
 - No registry / empty registry → `space list` prints "no repos registered",
   exit 0.

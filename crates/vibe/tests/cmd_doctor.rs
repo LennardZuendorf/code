@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! `vibe doctor` misrouted-context check (#105): `CLAUDE_PROJECT_DIR` / `VIBE_ROOT` pointing at
+//! `vibe config doctor` misrouted-context check (#105): `CLAUDE_PROJECT_DIR` / `VIBE_ROOT` pointing at
 //! a different git worktree than the one the command runs in. The base doctor cases live in
 //! `cmd_status.rs`.
 mod common;
@@ -31,7 +31,7 @@ fn two_worktrees(fx: &Fx) -> (PathBuf, PathBuf) {
 
 fn doctor(fx: &Fx, cwd: &Path, env: &[(&str, &Path)]) -> Out {
     let mut cmd = fx.command(cwd);
-    cmd.arg("doctor");
+    cmd.args(["config", "doctor"]);
     for (k, v) in env {
         cmd.env(k, v);
     }

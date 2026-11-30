@@ -1,4 +1,4 @@
-//! `vibe doctor`: harness CLIs, store, state, lock and recorded hook binaries.
+//! `vibe config doctor`: harness CLIs, store, state, lock and recorded hook binaries.
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -147,7 +147,7 @@ fn misrouted_context(env: &Env, cwd: &Path, out: &mut dyn Write) -> usize {
     problems
 }
 
-/// Runs `vibe doctor` against `env` and the work tree of `cwd`. Exit 1 when a `problem` line is printed.
+/// Runs `vibe config doctor` against `env` and the work tree of `cwd`. Exit 1 when a `problem` line is printed.
 pub fn doctor(
     paths: &Paths,
     env: &Env,
@@ -184,7 +184,7 @@ pub fn doctor(
                     problems += 1;
                     let _ = writeln!(
                         out,
-                        "problem {id}: hook binary missing \u{2014} run `vibe install`"
+                        "problem {id}: hook binary missing \u{2014} run `vibe config install`"
                     );
                 }
             }

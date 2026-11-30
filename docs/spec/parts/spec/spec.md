@@ -1,6 +1,6 @@
 ---
 type: hub
-updated: 2026-11-12
+updated: 2026-11-29
 ---
 
 # Part: spec
@@ -10,7 +10,7 @@ Back to [product](../../product.md), [tech](../../tech.md), [plan](../../plan.md
 
 ## Product
 
-- [The spec tool](areas/spec-tool.md) — ownership and project storage
+- [The Memory concern (spec)](areas/spec-tool.md) — ownership and project storage
 - [Spec Framework Contract](concepts/spec-framework-contract.md) — layout, storage and branch requirements
 
 ## Concepts

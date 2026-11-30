@@ -204,6 +204,9 @@ confirmations, code, paths and commands full and byte-exact.
 - **A path-listing warning must account for what `git status` hides** — List ignored files with a separate call. Collapse wholly ignored folders with `--directory` to one line each, and keep per-file lines only where the decision is per file (spec files). Restrict with a pathspec.
 - **Assert absence on path components, not substrings** — Assert absence on exact path components (split the path, compare each component), never on a substring of a path that can embed scratch or test names.
 - **Copy to a temporary name in the destination folder, then rename** — Copy to a temporary name in the destination folder, then rename into place. Clean the temporary file on every error path and keep the source until the rename succeeds. Test with a copy that fails half way and a rename that fails.
+- **Bind verification to the staged worktree** — Check fixed executable paths before running a suite. Bridge the verified candidate build under an ignored target directory and verify the bridge is ignored.
+- **Reference status examples from their canonical grammar** — Refer to the canonical status grammar in explanatory prose. Keep literal status tokens in real rows and executable fixtures.
+- **Trace a roadmap change through every status mirror** — Search for the superseded status after updating its source. Reconcile each live mirror and label earlier phases as historical. Keep edited notes inside their line budgets. Put exact test counts in verification receipts instead of durable spec prose.
 <!-- vibe:active-rules:end -->
 
 <!-- vibe:rules -->

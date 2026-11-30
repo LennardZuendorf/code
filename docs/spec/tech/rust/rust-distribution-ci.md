@@ -4,10 +4,14 @@ applies:
   - "install.sh"
   - ".github/**"
   - "dist-workspace.toml"
-updated: 2026-10-19
+updated: 2026-11-29
 ---
 
 # Distribution
+
+Per [D52](../../decisions/d52-one-product-four-concerns.md) the product ships one
+`vibe` artifact. The per-tool tags, `vibe-<tool>` artifacts and per-tool release
+job below describe the earlier model and are replaced in the installer slice.
 
 cargo-dist targets: `{x86_64,aarch64}-unknown-linux-musl`,
 `{x86_64,aarch64}-apple-darwin`, `x86_64-pc-windows-msvc`; each artifact

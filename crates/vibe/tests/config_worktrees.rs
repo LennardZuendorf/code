@@ -152,14 +152,14 @@ fn mirror_claude(home: &Home, command: &str) {
 fn sequence(home: &Home, cwd: &Path, kit: &str) -> Vec<Step> {
     let mut steps = Vec::new();
     for args in [
-        vec!["store", "init"],
-        vec!["sync", "--harness", ALL],
-        vec!["install", "--toolkit", kit, "--harness", ALL],
-        vec!["store", "status"],
-        vec!["uninstall"],
+        vec!["config", "init"],
+        vec!["config", "sync", "--harness", ALL],
+        vec!["config", "install", "--toolkit", kit, "--harness", ALL],
+        vec!["config", "status"],
+        vec!["config", "uninstall"],
     ] {
         let first = step(home, cwd, &args, true);
-        mirror_claude(home, args[0]);
+        mirror_claude(home, args[1]);
         let settled = home_shot(home);
         let again = step(home, cwd, &args, true);
         assert_eq!(
@@ -174,7 +174,7 @@ fn sequence(home: &Home, cwd: &Path, kit: &str) -> Vec<Step> {
     }
     // `doctor` last, on the uninstalled home; it must not write either.
     let before = home_shot(home);
-    let doc = step(home, cwd, &["doctor"], false);
+    let doc = step(home, cwd, &["config", "doctor"], false);
     assert_eq!(before, doc.home, "doctor wrote under the home");
     steps.push(doc);
     steps
@@ -219,7 +219,7 @@ fn store_sync_install_uninstall_doctor_are_cwd_independent() {
     // The install step really projected something (the comparison is not vacuous).
     let install = first
         .iter()
-        .find(|s| s.label.starts_with("install"))
+        .find(|s| s.label.starts_with("config install"))
         .unwrap();
     assert!(
         install.home.contains_key(".codex/hooks.json"),

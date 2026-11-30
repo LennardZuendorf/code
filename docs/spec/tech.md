@@ -1,36 +1,34 @@
 ---
 type: hub
 scope: technical
-children: [tech/contracts.md, tech/rust.md, tech/instruct.md, tech/spec.md, tech/cli.md]
+children: [tech/milestone-spec-feature-contract.md, tech/milestone-flow-runner-contract.md, tech/milestone-instruct-provider-contract.md, tech/milestone-workspace-contract.md, tech/milestone-install-contract.md, tech/contracts.md, tech/rust.md, tech/instruct.md, tech/spec.md, tech/cli.md]
 updated: 2026-11-29
 ---
 
 # vibe — Technical Architecture
 
-The target is three independently installable Rust tools — spec, flow and
-instruct — with separate plugins and release trains. Current source embeds the
-shared spec library in `vibe`; its CLI and local MCP need no Node or peer binary.
-Global-first history and Git-aware code operations require Git. Flow and Instruct
-retain their stated delivery status and runtime requirements. Tools compose through
-file-based contracts. The sole approved tool-crate import is central
-`vibe -> vibe-spec` for the shared spec application layer; other tools remain
-independent and core stays spec-free. One repo, one installer, three
-release trains. **Current F5/F6 source:** the Rust `vibe-flow` CLI writes state
-and implements guard/Stop behind the POSIX shim. The JS engine still provides
-injection while it ships. Rust writes `.vibe/run/flow/state.json`; active JS and
-shell readers/writers prefer that file once present and retain the legacy
-cursor as an absence-only fallback. Legacy-only targets keep their existing
-cursor until Rust migrates them. This source status does not establish a
-published release or an installed runtime. F7 transition gates/ledger and F8
-Rust injection remain target work. The queued v0.5 arc adds one front door —
-the `vibe` CLI — plus task workspaces and a global spec space over the same
-three tools ([tech-cli.md](tech/cli.md)).
+Vibe is one product with four concerns, kept apart by narrow interfaces
+([D52](decisions/d52-one-product-four-concerns.md)); part and tech notes say
+"tool" for "concern". Memory (spec) owns documents, feature artifact backends and
+validation. Flow owns execution state, scoped authority, evidence and the human
+approval edges. Steering (instruct) owns layered, budgeted instruction
+composition and managed lesson projection. Tasks (cli) own isolated working
+copies. Host adapters carry all four.
+
+One orchestrator session does the work and Flow guides it
+([D53](decisions/d53-one-orchestrator-session-guided.md)). Flow starts a process
+itself only for an independent check.
+
+The product target is one installation entry point; release mechanics follow
+[D52](decisions/d52-one-product-four-concerns.md) in the installer slice. Shell
+and JS fallbacks remain until their replacements are proven. Delivery status lives
+in [plan.md](plan.md) and the [product milestones](concepts/product-milestones.md).
 
 ## Concepts
 
-- [Design Philosophy](concepts/design-philosophy.md) — nine architecture principles
+- [Design Philosophy](concepts/design-philosophy.md) — ten architecture principles
 - [Architecture Overview](concepts/architecture-overview.md) — the component graph
-- [Cross-Tool Contracts](concepts/cross-tool-contracts.md) — four versioned contracts
+- [Contracts](concepts/cross-tool-contracts.md) — four versioned contracts
 - [Engine Module Boundaries](concepts/engine-module-boundaries.md) — the core crate and its limits
 - [Risks & Mitigations](concepts/risks-and-mitigations.md) — risk table
 
@@ -55,10 +53,12 @@ three tools ([tech-cli.md](tech/cli.md)).
 | [tech-rust.md](tech/rust.md) | Workspace, crates, shim discovery, oracles and parity, TUI, signals, distribution, CI. |
 | [tech-instruct.md](tech/instruct.md) | Tiers, budgets, block format, lints, sources and sync, platform file targets. |
 | [tech-spec.md](tech/spec.md) | Root discovery, migration, OpenSpec interchange, strictness, subagents, hooks. |
-| [tech-cli.md](tech/cli.md) | The `vibe` front door (v0.5): dispatcher, workspace registry, task workspaces, global spec space, global blocks. |
+| [tech-cli.md](tech/cli.md) | The `vibe` front door (v0.5): dispatcher, repo and workspace registries, task workspaces, global spec space, global blocks. |
 
 ## Features
 
 Feature inventory and delivery status live in [plan.md](plan.md)'s Feature
 Sequence — the single place cross-feature order is stated. This document
 describes the architecture those features build, not their status.
+
+Milestone [technical contracts](concepts/product-milestones.md#milestone-specifications) define ownership and verification boundaries.
