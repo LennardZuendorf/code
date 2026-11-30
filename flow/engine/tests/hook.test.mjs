@@ -41,6 +41,7 @@ import {
   runInjectHook,
   runGuardHook,
   runGateHook,
+  runDelegateReturnedHook,
   collapseWarnLines,
 } from '../commands/hook.mjs';
 
@@ -2317,6 +2318,132 @@ test('Task 3.2 guard: evasion not-covered — Bash writes to src/tests never war
         assertEqual(result.stderr, '', `${command} is documented as not covered`);
       }
     }
+  } finally {
+    sb.cleanup();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// delegate-returned (conductor-role Task 4.1). Every payload below is SYNTHETIC,
+// hand-written from the public hooks docs (see .superpowers/conductor-role/
+// d5-carrier.md): no live PostToolUse(Agent) capture exists.
+// ---------------------------------------------------------------------------
+
+const SYNTHETIC_AGENT_RETURN = {
+  hook_event_name: 'PostToolUse',
+  tool_name: 'Agent',
+  tool_input: { description: 'synthetic', prompt: 'synthetic' },
+  tool_response: { status: 'completed', agentId: 'a1', content: [{ type: 'text', text: 'done' }] },
+  tool_use_id: 'toolu_synthetic',
+};
+
+const DELEGATE_RULE =
+  'accept met → run the transition · gap → re-dispatch with the finding · 3 gaps in one state → ask the human';
+
+function delegateReturned(sb, payload) {
+  const stdin = typeof payload === 'string' ? payload : JSON.stringify(payload);
+  return runDelegateReturnedHook(sb.vibeDir, stdin);
+}
+
+function contextOf(result) {
+  const out = JSON.parse(result.stdout);
+  assertEqual(out.hookSpecificOutput.hookEventName, 'PostToolUse');
+  return out.hookSpecificOutput.additionalContext;
+}
+
+test('conductor/4.1: delegate-returned names the state, the artifact and the decision rule', () => {
+  const sb = makeHookSandbox({ cursor: { flow: 'feature', phase: 'design', feature: 'widget', updated: '2026-01-01T00:00:00Z' } });
+  try {
+    const result = delegateReturned(sb, SYNTHETIC_AGENT_RETURN);
+    assertEqual(result.code, 0);
+    const lines = contextOf(result).split('\n');
+    assertEqual(lines[0], '[vibe · delegate returned] feature.design · artifact docs/superpowers/specs/*-widget-design.md');
+    assertEqual(lines[1], DELEGATE_RULE);
+    assert(lines.length <= 10, 'event text stays within the 10-line event budget');
+    assert(!/\bn of 3\b|\(\d of 3\)/.test(contextOf(result)), 'no counter: returns are not gaps (G8)');
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('conductor/4.1: a Task-named tool also matches (older tool name)', () => {
+  const sb = makeHookSandbox({ cursor: { flow: 'feature', phase: 'impl', feature: 'widget', updated: '2026-01-01T00:00:00Z' } });
+  try {
+    const result = delegateReturned(sb, { ...SYNTHETIC_AGENT_RETURN, tool_name: 'Task' });
+    assertIncludes(contextOf(result), '[vibe · delegate returned] feature.impl · ');
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('conductor/4.1: delivered once and never queued — the next inject turn does not repeat it', () => {
+  const sb = makeHookSandbox({ cursor: { flow: 'feature', phase: 'design', feature: 'widget', updated: '2026-01-01T00:00:00Z' } });
+  try {
+    const result = delegateReturned(sb, SYNTHETIC_AGENT_RETURN);
+    assertIncludes(contextOf(result), 'delegate returned');
+    assertEqual(readRelay(sb), '', 'nothing lands in the warnings relay');
+    const turn = runInjectHook(sb.dir, sb.vibeDir, sb.skillsDir, { spawnInfer: () => ({ error: null, stdout: '' }) });
+    assert(!turn.stdout.includes('delegate returned'), 'the next turn carries no event line');
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('conductor/4.1: two identical returns are both delivered verbatim (no xN, no vibe-warn prefix)', () => {
+  const sb = makeHookSandbox({ cursor: { flow: 'feature', phase: 'design', feature: 'widget', updated: '2026-01-01T00:00:00Z' } });
+  try {
+    const first = delegateReturned(sb, SYNTHETIC_AGENT_RETURN);
+    const second = delegateReturned(sb, SYNTHETIC_AGENT_RETURN);
+    assertEqual(first.stdout, second.stdout);
+    assertEqual(contextOf(second).includes('(x2)'), false);
+    assertEqual(contextOf(second).includes('vibe-warn:'), false);
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('conductor/4.1: idle cursor, malformed payload, other tools, background launch, nested delegate queue nothing and exit 0', () => {
+  const idle = makeHookSandbox();
+  const active = makeHookSandbox({ cursor: { flow: 'feature', phase: 'design', feature: 'widget', updated: '2026-01-01T00:00:00Z' } });
+  try {
+    for (const [sb, payload] of [
+      [idle, SYNTHETIC_AGENT_RETURN],
+      [active, ''],
+      [active, '{not json'],
+      [active, '[]'],
+      [active, 'null'],
+      [active, { ...SYNTHETIC_AGENT_RETURN, tool_name: 'Write' }],
+      [active, { ...SYNTHETIC_AGENT_RETURN, tool_response: { status: 'async_launched', agentId: 'a1' } }],
+      [active, { ...SYNTHETIC_AGENT_RETURN, agent_id: 'nested' }],
+    ]) {
+      const result = delegateReturned(sb, payload);
+      assertEqual(result.code, 0);
+      assertEqual(result.stdout, '');
+      assertEqual(result.stderr, '');
+    }
+  } finally {
+    idle.cleanup();
+    active.cleanup();
+  }
+});
+
+test('conductor/4.1: an invalid cursor queues nothing and exits 0', () => {
+  const sb = makeHookSandbox();
+  try {
+    writeFileSync(sb.cursorPath, '{broken');
+    const result = delegateReturned(sb, SYNTHETIC_AGENT_RETURN);
+    assertEqual(result.code, 0);
+    assertEqual(result.stdout, '');
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('conductor/4.1: a state with no write surface says so in the headline', () => {
+  const sb = makeHookSandbox({ cursor: { flow: 'setup', phase: 'detect', feature: null, updated: '2026-01-01T00:00:00Z' } });
+  try {
+    const result = delegateReturned(sb, SYNTHETIC_AGENT_RETURN);
+    assertEqual(contextOf(result).split('\n')[0], '[vibe · delegate returned] setup.detect · no artifact');
   } finally {
     sb.cleanup();
   }
