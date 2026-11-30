@@ -29,7 +29,7 @@ ADAPTERS_JSON="$REPO_ROOT/.agents/skills/vibe/reference/adapters.json"
 INSTALL="$REPO_ROOT/install.sh"
 # The vibe hook scripts are wired into a target's .claude/settings.json (issue
 # #12: settings.json is the single firing path; no plugin manifest is shipped).
-VIBE_HOOK_RE='\.claude/hooks/(session-start-doctrine|user-prompt-submit-inject|pre-tool-use-guard|stop-gate)\.sh'
+VIBE_HOOK_RE='\.claude/hooks/(session-start-doctrine|user-prompt-submit-inject|pre-tool-use-guard|stop-gate|delegate-returned)\.sh'
 
 # F7: set-state.sh hands the write to `vibe-flow` whenever that binary is on
 # PATH — the binary is the one gate (D27). These fixtures drive the FALLBACK
@@ -304,7 +304,7 @@ SB="$(mktmp)"; bash "$INSTALL" "$SB" --platform claude >/dev/null 2>&1
 SETTINGS="$SB/.claude/settings.json"
 jq -e . "$SETTINGS" >/dev/null 2>&1 && pass "platform-adapters/4" "install writes a valid settings.json" || fail "platform-adapters/4" "settings.json JSON"
 # each event is wired to its script, via a $CLAUDE_PROJECT_DIR-relative command.
-for pair in "SessionStart:session-start-doctrine.sh" "UserPromptSubmit:user-prompt-submit-inject.sh" "PreToolUse:pre-tool-use-guard.sh" "Stop:stop-gate.sh"; do
+for pair in "SessionStart:session-start-doctrine.sh" "UserPromptSubmit:user-prompt-submit-inject.sh" "PreToolUse:pre-tool-use-guard.sh" "Stop:stop-gate.sh" "PostToolUse:delegate-returned.sh"; do
   ev="${pair%%:*}"; script="${pair#*:}"
   cmd="$(jq -r --arg e "$ev" '.hooks[$e][]?.hooks[]?.command // empty' "$SETTINGS" 2>/dev/null)"
   assert_contains "platform-adapters/4" "settings.json wires $ev -> $script" "$cmd" "$script"
@@ -313,6 +313,8 @@ for pair in "SessionStart:session-start-doctrine.sh" "UserPromptSubmit:user-prom
 done
 matcher="$(jq -r '.hooks.PreToolUse[0].matcher' "$SETTINGS")"
 assert_eq "platform-adapters/4" "PreToolUse matcher is Edit|Write|MultiEdit|NotebookEdit|Bash" "$matcher" "Edit|Write|MultiEdit|NotebookEdit|Bash"
+matcher="$(jq -r '[.hooks.PostToolUse[] | select([.hooks[]?.command] | any(test("delegate-returned")))][0].matcher' "$SETTINGS")"
+assert_eq "conductor/4.2" "PostToolUse delegate-returned matcher is Agent|Task" "$matcher" "Agent|Task"
 # every wired command points at a hook script that exists and is executable.
 allok=1
 while IFS= read -r script; do
@@ -354,7 +356,7 @@ rm -rf "$SB_VIBE"
 # idempotent: a second install leaves exactly one vibe group per event.
 bash "$INSTALL" "$SB" --platform claude >/dev/null 2>&1
 dupok=1
-for ev in SessionStart UserPromptSubmit PreToolUse Stop; do
+for ev in SessionStart UserPromptSubmit PreToolUse Stop PostToolUse; do
   n="$(jq --arg e "$ev" --arg m "$VIBE_HOOK_RE" '[.hooks[$e][]? | select([.hooks[]?.command // empty] | any(test($m)))] | length' "$SETTINGS")"
   [[ "$n" == "1" ]] || { dupok=0; echo "        $ev has $n vibe groups (want 1)"; }
 done
@@ -373,6 +375,17 @@ if [[ -f "$SETTINGS" ]]; then
 else
   fail "platform-adapters/5" "settings.json with a user key must survive uninstall"
 fi
+rm -rf "$SB"
+# conductor-role D5: a user's own PostToolUse entry survives install, re-install and uninstall untouched.
+SB="$(mktmp)"; mkdir -p "$SB/.claude"
+printf '%s\n' '{"hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo user-post"}]}]},"permissions":{"allow":["Bash(ls:*)"]}}' > "$SB/.claude/settings.json"
+bash "$INSTALL" "$SB" --platform claude >/dev/null 2>&1; bash "$INSTALL" "$SB" --platform claude >/dev/null 2>&1
+SETTINGS="$SB/.claude/settings.json"
+assert_eq "conductor/4.2" "install keeps the user's PostToolUse entry, once" "$(jq '[.hooks.PostToolUse[] | select(.hooks[0].command == "echo user-post")] | length' "$SETTINGS")" "1"
+assert_eq "conductor/4.2" "install adds exactly one delegate-returned group beside it" "$(jq --arg m "$VIBE_HOOK_RE" '[.hooks.PostToolUse[] | select([.hooks[]?.command // empty] | any(test($m)))] | length' "$SETTINGS")" "1"
+bash "$INSTALL" "$SB" --platform claude --uninstall --yes >/dev/null 2>&1
+assert_eq "conductor/4.2" "uninstall removes delegate-returned and keeps the user's PostToolUse entry" "$(jq -r '[.hooks.PostToolUse[]?.hooks[]?.command] | join(",")' "$SETTINGS")" "echo user-post"
+assert_eq "conductor/4.2" "uninstall keeps unrelated user settings" "$(jq -r '.permissions.allow[0]' "$SETTINGS")" "Bash(ls:*)"
 rm -rf "$SB"
 # no-jq uninstall ordering: unwiring settings.json needs jq. If jq is absent the
 # unwire cannot complete, so the hook scripts it references must be LEFT in place

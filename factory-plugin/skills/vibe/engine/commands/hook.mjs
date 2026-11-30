@@ -31,6 +31,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { resolveRoot, resolveVibeDir, resolveSkillsDir, flowRuntimeDir, cursorEntryAbsent } from '../root.mjs';
 import { readCursor } from '../cursor.mjs';
+import { loadMachine, stateOf } from '../machine.mjs';
 import { loadPolicy, decide } from '../policy.mjs';
 import { runDoctrine } from './doctrine.mjs';
 import { runOrders } from './orders.mjs';
@@ -990,6 +991,54 @@ export function runGateHook(root, vibeDir, stdinText, opts = {}) {
 // stderr, returns the exit code. An unrecognized name degrades to a silent
 // no-op (exit 0) rather than failing — never breaks the session.
 // ---------------------------------------------------------------------------
+// delegate-returned — conductor-role D5 (Task 4.1). Host-neutral: reads a
+// "a delegate returned" payload on stdin and prints the host's additionalContext
+// JSON, so the event line reaches the root in the same turn (carrier decision:
+// .superpowers/conductor-role/d5-carrier.md). Nothing is queued and there is no
+// counter — a return is not a gap and the hook cannot see a gap (G8). Every
+// failure path (malformed payload, other tool, background launch, a delegate's
+// own nested call, idle or invalid cursor, unreadable machine) prints nothing.
+// ---------------------------------------------------------------------------
+
+const DELEGATE_TOOLS = new Set(['Agent', 'Task']);
+const DELEGATE_RULE =
+  'accept met → run the transition · gap → re-dispatch with the finding · 3 gaps in one state → ask the human';
+
+export function runDelegateReturnedHook(vibeDir, stdinText) {
+  const none = { code: 0, stdout: '', stderr: '' };
+  try {
+    let payload;
+    try {
+      payload = JSON.parse(stdinText);
+    } catch {
+      return none;
+    }
+    if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return none;
+    if (!DELEGATE_TOOLS.has(payload.tool_name)) return none;
+    if (payload.agent_id) return none;
+    const response = payload.tool_response;
+    if (response && typeof response === 'object' && response.status === 'async_launched') return none;
+
+    const cursor = readCursor(vibeDir);
+    if (cursor.state === 'idle') return none;
+    const feature = typeof cursor.feature === 'string' && cursor.feature ? cursor.feature : null;
+    const entry = stateOf(loadMachine(vibeDir), cursor.state);
+    const writes = entry && Array.isArray(entry.writes) ? entry.writes : [];
+    const artifact = writes.length > 0
+      ? `artifact ${writes.map((w) => (feature ? w.split('<feature>').join(feature) : w)).join(', ')}`
+      : 'no artifact';
+    const text = `[vibe · delegate returned] ${cursor.state} · ${artifact}\n${DELEGATE_RULE}`;
+    return {
+      code: 0,
+      stdout: `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: text } })}\n`,
+      stderr: '',
+    };
+  } catch {
+    return none;
+  }
+}
+
+// ---------------------------------------------------------------------------
 
 function readStdinSync() {
   try {
@@ -1020,6 +1069,9 @@ export default async function run(argv, opts = {}) {
       break;
     case 'stop-gate':
       result = runGateHook(root, vibeDir, readStdinSync(), opts);
+      break;
+    case 'delegate-returned':
+      result = runDelegateReturnedHook(vibeDir, readStdinSync());
       break;
     default:
       // Deliberately does NOT read stdin: an unknown hook name is a typo or a
