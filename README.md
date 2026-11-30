@@ -12,54 +12,67 @@
 
 ---
 
-**Durable specs, a flow with teeth, and budgeted instructions — three
-binaries, no bundle.**
+**Durable specs, a flow with teeth, and budgeted instructions — one product,
+one orchestrator.**
 
-*Three tools, one language, no bundle.*
+*One product, four concerns, one binary.*
 
-vibe is three small, independent tools for coding with agents: **spec**
-(durable planning memory), **flow** (a state-machine workflow with real
-teeth), and **instruct** (layered, budgeted instruction injection). Each
-works alone; installed together they compose through file-based contracts,
-never through code. One repo, one binary, one release.
+vibe is one product for coding with agents. Four concerns live inside it, kept
+apart by narrow interfaces rather than by install boundaries (D52): **memory**
+(the durable `docs/spec/` planning layer), **flow** (a state machine with real
+teeth), **steering** (layered, budgeted instruction injection) and **tasks**
+(feature worktrees and the cursors that survive interruption). One binary,
+`vibe`, dispatches all four — `vibe spec`, `vibe flow`, `vibe task`, `vibe hook`,
+`vibe install`, `vibe doctor`, `vibe status`, `vibe sync`, `vibe uninstall`.
 
-|  | **spec** | **flow** | **instruct** |
-|---|---|---|---|
-| **What it is** | Durable `docs/spec/` planning layer — product / tech / design / plan / lessons — with templates and a validator. | State-machine workflow: routes each phase to the right skills, injects per-turn orders, guards its own write invariants with hooks. | ⏳ Planned — layered, budgeted instruction injection (global → repo → local → session tiers). |
-| **Works with** | Any coding agent, or none. | Claude Code, Codex, Factory Droid, OpenCode, Hermes and OMP, each with hooks through `vibe hook`. Other agents read the same rules as prose. | Claude Code + OpenCode, both ⏳ planned. |
-| **Needs** | `bash` for installed skills/hooks; `vibe-spec` (dev build) for their validation. Source-built `vibe spec`/MCP needs no Node or peer binary; Git is required for global-first history and Git-aware code operations. | The `vibe` binary (static; no Node, no Python). | Nothing today (unbuilt) — a static Rust binary in v0.4. |
-| **Install** | `curl -fsSL https://raw.githubusercontent.com/LennardZuendorf/vibe/main/install.sh \| sh`, then `vibe install` | same binary, same two commands | ⏳ planned: a `vibe` subcommand |
-| **Deep dive** | [`spec/README.md`](spec/README.md) | [`flow/README.md`](flow/README.md) | [`docs/spec/tech/instruct.md`](docs/spec/tech/instruct.md) |
+|  | **memory** | **flow** | **steering** | **tasks** |
+|---|---|---|---|---|
+| **What it is** | Durable `docs/spec/` planning layer — product / tech / design / plan / lessons — with templates and a validator. | State-machine workflow: routes each phase to the right skills, injects per-turn orders, guards its own write invariants with hooks. | ⏳ Planned — layered, budgeted instruction injection (global → repo → local → session tiers). | ⏳ Planned — one worktree per member repo per feature, one flow cursor per worktree. |
+| **Works with** | Any coding agent, or none. | Claude Code, Codex, Factory Droid, OpenCode, Hermes and OMP, each with hooks through `vibe hook`. Other agents read the same rules as prose. | Claude Code + OpenCode, both ⏳ planned. | Any agent; Git is the substrate. |
+| **Install** | one binary, `vibe install` | same binary, same command | same binary | same binary |
 
 This repo builds itself with the same spec and flow, but still runs the legacy bash/Node hook adapters (frozen-oracle twins, see `AGENTS.md`); installs elsewhere use the `vibe hook` plugin path.
 
 For shared root instructions, MCP servers and skills across coding tools, see [Global store](#global-store).
 
-## Shipped today (0.4.0, pre-release)
+## Shipped and working today
 
-Everything in this section is real, installable, and tested right now.
-Commands are byte-exact — copy them as written.
+Everything in this section is tested on `main` right now. One line in it is not
+yet true for a stranger — **there is no published release** — and that line says
+so where it appears, rather than at the bottom of the section.
 
 ### Install
 
-Two commands. `install.sh` is a POSIX `sh` bootstrapper: it downloads the `vibe`
-release tarball for your platform (macOS or Linux, x86_64 or aarch64), checks it
-against `SHA256SUMS`, installs `vibe` into `~/.local/bin` and links `vibe-spec` and
-`vibe-flow` beside it. `vibe install` then wires your agents. No Node, no Python, no
-repository checkout.
+No release has been published yet: `releases/latest/download/SHA256SUMS` returns
+404, so the one-line bootstrapper has nothing to download. **Build from source
+today:**
+
+```bash
+git clone https://github.com/LennardZuendorf/vibe && cd vibe
+./install.sh --from-source     # cargo build, then `vibe` into ~/.local/bin
+vibe install                   # global scope: every detected agent
+```
+
+`install.sh` is a POSIX `sh` bootstrapper. With `--from-source` it builds the
+workspace and installs `vibe`, linking `vibe-spec` and `vibe-flow` beside it as
+compat symlinks to the same binary. Without it, it expects a release tarball for
+your platform (macOS or Linux, x86_64 or aarch64), checks it against
+`SHA256SUMS`, and installs the same way — that path starts working the day
+`release.yml` publishes its first tag.
+
+Once a release exists, the two-line install becomes:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/LennardZuendorf/vibe/main/install.sh | sh
 vibe install            # global scope: every detected agent
 ```
 
-The first release is `v0.4.0` (an `-rc` tag proves the pipeline first); until a release exists the
-bootstrapper has nothing to download, so build from source (`install.sh --from-source`
-or `cargo install --locked --path crates/vibe` from a clone).
+The first release is `v0.4.0`; an `-rc` tag proves the pipeline first.
 
-**Prerequisites:** `curl` (or `wget`) and `sha256sum` or `shasum` for the bootstrapper;
-the CLI of each agent you want wired (`claude`, `codex`, `droid`, `opencode`,
-`hermes`, `omp`). `git` is needed for repository-scoped work.
+**Prerequisites:** `cargo` for `--from-source`; `curl` (or `wget`) and
+`sha256sum`/`shasum` for the release path; the CLI of each agent you want wired
+(`claude`, `codex`, `droid`, `opencode`, `hermes`, `omp`). `git` is needed for
+repository-scoped work.
 
 Bootstrapper flags (after `sh -s --` when piped): `--version X.Y.Z` pins a release
 (`0.4.0-rc.1` style tags work only this way), `--bin-dir DIR` changes the target,
@@ -259,14 +272,20 @@ Detail lives in
 [`docs/spec/tech.md`](docs/spec/tech.md) and its branch docs, including
 [`docs/spec/tech/instruct.md`](docs/spec/tech/instruct.md) for the instruct tool.
 
-### Three binaries, one contract layer
+### One binary, one contract layer
 
-`vibe-spec`, `vibe-flow`, `vibe-instruct` are independent tool entry points.
-Cross-tool traffic uses file contracts and optional peer execution. The sole
-approved tool-crate import is central `vibe -> vibe-spec`, which embeds the shared
-spec application layer. The spec-only MCP adapter admits its reviewed rmcp/Tokio
+`vibe` is the single entry point; `vibe spec`, `vibe flow` and the rest are
+subcommands of it. `vibe-spec` and `vibe-flow` remain as compatibility symlinks to
+`vibe`, so older instructions keep working, but there is one binary to install,
+one version to pin and one `--version` to report (D52 supersedes the per-tool
+release trains of D37/D38).
+
+The crate boundaries are still real and still enforced: concerns compose through
+file contracts and optional peer execution, not through code. The sole approved
+tool-crate import is central `vibe -> vibe-spec`, which embeds the shared spec
+application layer. The spec-only MCP adapter admits its reviewed rmcp/Tokio
 dependency closure; this does not enable async/network dependencies in other
-tools or core. `contracts/` holds versioned schemas and golden fixtures;
+crates or core. `contracts/` holds versioned schemas and golden fixtures;
 changes remain additive within a major and readers ignore unknown fields.
 
 ### `.vibe/` — the per-repo vibe directory (⏳ planned)
@@ -319,7 +338,7 @@ Any subset can be installed; each still does something useful alone.
 
 ```text
 vibe/
-├── crates/{vibe-core,vibe-spec,vibe-flow,vibe-instruct,vibe-signals,vibe-parity}/
+├── crates/{vibe-core,vibe-spec,vibe-flow,vibe-parity,vibe}/
 ├── spec/        # plugin: .claude-plugin/ skills/spec/ commands/ agents/ hooks/ bin/ opencode/ reference/ README.md
 ├── flow/        # plugin: … + state-machine.json policy.json bin/fallback/
 ├── instruct/    # plugin: … + blocks/ (shipped defaults)
