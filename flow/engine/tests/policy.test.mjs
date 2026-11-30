@@ -1602,3 +1602,66 @@ test('Task 3.2 actor: `vibe policy decide --actor root` passes the actor; a bad 
     sb.cleanup();
   }
 });
+
+// ---------------------------------------------------------------------------
+// Task 3.3 — the shipped `root-write` arm on `src-tests` (D4, Decision 1/2).
+// ---------------------------------------------------------------------------
+
+test('Task 3.3 shipped: root writing src or tests in feature.impl warns with a dispatch reason', () => {
+  const { rules } = loadPolicy(REPO_VIBE_DIR);
+  const policy = { rules };
+  for (const file of ['src/x.rs', 'tests/x.rs']) {
+    const hit = decide(policy, file, 'feature.impl', 'root');
+    assertEqual(hit.verdict, 'warn');
+    assertIncludes(hit.reason, 'dispatch a delegate');
+    assertIncludes(hit.reason, 'vibe-flow dispatch');
+    assertIncludes(hit.reason, '(current: feature.impl)');
+    assertEqual(decide(policy, file, 'feature.impl', 'delegate').verdict, 'allow');
+    assertEqual(decide(policy, file, 'feature.impl', undefined).verdict, 'allow');
+  }
+});
+
+test('Task 3.3 shipped: the reason does not assert certainty about who is writing', () => {
+  const { rules } = loadPolicy(REPO_VIBE_DIR);
+  const hit = decide({ rules }, 'src/x.rs', 'feature.impl', 'root');
+  assertMatch(hit.reason, /^if you are the root, /);
+});
+
+test('Task 3.3 shipped: quick.fix is exempt — root may self-fix within its bound (Decision 2)', () => {
+  const { rules } = loadPolicy(REPO_VIBE_DIR);
+  for (const actor of ['root', 'delegate', undefined]) {
+    assertEqual(decide({ rules }, 'src/x.rs', 'quick.fix', actor).verdict, 'allow');
+  }
+});
+
+test('Task 3.3 shipped: other states keep their verdicts for a root caller', () => {
+  const { rules } = loadPolicy(REPO_VIBE_DIR);
+  assertEqual(decide({ rules }, 'src/x.rs', 'feature.verify', 'root').verdict, 'warn');
+  assertEqual(decide({ rules }, 'src/x.rs', 'setup.apply', 'root').verdict, 'allow');
+  assertEqual(decide({ rules }, 'src/x.rs', 'idle', 'root').reason, 'source/test edits outside an impl/fix state (current: idle)');
+});
+
+test('Task 3.3 severity pin: no block arm carries an actor (warn for one release)', () => {
+  const raw = JSON.parse(readFileSync(path.join(REPO_VIBE_DIR, 'content', 'policy.json'), 'utf8'));
+  let actorArms = 0;
+  for (const rule of raw.rules) {
+    for (const arm of rule.arms) {
+      if (arm.actor === undefined) continue;
+      actorArms += 1;
+      assertEqual(arm.verdict, 'warn', `rule ${rule.id} has a non-warn actor arm`);
+      assertEqual(arm.actor, 'root');
+      assertEqual(JSON.stringify(arm.states), '["feature.impl"]');
+    }
+  }
+  assertEqual(actorArms, 1);
+});
+
+test('Task 3.3 render: the shipped invariants name the root arm, and AGENTS.md carries the rendered line', () => {
+  const { rules } = loadPolicy(REPO_VIBE_DIR);
+  const line = renderInvariants({ rules })
+    .split('\n')
+    .find((l) => l.startsWith('- `src/*`'));
+  assertIncludes(line, '`feature.impl` (root): warn');
+  const agents = readFileSync(path.join(REPO_ROOT, 'AGENTS.md'), 'utf8');
+  assertIncludes(agents, line, 'AGENTS.md invariants are stale: run render agents-md --write');
+});

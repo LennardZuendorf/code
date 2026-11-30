@@ -882,7 +882,17 @@ test('guard: in-process and bash-branch verdicts agree on every guarded path x e
         }
       }
     }
-    assertEqual(divergences, [], `the controller ruling changed a verdict:\n${divergences.join('\n')}`);
+    // Task 3.2/3.3 (G7): the bash branch is actor-blind. A file-tool call with no
+    // agent_id is the root, so the in-process branch adds the root-write warn on
+    // src/tests in feature.impl and the bash branch cannot. These are the ONLY
+    // cells allowed to differ, and they must differ (a control: if they stop
+    // differing, the actor arm has stopped working or the fallback learned it).
+    const pinned = new Set(['feature.impl x src/app.ts', 'feature.impl x tests/app.test.ts']);
+    const unexpected = divergences.filter((d) => !pinned.has(d.split(': in-process')[0]));
+    const pinnedSeen = divergences.filter((d) => pinned.has(d.split(': in-process')[0]));
+    assertEqual(unexpected, [], `the controller ruling changed a verdict:\n${unexpected.join('\n')}`);
+    assertEqual(pinnedSeen.length, pinned.size, 'the actor-blind bash divergence must be present for each pinned cell');
+    for (const d of pinnedSeen) assertIncludes(d, 'dispatch a delegate');
     assertEqual(compared, states.length * paths.length, 'every cell was actually compared');
   } finally {
     sb.cleanup();

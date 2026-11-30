@@ -234,7 +234,7 @@ fn policy_list_prints_one_line_per_rule() {
         stdout.contains("gsd-planning  match=.planning/*  arms=[idle->allow, *->block]"),
         "{stdout}"
     );
-    assert!(stdout.contains("arms=[feature.verify->warn, quick.verify->warn, feature.impl|quick.fix|setup.apply->allow, *->warn]"), "{stdout}");
+    assert!(stdout.contains("arms=[feature.impl->warn, feature.verify->warn, quick.verify->warn, feature.impl|quick.fix|setup.apply->allow, *->warn]"), "{stdout}");
 }
 
 #[test]
