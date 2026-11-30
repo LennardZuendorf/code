@@ -264,6 +264,26 @@ test('content: a project may declare a channel the shipped defaults never define
   }
 });
 
+test('content: a vibe.json `review` key (read by vibe-flow review, not by content) changes nothing and warns about nothing', () => {
+  const review = { blocking_tiers: ['must_fix', 'should_fix'], sensitive_paths: ['infra/**'], limits: { turns: 20 } };
+  const blocks = { 'a/one.md': BLOCK('a.one', 'A summary') };
+  const plain = makeContentSandbox({ defaults: DEFAULTS(['a.one']), blocks, project: { version: 1 } });
+  const withReview = makeContentSandbox({ defaults: DEFAULTS(['a.one']), blocks, project: { version: 1, review } });
+  try {
+    const written = JSON.parse(readFileSync(path.join(withReview.dir, 'vibe.json'), 'utf8'));
+    assertEqual(written.review, review);
+    const before = renderChannel('user-prompt', plain.ctx);
+    const after = renderChannel('user-prompt', withReview.ctx);
+    assertEqual(after, before);
+    assertEqual(after.errors, []);
+    assertEqual(after.warnings, []);
+    assertEqual(after.text, 'A summary\n');
+  } finally {
+    plain.cleanup();
+    withReview.cleanup();
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Render modes and budgets
 // ---------------------------------------------------------------------------

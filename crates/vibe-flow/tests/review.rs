@@ -10,6 +10,7 @@ use vibe_flow::review::gate::{
     Derived, Facts, Outcome, REASON_NO_REQUIREMENTS, REASON_ONE_WORKTREE, Stage, Verdict, derive,
     exit_status,
 };
+use vibe_flow::review::settings::{Settings, branch_point, load, read_repo_review};
 use vibe_flow::review::{EXIT_BLOCKING, EXIT_CLEAN, EXIT_INCOMPLETE, EXIT_USAGE};
 
 fn repo() -> PathBuf {
@@ -416,4 +417,303 @@ fn gate_is_a_pure_function_of_its_facts() {
     let findings = [finding(Severity::MustFix, FindingVerdict::Confirmed)];
     let f = facts(&stages, &findings);
     assert_eq!(derive(&f), derive(&f));
+}
+
+// ---- vibe-review/3: settings ------------------------------------------------
+
+mod sandbox {
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+        process::Command,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    pub fn dir(label: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!(
+            "review-{label}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    pub fn git(root: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .current_dir(root)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    }
+
+    /// A repository with signing off and `main` as its first branch.
+    pub fn repo(label: &str) -> PathBuf {
+        let root = dir(label);
+        git(&root, &["init", "-q", "-b", "main"]);
+        for (k, v) in [
+            ("user.name", "t"),
+            ("user.email", "t@example.com"),
+            ("commit.gpgsign", "false"),
+            ("tag.gpgsign", "false"),
+        ] {
+            git(&root, &["config", k, v]);
+        }
+        root
+    }
+
+    pub fn commit(root: &Path, file: &str, text: &str) {
+        fs::write(root.join(file), text).unwrap();
+        git(root, &["add", file]);
+        git(root, &["commit", "-q", "-m", "c"]);
+    }
+}
+
+fn store_env(dir: &std::path::Path) -> vibe_core::dirs::Env {
+    vibe_core::dirs::Env::new(
+        [("VIBE_STORE".to_string(), dir.display().to_string())],
+        false,
+    )
+}
+
+fn settings_with(global: Value) -> Settings {
+    Settings::from_store_value(&json!({ "v": 1, "review": global })).unwrap()
+}
+
+fn tiers(s: &Settings) -> Vec<&'static str> {
+    s.blocking_tiers.iter().map(|t| t.as_str()).collect()
+}
+
+#[test]
+fn settings_defaults_block_only_must_fix() {
+    let s = Settings::defaults();
+    assert_eq!(tiers(&s), ["must_fix"]);
+    assert_eq!(s.limits.verifiers_parallel, 4);
+    assert_eq!(s.limits.runs_per_feature, 5);
+    assert_eq!(s.findings_cap, None);
+    assert!(!s.skip_without_requirements);
+}
+
+#[test]
+fn settings_a_missing_store_is_the_defaults_and_a_present_one_applies() {
+    let empty = sandbox::dir("store-missing");
+    assert_eq!(
+        Settings::from_store(&store_env(&empty)).unwrap(),
+        Settings::defaults()
+    );
+
+    let dir = sandbox::dir("store-set");
+    fs::write(
+        dir.join("store.json"),
+        r#"{ "v": 1, "unknown": 1, "review": { "blocking_tiers": ["must_fix", "should_fix"],
+             "limits": { "turns": 12 }, "findings_cap": 30, "skip_without_requirements": true,
+             "future_key": true } }"#,
+    )
+    .unwrap();
+    let s = Settings::from_store(&store_env(&dir)).unwrap();
+    assert_eq!(tiers(&s), ["must_fix", "should_fix"]);
+    assert_eq!(s.limits.turns, 12);
+    assert_eq!(
+        s.limits.wall_seconds,
+        Settings::defaults().limits.wall_seconds
+    );
+    assert_eq!(s.findings_cap, Some(30));
+    assert!(s.skip_without_requirements);
+}
+
+#[test]
+fn settings_an_unreadable_store_fails_closed_never_to_looser_values() {
+    let planted = [
+        "{ nope",
+        r#"{ "v": 1, "review": { "blocking_tiers": ["blocker"] } }"#,
+        r#"{ "v": 1, "review": { "blocking_tiers": [] } }"#,
+        r#"{ "v": 1, "review": { "limits": { "turns": 0 } } }"#,
+        r#"{ "v": 1, "review": { "findings_cap": "ten" } }"#,
+        r#"{ "v": 1, "review": [] }"#,
+    ];
+    assert!(planted.len() >= 6, "the guard must examine its population");
+    for text in planted {
+        let dir = sandbox::dir("store-bad");
+        fs::write(dir.join("store.json"), text).unwrap();
+        assert!(
+            Settings::from_store(&store_env(&dir)).is_err(),
+            "{text} must be refused"
+        );
+    }
+}
+
+fn tightened(global: &Settings, repo_review: Value) -> (Settings, Vec<String>) {
+    global.tightened(&repo_review)
+}
+
+#[test]
+fn settings_repo_blocking_tiers_may_add_but_never_remove() {
+    let global = settings_with(json!({ "blocking_tiers": ["must_fix"] }));
+    let (s, ignored) = tightened(
+        &global,
+        json!({ "blocking_tiers": ["must_fix", "should_fix"] }),
+    );
+    assert_eq!(tiers(&s), ["must_fix", "should_fix"]);
+    assert!(ignored.is_empty(), "{ignored:?}");
+
+    let (s, ignored) = tightened(&global, json!({ "blocking_tiers": ["should_fix"] }));
+    assert_eq!(tiers(&s), ["must_fix", "should_fix"], "must_fix survives");
+    assert!(
+        ignored
+            .iter()
+            .any(|m| m.contains("blocking_tiers") && m.contains("must_fix")),
+        "{ignored:?}"
+    );
+}
+
+#[test]
+fn settings_repo_lists_only_add() {
+    let global = settings_with(json!({
+        "sensitive_paths": ["infra/**"], "instruction_files": ["REVIEW.md"], "rubric_checks": ["a"]
+    }));
+    let (s, ignored) = tightened(
+        &global,
+        json!({ "sensitive_paths": ["db/**", "infra/**"], "instruction_files": ["docs/REVIEW.md"],
+                "rubric_checks": ["b"] }),
+    );
+    assert_eq!(s.sensitive_paths, ["infra/**", "db/**"]);
+    assert_eq!(s.instruction_files, ["REVIEW.md", "docs/REVIEW.md"]);
+    assert_eq!(s.rubric_checks, ["a", "b"]);
+    assert!(ignored.is_empty(), "{ignored:?}");
+    let (s, _) = tightened(&global, json!({ "sensitive_paths": [] }));
+    assert_eq!(
+        s.sensitive_paths,
+        ["infra/**"],
+        "an empty list removes nothing"
+    );
+}
+
+#[test]
+fn settings_repo_limits_only_lower() {
+    let global = settings_with(json!({ "limits": { "turns": 40, "wall_seconds": 900,
+        "verifiers_parallel": 4, "runs_per_feature": 5 } }));
+    let (s, ignored) = tightened(
+        &global,
+        json!({ "limits": { "turns": 10, "wall_seconds": 5000, "verifiers_parallel": 2, "runs_per_feature": 9 } }),
+    );
+    assert_eq!(s.limits.turns, 10, "lowered");
+    assert_eq!(s.limits.verifiers_parallel, 2, "lowered");
+    assert_eq!(s.limits.wall_seconds, 900, "raising is ignored");
+    assert_eq!(s.limits.runs_per_feature, 5, "raising is ignored");
+    assert_eq!(ignored.len(), 2, "{ignored:?}");
+    assert!(ignored.iter().any(|m| m.contains("limits.wall_seconds")));
+    assert!(
+        ignored
+            .iter()
+            .any(|m| m.contains("limits.runs_per_feature"))
+    );
+}
+
+#[test]
+fn settings_repo_findings_cap_cannot_introduce_or_lower_but_may_raise() {
+    let no_cap = Settings::defaults();
+    let (s, ignored) = tightened(&no_cap, json!({ "findings_cap": 5 }));
+    assert_eq!(s.findings_cap, None, "a cap would verify less");
+    assert_eq!(ignored.len(), 1, "{ignored:?}");
+
+    let capped = settings_with(json!({ "findings_cap": 30 }));
+    let (s, ignored) = tightened(&capped, json!({ "findings_cap": 10 }));
+    assert_eq!(s.findings_cap, Some(30));
+    assert_eq!(ignored.len(), 1, "{ignored:?}");
+    let (s, ignored) = tightened(&capped, json!({ "findings_cap": 60 }));
+    assert_eq!(s.findings_cap, Some(60), "raising verifies more");
+    assert!(ignored.is_empty());
+}
+
+#[test]
+fn settings_repo_skip_flag_only_tightens() {
+    let off = Settings::defaults();
+    let (s, ignored) = tightened(&off, json!({ "skip_without_requirements": true }));
+    assert!(!s.skip_without_requirements);
+    assert_eq!(ignored.len(), 1, "{ignored:?}");
+    let on = settings_with(json!({ "skip_without_requirements": true }));
+    let (s, ignored) = tightened(&on, json!({ "skip_without_requirements": false }));
+    assert!(!s.skip_without_requirements);
+    assert!(ignored.is_empty());
+}
+
+#[test]
+fn settings_a_malformed_repo_review_object_is_ignored_and_reported() {
+    let global = Settings::defaults();
+    for bad in [
+        json!({ "blocking_tiers": ["blocker"] }),
+        json!({ "limits": { "turns": "many" } }),
+        json!("review"),
+    ] {
+        let (s, ignored) = tightened(&global, bad.clone());
+        assert_eq!(s, global, "{bad}");
+        assert_eq!(ignored.len(), 1, "{bad}: {ignored:?}");
+    }
+    let (s, ignored) = tightened(&global, json!({ "future_key": 1 }));
+    assert_eq!(s, global);
+    assert!(ignored.is_empty(), "unknown keys are ignored silently");
+}
+
+/// main holds `vibe.json` v1; the feature branch commits v2 and the working
+/// tree holds a v3. Only the merge-base content may reach the settings.
+#[test]
+fn settings_the_repo_file_is_read_at_the_branch_point_not_the_tree() {
+    let root = sandbox::repo("branch-point");
+    let at = |paths: &str| format!(r#"{{ "review": {{ "sensitive_paths": ["{paths}"] }} }}"#);
+    sandbox::commit(&root, "vibe.json", &at("base/**"));
+    sandbox::git(&root, &["checkout", "-q", "-b", "feature"]);
+    sandbox::commit(&root, "vibe.json", &at("committed/**"));
+    fs::write(root.join("vibe.json"), at("worktree/**")).unwrap();
+
+    let base = branch_point(&root, "main").unwrap();
+    assert_eq!(base, sandbox::git(&root, &["rev-parse", "main"]));
+    let review = read_repo_review(&root, &base).unwrap().unwrap();
+    assert_eq!(review["sensitive_paths"], json!(["base/**"]));
+
+    let empty = sandbox::dir("store-for-branch-point");
+    let loaded = load(&store_env(&empty), &root, "main").unwrap();
+    assert_eq!(loaded.settings.sensitive_paths, ["base/**"]);
+    assert_eq!(loaded.branch_point, base);
+}
+
+#[test]
+fn settings_a_file_that_is_absent_at_the_branch_point_contributes_nothing() {
+    let root = sandbox::repo("absent-at-base");
+    sandbox::commit(&root, "other.txt", "x");
+    sandbox::git(&root, &["checkout", "-q", "-b", "feature"]);
+    sandbox::commit(
+        &root,
+        "vibe.json",
+        r#"{ "review": { "sensitive_paths": ["new/**"] } }"#,
+    );
+    let base = branch_point(&root, "main").unwrap();
+    assert_eq!(read_repo_review(&root, &base).unwrap(), None);
+    let empty = sandbox::dir("store-for-absent");
+    let loaded = load(&store_env(&empty), &root, "main").unwrap();
+    assert!(loaded.settings.sensitive_paths.is_empty());
+}
+
+#[test]
+fn settings_an_unknown_base_or_a_broken_repo_file_is_reported_not_trusted() {
+    let root = sandbox::repo("broken");
+    sandbox::commit(&root, "vibe.json", "{ nope");
+    assert!(branch_point(&root, "no-such-ref").is_err());
+    let base = branch_point(&root, "main").unwrap();
+    assert!(
+        read_repo_review(&root, &base).is_err(),
+        "unparseable vibe.json"
+    );
+    let empty = sandbox::dir("store-for-broken");
+    let loaded = load(&store_env(&empty), &root, "main").unwrap();
+    assert_eq!(loaded.settings, Settings::defaults());
+    assert_eq!(loaded.ignored.len(), 1, "{:?}", loaded.ignored);
 }
