@@ -2,6 +2,7 @@
 pub mod adapters;
 pub mod cmd;
 pub mod exec;
+pub mod flow;
 pub mod hookengine;
 pub mod hooks_json;
 pub mod legacy;
@@ -14,6 +15,7 @@ pub mod repoinit;
 pub mod state;
 pub mod store;
 pub mod translate;
+pub mod workspace;
 
 use std::ffi::OsStr;
 use std::path::Path;

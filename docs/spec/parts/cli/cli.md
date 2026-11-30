@@ -11,7 +11,8 @@ C0 shared configuration and embedded spec are implemented; the remaining v0.5 fr
 
 - [The vibe CLI (v0.5)](concepts/vibe-cli-scope.md) — piece and feature rows
 - [Front Door (v0.5)](concepts/front-door.md) — dispatcher and capabilities
-- [v0.5 — the vibe CLI arc (queued)](concepts/cli-feature-sequence.md) — the C-rows
+- [v0.5 — the vibe CLI arc](concepts/cli-feature-sequence.md) — the C-rows and the task-workspace issue set
+- [One command from task to PR](concepts/task-to-pr.md) — the task-workspace vision (#139)
 
 ## Areas
 
@@ -19,4 +20,4 @@ C0 shared configuration and embedded spec are implemented; the remaining v0.5 fr
 
 ## Tech
 
-- [vibe CLI — Tech](../../tech/cli.md) — binary, registry, task, space, degrade rules
+- [vibe CLI — Tech](../../tech/cli.md) — binary, workspace registry, task workspaces, space, degrade rules

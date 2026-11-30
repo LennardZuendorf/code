@@ -15,7 +15,7 @@ At a project level, vibe must:
 6. **The writer is the gate.** Legal edges and the two human gates are enforced by the one writer, not by prose.
 7. **Evidence is observed.** Ship readiness rests on checks the writer ran against the exact candidate.
 8. **Review is independent.** A fresh, read-only reviewer examines each candidate. Its findings inform the human.
-9. **Tasks isolate work.** A task is a worktree per repo with its own cursor, bootstrapped config, resume and cleanup.
+9. **Tasks isolate work.** A task is a worktree per repo with one task cursor, bootstrapped config, resume and cleanup.
 10. **Personal memory travels.** Lessons and instruction blocks follow the user across repos and hosts. Repo memory wins on conflict.
 11. **Steering is budgeted.** Guidance is layered, trigger-classed and size-limited, and live state stays out of session start.
 12. **Enforce in code, explain in prose.** Prose may point to a coded rule and never restates it.

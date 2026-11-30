@@ -6,36 +6,40 @@ applies:
 updated: 2026-11-29
 ---
 
-# Task lifecycle
+# Task workspaces (`vibe task`)
 
-`vibe task` ([D51](../../decisions/d51-the-task-is-the-work-unit.md)) — one unit of
-work, a feature or a quick fix. A task owns one git worktree per member repo,
-with runtime state isolated per worktree. The v0.4 cursor already resolves per
-project root, so isolation needs no new mechanism — each worktree is its own
-root with its own gitignored `.vibe/run/`. The file keeps its old name for link
-stability.
+`vibe task` gives one task a folder with one git worktree per repository, all on one branch ([D54](../../decisions/d54-task-workspaces-and-the-full-vibe-cli.md), amends D41). Code: `crates/vibe/src/workspace/`. Registry and locks: [workspace registry](cli-registry.md).
 
-- `new <name> [--feature <f> | --quick] [--repo <r>]… [--from <branch>]` —
-  `git worktree add` per member, then bootstrap inside each new worktree:
-  `.vibe/spec.json` pointing at the repo's spec root (worktrees share
-  committed memory via git), each installed tool's `init` for config and
-  AGENTS.md blocks, `.vibe/run/` seeded empty. Then set the cursor to
-  `feature.design`, or `quick.triage` with `--quick`. Refuses when a task of
-  that name already exists.
-- `list`, `status [<name>]` — tasks with their members, each cursor
-  (flow/phase/feature), uncommitted-file count, days since last ledger event.
-  Staleness is advisory, never a gate.
-- `review <name>` — run the [headless review](../flow-headless-review.md) on
-  each member candidate. It asks the Flow writer to mint the receipt; the
-  command never writes one.
-- `remove <name>` — refuses while any member's cursor is mid-flow (suggest
-  compound or `state set idle`), then removes the worktrees and run dirs;
-  deregisters. Preserve uncommitted or unowned work as required by the
-  [multi-repo task contract](../milestone-workspace-contract.md).
-- `archive <name>` — compound-time: moves uncommitted `features/<name>/`
-  spec residue to the main checkout, then removes. Committed spec edits
-  travel by branch merge; `archive` exists for the residue git does not
-  carry.
+```
+<root>/<id>/             # root = flow root; <root> is $VIBE_WORKSPACES, else ~/vibe-tasks
+  AGENTS.md  CLAUDE.md   # generated blocks; CLAUDE.md is a relative symlink
+  .agents/flow           # symlink to the primary repo's flow data
+  .vibe/                 # spec.json {"root":"spec"}, providers/, run/ (the one cursor)
+  spec/docs/superpowers/{specs,plans}/   # task spec, outside every repo
+  brief.md               # only when a brief was given
+  <repo>/                # worktree on <branch>; own empty, ignored .vibe/run/
+```
 
-A task with several members extends this single-repo lifecycle; the member
-manifest and artifact ownership are in the contract above.
+`<id>` matches `^[a-z0-9][a-z0-9-]{0,62}$`; the branch is `task/<id>` unless `--branch`. Repositories must be registered vibe-spec projects.
+
+## Verbs
+
+- `start <id> [--repo <name>]... [--from <base>] [--branch <b>] [--brief <text>|--brief-file <path>]` — records `creating` in the registry, adds each worktree, bootstraps, marks `ready`, prints `next: cd <ws> && claude`. A re-run resumes an interrupted start; extra `--repo` names add repositories. A detached `HEAD` without `--from` exits 2.
+- `list [--json]` and `status [<id>] [--json]` — read-only: phase, feature, uncommitted files, ahead/behind, last ledger events, `stale` after 14 days. `creating` shows as `incomplete`. A bad row is a `problem` row; exit 1 when any exists. Contract: `contracts/task-status.schema.json`.
+- `remove <id>` — refuses only mid-flow (root or repo cursor, unreadable cursor included) or an entry or folder `start` did not make. Dirty and ignored files warn first and go with their worktree; the branch stays. Removes repo worktrees, then recognised workspace files, then the registry entry.
+- `archive <id>` — same refusals; moves uncommitted or ignored spec residue to `<main>/docs/spec/archive/<id>/` (task `spec/` to the primary repo under `workspace-spec/`), asserts `after == 0`, then removes. A destination collision moves nothing. A zero-residue workspace prints `archived 0 files`.
+
+## Bootstrap
+
+Skip-if-present and byte-stable. The root gets `vibe:workspace` (05), `vibe:lessons` (07: global library `<store>/spec/lessons.md` merged with repo lessons, repo wins) and the flow block. Tracked repo files are never rewritten. The cursor is seeded (`feature.design <id>`) only with a brief and only when absent. A repo without flow data gets one `advice:` line, not a cursor. The harness comes from the per-user projection; no `.claude/` tree is written.
+
+## Locks and recovery
+
+- **Order.** One per-workspace lock (`<store>/workspace-<id>.lock`) covers the whole `start`, `remove` or `archive`. The registry lock is taken inside, before the file is read, and held only for a read or the final write. `remove` and `archive` re-check under it that the entry is unchanged before dropping it.
+- **No expiry.** vibe-core locks never expire by age. A killed run leaves its lock and the next run for that workspace waits (about a minute), then refuses with `verify the holder before manual recovery`.
+- **Recovery.** Confirm the holder is gone, delete the named lock file, re-run the same command. A `creating` entry resumes; `remove` also cleans it.
+- **Doctor.** `vibe doctor` prints one `workspace lock <path> (age ...)` line per `workspaces.lock` and `workspace-<id>.lock` in the store; an old one adds `owner liveness unverified`. It also reports a `CLAUDE_PROJECT_DIR` or `VIBE_ROOT` that points at another git worktree.
+
+## Against D51 and the multi-repo contract
+
+This is the shipped answer to the open design in the [multi-repo task contract](../milestone-workspace-contract.md) ([#109](https://github.com/LennardZuendorf/vibe/issues/109)). The manifest is the registry entry ([workspace registry](cli-registry.md)). The workspace root holds the one flow cursor, as [D53](../../decisions/d53-one-orchestrator-session-guided.md) has one orchestrator session per task; each repository worktree keeps an empty, isolated `.vibe/run/`. The verb is `start`, not D51's `new`. D51 describes one cursor per member worktree and independent member branches; this implementation uses one shared branch name per task, one cursor at the workspace root, and a single task spec folder as the one feature-artifact owner ([D49](../../decisions/d49-the-spec-root-stays-the-durable-owner.md)). Aggregate status in `task status` is derived from the root cursor and each repository's git state, never stored. `--quick`, `--feature` and `review` are not built here: `review` lands with the Flow runner ([#106](https://github.com/LennardZuendorf/vibe/issues/106)).

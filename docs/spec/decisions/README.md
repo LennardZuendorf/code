@@ -50,3 +50,4 @@ Index of the architecture decisions; each decision is its own note in this folde
 - [D51 — The task is the work unit (v0.5)](d51-the-task-is-the-work-unit.md)
 - [D52 — One product, four concerns](d52-one-product-four-concerns.md)
 - [D53 — One orchestrator session, guided not replaced](d53-one-orchestrator-session-guided.md)
+- [D54 — Task workspaces: the shipped `vibe task` (v0.5)](d54-task-workspaces-and-the-full-vibe-cli.md)

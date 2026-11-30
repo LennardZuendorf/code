@@ -110,3 +110,17 @@ fn hook_usage_errors_still_exit_1() {
     let out = home.vibe(&["hook", "--bogus"], &[]);
     assert_eq!(out.code, 1, "{}", out.stderr);
 }
+
+#[test]
+fn run_flow_reads_env_through_the_adapter() {
+    let home = Home::new("flow-adapter");
+    let root = home.path("scratch");
+    std::fs::create_dir_all(&root).unwrap();
+    let env = vibe_core::dirs::Env::new(
+        [("VIBE_ROOT".to_string(), root.to_string_lossy().into_owned())],
+        false,
+    );
+    let (code, stdout, stderr) = vibe::flow::run_flow(&home.dir, &["state", "get"], &env);
+    assert_eq!(code, 0, "{}", String::from_utf8_lossy(&stderr));
+    assert!(String::from_utf8_lossy(&stdout).contains("idle"));
+}

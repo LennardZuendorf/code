@@ -423,7 +423,7 @@ After install, each harness session-start hook checks for store changes and re-p
 
 Projection allows intentionally linked configuration roots and internal directory links. It refuses symlinked target files and descendant paths that escape the resolved root or cross dangling links. Linked read-only store inputs remain supported.
 
-A heartbeat keeps the exclusive projection lock fresh during CLI work. Age alone does not prove its holder stopped. If a crash leaves a lock, `vibe doctor` identifies it; independently verify the holder stopped, then remove that exact lock file and retry.
+A heartbeat keeps the exclusive projection lock fresh during CLI work. Age alone does not prove its holder stopped. If a crash leaves a lock, `vibe doctor` identifies it; independently verify the holder stopped, then remove that exact lock file and retry. The same holds for the task workspace locks in the store (`workspaces.lock`, `workspace-<id>.lock`): a killed `vibe task` run leaves them, and `vibe doctor` lists each one with its age.
 
 | Variable | Effect |
 |---|---|
@@ -433,6 +433,26 @@ A heartbeat keeps the exclusive projection lock fresh during CLI work. Age alone
 | `VIBE_SPEC_BIN` | deprecated and ignored; `vibe spec` runs inside `vibe` |
 
 Known limits: Windows skills links are skipped; a Codex `config.toml` with a root inline `mcp_servers = {…}` gets no vibe MCP block.
+
+## Task workspaces
+
+`vibe task` gives one task its own folder: one git worktree per repository (all on one branch), a task-level `AGENTS.md` that carries your global lessons, a spec folder outside every repository and a single flow cursor. Repositories must be registered first (`vibe spec project init`). Workspaces live under `~/vibe-tasks` (`VIBE_WORKSPACES` overrides).
+
+```bash
+vibe task start login-fix --repo api --repo web \
+  --brief "Fix the login redirect"          # worktrees, AGENTS.md, flow seeded at feature.design
+vibe task start login-fix --repo api --repo web   # re-run: finish an interrupted start (idempotent)
+vibe task list [--json]                     # id, state, flow phase, uncommitted files, stale flag
+vibe task status [login-fix] [--json]       # per-repo branch, ahead/behind, last ledger transitions
+vibe task archive login-fix                 # move uncommitted/ignored spec files to docs/spec/archive/<id>/, then remove
+vibe task remove login-fix                  # remove the workspace; the branch stays
+```
+
+`start` takes `--from BASE` (the ref each new branch is cut from), `--branch B` (default `task/<id>`) and `--brief-file FILE` (instead of `--brief`). Without a brief the workspace stays idle. After `start`, run `cd <workspace> && claude`.
+
+`remove` and `archive` refuse only a workspace that is mid-flow (finish with compound, or `vibe flow --root <path> state set idle`). Uncommitted and git-ignored files do not block them: both commands name every such path in a `warn:` block first (a wholly ignored folder such as `target/` or `node_modules/` is one `name/` line; spec files stay one line each), and `archive` is how to keep task spec files. They also refuse a registry entry or folder that is not what `start` made, and they never follow a symlink.
+
+`vibe flow …` passes its arguments through to the flow tool (`vibe flow state get`, `vibe flow --root <path> state set idle`), as `vibe spec …` does for the spec tool.
 
 ## Documentation
 

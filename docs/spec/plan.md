@@ -24,7 +24,7 @@ Rust Instruct is active planning again. The trusted Flow runner precedes TUI wor
 - [Spec rows](parts/spec/concepts/spec-feature-sequence.md) — F1, F2, F16 to F20, F25
 - [Flow rows](parts/flow/concepts/flow-feature-sequence.md) — F5 to F10
 - [Instruct rows](parts/instruct/concepts/instruct-feature-sequence.md) — F11 to F15
-- [v0.5 CLI arc](parts/cli/concepts/cli-feature-sequence.md) — delivered C0 and queued C1 to C6
+- [v0.5 CLI arc](parts/cli/concepts/cli-feature-sequence.md) — delivered C0, C2, C3 and C6; queued C1, C4 and C5
 - [Issue catalog](concepts/issue-catalog.md) — GitHub issues per row
 
 ## Boundaries and status
@@ -35,7 +35,7 @@ Rust Instruct is active planning again. The trusted Flow runner precedes TUI wor
 
 ## Decisions and questions
 
-- [Decisions](decisions/README.md) — D8 to D53, one note each
+- [Decisions](decisions/README.md) — D8 to D54, one note each
 - [Resolved open items](questions/resolved-open-items.md) — OPEN-2, OPEN-3, OPEN-4/OPEN-7, OPEN-6
 
 ## Branch work
@@ -46,3 +46,4 @@ Rust Instruct is active planning again. The trusted Flow runner precedes TUI wor
 | skill-revision | Tracks A/B/C/E delivered; reconcile Flow track D, the conditional tail and closeout in [#103](https://github.com/LennardZuendorf/vibe/issues/103) | IN PROGRESS |
 | config-namespace | [Seven shared-configuration operations under `vibe config`](tech/cli/cli-binary.md); old commands removed without aliases; merged and independently reviewed | DONE |
 | spec-projects-mcp | [Embedded spec, project storage and local Rust MCP](tech/spec/spec-projects-mcp.md); merged and independently reviewed | DONE |
+| task-workspaces | [`vibe task start\|list\|status\|remove\|archive`](tech/cli/cli-worktree.md) with embedded `vibe flow` ([D54](decisions/d54-task-workspaces-and-the-full-vibe-cli.md)); C2, C3, C6 | IN REVIEW |

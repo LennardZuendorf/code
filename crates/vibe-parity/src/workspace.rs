@@ -6,6 +6,8 @@ use serde_json::Value;
 pub const MEMBERS: [&str; 5] = ["vibe", "vibe-core", "vibe-flow", "vibe-parity", "vibe-spec"];
 /// The shared library; all members may depend on it.
 pub const CORE: &str = "vibe-core";
+/// The tool crates the `vibe` front door may link in-process (D20).
+pub const EMBEDDED: [&str; 2] = ["vibe-flow", "vibe-spec"];
 /// External crates a member may depend on directly (normal, dev or build).
 pub const ALLOWED_EXTERNAL: [&str; 3] = ["clap", "serde", "serde_json"];
 /// Minimum supported Rust version, as `(major, minor, patch)`.
@@ -46,8 +48,8 @@ pub fn check_graph(meta: &Value) -> Result<usize, Vec<String>> {
             let dep_name = str_field(dep, "name");
             let is_path = dep.get("path").is_some_and(Value::is_string);
             if MEMBERS.contains(&dep_name) {
-                let embedded = name == "vibe" && matches!(dep_name, "vibe-spec" | "vibe-flow");
-                if (dep_name != CORE || name == CORE) && !embedded {
+                let front_door_edge = name == "vibe" && EMBEDDED.contains(&dep_name);
+                if (dep_name != CORE || name == CORE) && !front_door_edge {
                     errors.push(format!("{name} depends on tool crate {dep_name}"));
                 }
             } else if is_path {
@@ -249,6 +251,48 @@ mod tests {
         for tool in ["vibe", "vibe-flow", "vibe-parity", "vibe-spec"] {
             assert!(check_graph(&meta(vec![], vec![path(tool)])).is_err());
         }
+    }
+
+    #[test]
+    fn check_graph_allows_vibe_to_depend_on_vibe_flow() {
+        let mut m = meta(vec![path("vibe-core")], vec![]);
+        m["packages"][4]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .extend([path("vibe-spec"), path("vibe-flow")]);
+        assert_eq!(check_graph(&m).unwrap(), 5);
+        m["packages"][4]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(path("vibe-parity"));
+        assert!(
+            check_graph(&m)
+                .unwrap_err()
+                .iter()
+                .any(|e| e.contains("vibe depends on tool crate vibe-parity"))
+        );
+    }
+
+    #[test]
+    fn check_graph_still_rejects_vibe_spec_to_vibe_flow() {
+        let m = meta(vec![path("vibe-flow")], vec![]);
+        let errs = check_graph(&m).unwrap_err();
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("vibe-spec depends on tool crate vibe-flow")),
+            "{errs:?}"
+        );
+        let mut m = meta(vec![path("vibe-core")], vec![]);
+        m["packages"][3]["dependencies"]
+            .as_array_mut()
+            .unwrap()
+            .push(path("vibe-spec"));
+        let errs = check_graph(&m).unwrap_err();
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("vibe-flow depends on tool crate vibe-spec")),
+            "{errs:?}"
+        );
     }
 
     #[test]

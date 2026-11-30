@@ -15,7 +15,7 @@ Vibe SHALL create and list a task whose members are independent worktrees, one p
 #### Scenario: Open an Indexed and web task
 - **GIVEN** the Indexed and web repositories are registered and the user selected their bases
 - **WHEN** the task is created
-- **THEN** both worktrees appear beneath one task and retain independent Git branches and histories
+- **THEN** both worktrees appear beneath one task and are on one shared branch name with independent histories
 
 ### Requirement: MS-WS-02 — Bootstrap and recover safely
 Vibe SHALL apply the correct configuration in each checkout and set up the selected feature backend. It SHALL report partial creation and provide a safe retry or cleanup path.

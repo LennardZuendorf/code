@@ -56,7 +56,7 @@ in [plan.md](plan.md) and the [product milestones](concepts/product-milestones.m
 | [tech-rust.md](tech/rust.md) | Workspace, crates, shim discovery, oracles and parity, TUI, signals, distribution, CI. |
 | [tech-instruct.md](tech/instruct.md) | Tiers, budgets, block format, lints, sources and sync, platform file targets. |
 | [tech-spec.md](tech/spec.md) | Root discovery, migration, OpenSpec interchange, strictness, subagents, hooks. |
-| [tech-cli.md](tech/cli.md) | The `vibe` front door (v0.5): dispatcher, repo registry, task lifecycle, global spec space, global blocks. |
+| [tech-cli.md](tech/cli.md) | The `vibe` front door (v0.5): dispatcher, repo and workspace registries, task workspaces, global spec space, global blocks. |
 
 ## Features
 

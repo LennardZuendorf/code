@@ -14,4 +14,4 @@ C0 shared configuration is implemented under `vibe config`, with stable
 change is DONE; old configuration commands have no aliases.
 See [the binary contract](../tech/cli/cli-binary.md).
 
-The merged [Spec project and MCP commands](../tech/spec/spec-projects-mcp.md) add registered repo-first/global-first storage, managed documents and local stdio MCP. They are a limited source carve-out. The general v0.5 arc (C1–C6) remains pending. The [product milestones](product-milestones.md) allow the reference installer and task APIs to be planned early.
+The merged [Spec project and MCP commands](../tech/spec/spec-projects-mcp.md) add registered repo-first/global-first storage, managed documents and local stdio MCP. They are a limited source carve-out. The remaining v0.5 arc (C1, C4, C5) remains pending. Task workspaces (C2, C3, C6) ship as `vibe task start|list|status|remove|archive` with embedded `vibe flow` ([D54](../decisions/d54-task-workspaces-and-the-full-vibe-cli.md), [task workspaces](../tech/cli/cli-worktree.md)). The [product milestones](product-milestones.md) allow the reference installer and task APIs to be planned early.
