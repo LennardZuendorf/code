@@ -244,6 +244,11 @@ export function parseBlockFile(text, { id: fallbackId, source } = {}) {
     summary: summary || body,
     body: body || summary,
     enabled: data.enabled !== 'false' && data.enabled !== false,
+    // Optional scope. `when: dispatch` keeps the block out of any state whose
+    // orders name no delegate tier; `except: [state, ...]` drops it from the
+    // listed states. Both default to "everywhere".
+    when: typeof data.when === 'string' && data.when ? data.when : undefined,
+    except: Array.isArray(data.except) ? data.except : [],
     source,
   };
 }
@@ -697,6 +702,9 @@ export function buildResolver(ctx, content, problems) {
     writes: () => joinList(machineState()?.writes),
     reads: () => joinList(machineState()?.reads),
     delegates: () => joinList(machineState()?.delegates),
+    // '1' when the state's orders dispatch a delegate (they name a model tier),
+    // else ''. Read by a block's `when: dispatch`.
+    dispatch: () => (/\((haiku|sonnet|opus)\b/.test(builtins.orders()) ? '1' : ''),
     exit: () => machineState()?.exit ?? '',
     orders: () => (runOrders(vibeDir, skillsDir, []).stdout || '').trim(),
     // The write invariants as prose, generated from the SAME rules the
@@ -792,6 +800,8 @@ export function renderChannel(name, ctx, content = loadContent(ctx.root, ctx.vib
       continue;
     }
     if (!block.enabled) continue;
+    if (Array.isArray(block.except) && block.except.includes(resolve('state'))) continue;
+    if (block.when === 'dispatch' && !resolve('dispatch')) continue;
     const useBody = channel.render === 'body';
     const raw = useBody ? block.body : block.summary;
     if (!raw || !raw.trim()) {

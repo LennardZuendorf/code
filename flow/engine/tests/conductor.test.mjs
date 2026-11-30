@@ -21,6 +21,12 @@ const CURSORS = {
   idle: { flow: 'idle', phase: 'idle', feature: null, updated: '2026-01-01T00:00:00Z' },
   'feature.impl': { flow: 'feature', phase: 'impl', feature: 'widget', updated: '2026-01-01T00:00:00Z' },
   'quick.fix': { flow: 'quick', phase: 'fix', feature: null, updated: '2026-01-01T00:00:00Z' },
+  'setup.detect': { flow: 'setup', phase: 'detect', feature: null, updated: '2026-01-01T00:00:00Z' },
+  'setup.apply': { flow: 'setup', phase: 'apply', feature: null, updated: '2026-01-01T00:00:00Z' },
+  'quick.triage': { flow: 'quick', phase: 'triage', feature: null, updated: '2026-01-01T00:00:00Z' },
+  'quick.verify': { flow: 'quick', phase: 'verify', feature: null, updated: '2026-01-01T00:00:00Z' },
+  'feature.design': { flow: 'feature', phase: 'design', feature: 'widget', updated: '2026-01-01T00:00:00Z' },
+  'feature.verify': { flow: 'feature', phase: 'verify', feature: 'widget', updated: '2026-01-01T00:00:00Z' },
 };
 
 function renderLevel(state) {
@@ -84,4 +90,15 @@ test('conductor/2.2: level channel config is untouched and the edge channel list
   const content = loadContent(REPO_ROOT, path.join(REPO_ROOT, 'flow'));
   assertEqual(content.channels['user-prompt.level'].blocks, ['flow.level']);
   assertEqual(content.channels['user-prompt.edge'].blocks, ['flow.edge', 'flow.conduct']);
+});
+
+test('receipt nit 2: the rubric rides only edges where a delegate is dispatched, never idle, setup or quick fix', () => {
+  for (const state of ['idle', 'setup.detect', 'setup.apply', 'quick.fix']) {
+    const result = renderEdge(state);
+    assertEqual(result.errors, [], result.errors.join('; '));
+    assert(!result.text.includes(RUBRIC), `the rubric must not ride the ${state} edge`);
+  }
+  for (const state of ['feature.design', 'feature.impl', 'feature.verify', 'quick.triage', 'quick.verify']) {
+    assert(renderEdge(state).text.includes(RUBRIC), `the rubric must ride the ${state} edge`);
+  }
 });
