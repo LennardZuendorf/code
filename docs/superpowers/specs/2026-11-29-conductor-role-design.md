@@ -102,12 +102,12 @@ warn-only.
 
 ### D5. Event channel: a delegate returned
 
-Wire a `SubagentStop` hook in the Claude Code adapter to the
-`user-prompt.event` channel. It queues one line for the next turn:
+Wire a `PostToolUse` hook (matcher `Agent|Task`) in the Claude Code adapter.
+It returns one line as `additionalContext` in the same turn (see Amendments):
 
 ```
 [vibe · delegate returned] <state> · <headline>
-accept met → run the transition · gap → re-dispatch with the finding (n of 3) · 3rd gap → ask the human
+accept met → run the transition · gap → re-dispatch with the finding · 3 gaps in one state → ask the human
 ```
 
 The headline names the state and the artifact path. The rubric repeats D2 in
@@ -160,10 +160,41 @@ Each step ships on its own and can be measured before the next.
    Consequence: the `root-write` rule in D4 applies to `feature.impl` only.
    `quick.fix` is exempt, and D1's doctrine line needs the same exception:
    "…except in `quick.fix`, within its 3-file bound".
-3. **D5 scope:** wire `SubagentStop` in every host adapter that supports an
-   equivalent hook. Hosts without one skip D5; the engine side stays
-   host-neutral data. `doctor` reports which hosts have it.
+3. **D5 scope:** wire the delegate-return hook in the Claude adapter only.
+   Other hosts skip D5; the engine side stays host-neutral data. `doctor`
+   reports which hosts have it.
 
 ## Open questions
 
 None blocking. Spike S1 outcome decides whether D4 ships.
+
+## Amendments (post-implementation)
+
+Recorded from the feature.verify receipt (`.vibe/run/flow/evidence/feature-conductor-role.md`,
+"Design drift"). Where this section conflicts with D4 or D5 above, this section wins.
+
+1. **D5 carrier.** A `PostToolUse` hook with matcher `Agent|Task` returns
+   `additionalContext` into the same turn. The design's `SubagentStop` queue
+   drained at the next prompt was dropped: a prompt-time line arrives after the
+   root's turn has ended. The hook is host-neutral engine data
+   (`delegate-returned`); it is wired for Claude only. Same-turn delivery is
+   unverified against a live session. If the host ignores it, the hook costs
+   nothing and the `accept:` clauses still carry the rule.
+2. **D5 text.** No `n of 3` counter. The hook text states
+   "3 gaps in one state → ask the human". The root tracks its gaps.
+3. **Doctor check.** The id is `adapter.delegate-returned`, not
+   `adapter.subagent-stop`. Non-Claude hosts (opencode, codex, droid) report
+   `skipped`.
+4. **D4 ships warn-only.** The `root-write` arm applies to `feature.impl`
+   only; `quick.fix` is exempt. Promotion to `block` needs live captures of:
+   (a) delegate `Bash`, `MultiEdit` and `NotebookEdit` payloads carrying
+   `agent_id`; (b) the root under `claude --agent`. Shell-level writes
+   (`>`, `tee`, `cp`, `sed -i`, `git apply`, `node -e`) bypass the guard by
+   design.
+5. **Caps.** Doctrine cap is 1120 bytes (was 700), with a check of at most 11
+   lines. Average order cap is 280 bytes (was 250), the value in
+   `flow/tests/run.sh`; the measured mean is 274.5. Per-block cap stays 400.
+6. **Bash fallback is actor-blind.** The Rust, JS and bash guards are
+   consistent for `--actor`. `detect-context.sh decide` without an actor
+   allows writes in `feature.impl`; the root-write rule is enforced only by
+   the hook path that receives `agent_id`.
