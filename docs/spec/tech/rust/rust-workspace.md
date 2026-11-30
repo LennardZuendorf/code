@@ -19,7 +19,7 @@ crates/
 └── vibe-parity     # dev-only differential harness
 ```
 
-The Rust spec baseline, F5/F6 and C0 are present. C1–C6 remain pending.
+The Rust spec baseline, F5/F6, C0 and the task workspaces (C2, C3, C6) are present. C1, C4 and C5 remain pending.
 `vibe-instruct`,
 `vibe-signals`, TUI features and their extra dependencies remain pending.
 

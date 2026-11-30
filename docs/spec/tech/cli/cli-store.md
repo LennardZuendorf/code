@@ -2,7 +2,7 @@
 type: tech
 applies:
   - "crates/vibe/**"
-updated: 2026-11-12
+updated: 2026-11-29
 ---
 
 # Global store and projection
@@ -22,9 +22,9 @@ Decision: [D48](../../decisions/d48-global-store-and-projection.md). Local proje
 | OpenCode | plugin `vibe-store.js` (live) | plugin, set-if-absent | `~/.agents/skills` (native) |
 | Factory | copied block in `~/.factory/AGENTS.md` | owned keys in `mcp.json` | `~/.agents/skills` (native) |
 
-**Command namespace:** all seven configuration operations live under `vibe config`; old command spellings have no aliases. Store paths, schemas, ownership markers, environment variables and hook registrations stay unchanged; no data migration is required. `vibe config doctor` checks configuration wiring and can exit 1; Flow has its own `bash .agents/skills/vibe/scripts/doctor.sh`.
+**Command namespace:** the store operations live under `vibe config` (`init`, `import-mcp`, `status`, `sync`); old `store` and bare `sync` spellings have no aliases. `install`, `uninstall` and `doctor` stay top-level: they wire agents, not the store ([installer](../../areas/installer.md), D48 amended). Store paths, schemas, ownership markers, environment variables and hook registrations stay unchanged; no data migration is required. `vibe doctor` checks wiring and can exit 1; Flow has its own `vibe flow doctor`.
 
-**Commands:** `config init|import-mcp|status`, `config sync [--harness] [--dry-run] [--json]`, `hook session-start [--harness]`, `config install [--harness] [--toolkit] [--dry-run]` (default: the detected harnesses, i.e. config dir present or CLI on `PATH`; an undetected one gets `note <h>: not detected — pass --harness <h> to wire it`; `--harness` forces), `config uninstall [--dry-run]`, `config doctor`, `spec …` (embedded `vibe-spec`). Exit 0 ok, 1 findings or refused, 2 usage. The hook always exits 0.
+**Commands:** `config init|import-mcp|status`, `config sync [--harness] [--dry-run] [--json]`, `hook session-start [--harness]`, `install [--claude|--codex|--droid|--opencode|--hermes|--omp|--all] [--global|--local [DIR]] [--dry-run]` (default: the detected hosts, i.e. config dir present or CLI on `PATH`; `--harness a,b` is a hidden alias; see [installer](../../areas/installer.md)), `uninstall [--dry-run]`, `doctor`, `spec …` (exec `vibe-spec`). Exit 0 ok, 1 findings or refused, 2 usage. The hook always exits 0.
 
 **State** (`$VIBE_STATE`, else XDG state, else `~/.local/state/vibe`; schemas in `contracts/`): `v`, `store_hash` (may be empty), `mcp_hash`, `targets` keyed `claude:instructions`, `codex:instructions`, `codex:mcp`, `droid:instructions`, `droid:mcp` with `{hash}`, `owned.{mcp,hooks,plugins,links,created}`. `store_hash` covers `store.json`, `AGENTS.md`, `mcp.json`, the sorted skill list and the binary version; the hook stops when it matches.
 
@@ -44,6 +44,6 @@ Decision: [D48](../../decisions/d48-global-store-and-projection.md). Local proje
 
 **Env:** `VIBE_STORE`, `VIBE_STATE`, `VIBE_TOOLKIT` (toolkit skills dir), `VIBE_SPEC_BIN` (deprecated and ignored; `vibe spec` is embedded).
 
-**Known limits:** a harness switched off in `store.json` keeps its old projection until `vibe config uninstall`; `markers::remove` adds a trailing newline to text that lacked one; instructions `None` leaves blocks untouched; Windows skills links skipped; Codex root inline `mcp_servers` gets no vibe MCP block; Claude MCP only via `sync` (hook prints a notice).
+**Known limits:** a harness switched off in `store.json` keeps its old projection until `vibe uninstall`; `markers::remove` adds a trailing newline to text that lacked one; instructions `None` leaves blocks untouched; Windows skills links skipped; Codex root inline `mcp_servers` gets no vibe MCP block; Claude MCP only via `sync` (hook prints a notice).
 
 **Executor:** File and link failures roll back both stages. Claude CLI calls run last; a failed call leaves file/link changes in place and records no ownership for that call.

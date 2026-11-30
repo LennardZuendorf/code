@@ -1,0 +1,19 @@
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [ { "type": "command", "command": "\"{{vibe}}\" hook session-start --host {{host}}", "timeout": 10 } ] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "\"{{vibe}}\" hook prompt --host {{host}}", "timeout": 10 } ] }
+    ],
+    "PreToolUse": [
+      { "matcher": "{{pre_matcher}}", "hooks": [ { "type": "command", "command": "\"{{vibe}}\" hook pre-tool --host {{host}}", "timeout": 10 } ] }
+    ],
+    "PostToolUse": [
+      { "matcher": "{{post_matcher}}", "hooks": [ { "type": "command", "command": "\"{{vibe}}\" hook post-tool --host {{host}}", "timeout": 10 } ] }
+    ],
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "\"{{vibe}}\" hook stop --host {{host}}", "timeout": 10 } ] }
+    ]
+  }
+}

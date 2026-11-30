@@ -8,6 +8,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 0.4.0 — one binary, one release, plugin install (vibe#38 #39 #110–#117)
+
+#### Added
+
+- **One binary, one release train.** The workspace version is the release version. A `v<semver>` tag
+  builds `vibe` for `{x86_64,aarch64}-apple-darwin` and `{x86_64,aarch64}-unknown-linux-musl` and
+  publishes `vibe-<ver>-<triple>.tar.gz` plus `SHA256SUMS` on GitHub Releases. The three old tool
+  plugins and three release trains are gone.
+- **Two-command install.** `curl -fsSL …/install.sh | sh` fetches and verifies the release (the
+  bootstrapper, about 120 lines of POSIX `sh`, replaces the 2230-line installer); `vibe install`
+  wires the agents. `install.sh --version X.Y.Z`, `--bin-dir DIR` and `--from-source` are the only flags.
+- **`vibe install [hosts] [--global|--local]`** for claude, codex, droid, opencode, hermes and omp.
+  Host flags are `--claude --codex --droid --opencode --hermes --omp` (and `--all`, which skips a host without its CLI instead of failing); `--harness` is superseded by the host flags (hidden alias kept).
+  Claude, Codex and Droid install the embedded plugin through the agent's own plugin CLI and the
+  plugin carries the hooks; OpenCode and OMP get a `vibe.ts` shim that calls `vibe hook`; Hermes is
+  config-only. `--local` writes the agent's normal project config, merges the `AGENTS.md` block and
+  seeds the flow cursor, and records its actions in `.vibe/install-state.json`.
+- **`vibe uninstall`** reverses only recorded actions (and asserts the record list is non-empty before
+  claiming a clean restore); **`vibe doctor`** checks plugin, hooks, binary path and major.minor
+  version, and names host gaps (OpenCode Stop, Hermes Stop) as findings instead of failures.
+- **Hooks run in Rust.** The `UserPromptSubmit` inject and `SessionStart` doctrine ports join the guard
+  and Stop gate in `vibe hook`; hook commands are `"<abs vibe path>" hook <event> --host <id>`.
+  No Node, no Python and no repo checkout at runtime. Hooks fail open except a proven guard block.
+- `vibe-spec` and `vibe-flow` are multicall names for `vibe` (links created beside the binary).
+
+#### Changed
+
+- User-facing text cites `vibe flow state set`, `vibe flow orders` and `vibe flow policy decide`
+  instead of `set-state.sh`, `orders.sh`, `detect-context.sh` and `node …/cli.mjs`: the shipped
+  `AGENTS.md` template and rules block, its Commands block and the `spec` skill. The write-policy
+  reason strings in `flow/content/policy.json` still say `set-state.sh`: the legacy bash and Node
+  twins byte-pin them, so they change when those twins retire.
+- The README install section and `flow/README.md` quickstart describe the two-command install.
+
+#### Removed
+
+- **`install.sh` installer logic** (local, `--global`, `--uninstall`, `--only`, `--platform`,
+  `--with-plugins`, `--build-spec-bin`), replaced by the bootstrapper.
+- **Plugin generation:** `build-plugin.sh`, `plugin/`, `plugins/vibe/`, `factory-plugin/`, the repo-root
+  `.claude-plugin/`, `.factory-plugin/` and `.agents/plugins/` marketplaces (the payloads are embedded
+  in the binary now), `flow/hooks/hooks.json`, `flow/reference/host-surfaces.json`, the
+  `claude plugin validate` gate and the `plugin-validate` / `plugin-install` CI jobs, and the test legs
+  that covered them.
+- The Node engine, `flow/bin/` shim tiers, the legacy `.claude/hooks/*` adapters and `flow/scripts/*`
+  stay in the tree only as the live twins that `oracles/check.sh` compares with the frozen oracles.
+  Nothing that ships calls them; they are removed when the oracle freshness rule is retired.
+
+#### Migration
+
+`vibe install --local` on a repository with a legacy `.vibe/install-manifest.json` removes the wiring
+that manifest owns (`.claude/hooks/*`, its `settings.json` entries, the copied `.agents/skills/*`) and
+installs the new way. The flow cursor and `docs/spec/` are never touched. Replace
+`./install.sh <repo> …` in scripts with `vibe install --local`, and `./install.sh <repo> --uninstall`
+with `vibe uninstall --local`. `vibe uninstall` keeps the global store (`~/.config/vibe`) and the
+`vibe-spec` / `vibe-flow` links the bootstrapper made.
+
+### Hardening wave (earlier, unreleased)
+
 A hardening wave after a full audit of the harness: verified bug fixes, mechanical
 compound enforcement, a warnings relay, an honest-docs truth sweep, and a
 fresh-install stranger-eval pass that hardens the no-git / no-jq / no-awk targets.
@@ -41,6 +99,64 @@ fresh-install stranger-eval pass that hardens the no-git / no-jq / no-awk target
   live issues under epic #22, with 5 held pending architecture design.
 
 ### Added
+
+- **`vibe task` — task workspaces** (vibe#44, vibe#45, vibe#48, vibe#109, vibe#136,
+  vibe#137): one folder per task with one git worktree per registered repository,
+  all on one branch (`task/<id>` unless `--branch`), the spec folder outside every
+  repository, and one flow cursor per task. `vibe task start <id> --repo <name>…
+  [--from BASE] [--branch B] [--brief TEXT | --brief-file FILE]` creates it or
+  completes an interrupted or partial one (vibe#109: the registry records intent
+  first, a re-run resumes, `list`/`status` report an unfinished entry as
+  `incomplete`), writes a generated `AGENTS.md` (with `CLAUDE.md` linked to it)
+  carrying the user's global lessons (vibe#45), and with a brief seeds the flow at
+  `feature.design` so the first prompt starts spec writing (vibe#136). The
+  registry is `<store>/workspaces.json`; it references vibe-spec projects and never
+  duplicates their checkouts. Workspaces live under `~/vibe-tasks`
+  (`VIBE_WORKSPACES` overrides).
+- **`vibe task list` / `vibe task status [<id>] [--json]`** (vibe#44, vibe#137):
+  one row per workspace with the flow phase, the last gate event, uncommitted
+  files and an advisory stale flag; `status` adds per-repository branch,
+  ahead/behind and the last ledger transitions. `--json` is a versioned contract
+  with a golden under `contracts/`. A broken workspace is a `problem` row, never an
+  abort.
+- **`vibe task remove <id>`** (vibe#44): refuses only a workspace that is mid-flow
+  (or whose cursor is unreadable). Uncommitted **and git-ignored** files are named
+  in a `warn:` block before they go with their worktree, and `archive` is suggested
+  when task spec is among them. Registry entries that are not exactly
+  `<workspaces root>/<id>` with worktrees at `<root>/<repo>`, symlinked repository
+  folders and files the workspace did not create refuse before anything is deleted;
+  links are removed, never followed; the branch is kept. An interrupted removal is
+  finished by running it again.
+- **Shorter lock holds** (vibe#44): `remove` and `archive` do their slow work under the
+  per-workspace lock only and take the registry lock briefly, to read the entry and to
+  drop it (refusing if it changed meanwhile), so a concurrent `task start` is not starved.
+  The held-lock message names the waiting command. The ignored-files warning prints one
+  line per wholly ignored folder instead of one per file. A refusal caused by a changed
+  `VIBE_WORKSPACES` or `HOME` says so. `task start` seeds the cursor only when it is given
+  a brief. `vibe doctor` lists `workspaces.lock` and `workspace-<id>.lock` files with their
+  age, and a gated e2e test SIGKILLs a real `task start` to prove the leftover lock, the
+  doctor line and the resume.
+- **`vibe task archive <id>`** (vibe#48): moves spec residue — everything under the
+  workspace `spec/` folder, plus uncommitted or ignored files under
+  `docs/spec/features/<id>/` and `docs/superpowers/{specs,plans}/*<id>*` — into the
+  main checkout's `docs/spec/archive/<id>/`, asserts that nothing is left behind and
+  everything arrived, then removes the workspace. All refusals run before the first
+  move; a destination collision changes nothing; a failed cross-device copy leaves
+  no partial file.
+- **`vibe flow …`** passes through to the flow tool, linked into `vibe` in-process
+  (D20 is amended: the front door may link every tool crate; the tool crates still
+  never link each other). The standalone `vibe-flow` and `vibe-spec` binaries stay.
+- **Per-user commands are cwd-independent** (vibe#105): `store`, `sync`, `install`,
+  `uninstall` and `doctor` are tested from a main checkout and from linked
+  worktrees for identical results, idempotence, preserved user entries and no
+  writes under any cwd. `vibe doctor` gains an advisory check that flags
+  `CLAUDE_PROJECT_DIR` or `VIBE_ROOT` pointing at a different worktree than the
+  current one.
+- **Two-repository end-to-end proof** (vibe#111): a gated test (`VIBE_E2E=1`) starts
+  one workspace over two repositories (one repo-first, one global-first), drives the
+  flow through the gates with independent histories, per-repository failure
+  surfacing and an interruption, and writes evidence to
+  `target/e2e-evidence/task-two-repo.json`.
 
 - Global store and harness projection (C0, D48): `vibe` binary (`crates/vibe`) with `store init|import-mcp|status`, `sync`, `hook session-start`, `install`, `uninstall`, `doctor` and `spec` dispatch. One store under `~/.config/vibe/` (root `AGENTS.md`, `mcp.json`, `skills/`) is projected into Claude Code, Codex, OpenCode and Factory droid through marker blocks, owned MCP entries, skills links and one user-level SessionStart hook per harness. Secrets become `${VIBE_<SERVER>_<FIELD>}` placeholders. `vibe-core` gains `dirs`, `lock`, `markers` and an order-preserving `json`; `contracts/` gains the store and state schemas; CI runs the OpenCode plugin node test on all three OSes.
 - **The `vibe-spec` binary is reported, not assumed** (vibe#71): a plain

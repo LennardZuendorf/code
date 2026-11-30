@@ -8,7 +8,7 @@ updated: 2026-11-29
 
 # Spec strategy and feature tools
 
-Back to [Spec Framework — Tech](../spec.md). Extends the [feature backend contract](../milestone-spec-feature-contract.md); decided in [D51](../../decisions/d51-two-spec-tools-with-ops.md).
+Back to [Spec Framework — Tech](../spec.md). Extends the [feature backend contract](../milestone-spec-feature-contract.md); decided in [D55](../../decisions/d55-two-spec-tools-with-ops.md).
 Two typed tools, `spec_strategy` and `spec_feature`, let an agent read, write and tick spec files without a shell. The CLI mirrors them as `vibe spec strategy|feature <op>` and `vibe-spec strategy|feature <op>`. `spec_plan` is unchanged. Code Git and index are never written.
 
 ## Ops

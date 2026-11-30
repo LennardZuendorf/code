@@ -2649,6 +2649,16 @@
         ]
       },
       {
+        "package": "vibe-flow@0.4.0",
+        "name": "vibe_flow",
+        "kinds": [
+          {
+            "kind": null,
+            "target": null
+          }
+        ]
+      },
+      {
         "package": "vibe-spec@0.4.0",
         "name": "vibe_spec",
         "kinds": [

@@ -24,7 +24,7 @@ F7 and F8 issues #27 and #28 are closed. F9 remains advisory. F10 waits on F9 an
 
 ## Strategy and feature tools
 
-The [`spec-strategy-feature-tools`](../tech/spec/spec-feature-tools.md) branch work ([D51](../decisions/d51-two-spec-tools-with-ops.md)) touches five issues:
+The [`spec-strategy-feature-tools`](../tech/spec/spec-feature-tools.md) branch work ([D55](../decisions/d55-two-spec-tools-with-ops.md)) touches five issues:
 
 | Issue | State under this work |
 |---|---|

@@ -1,0 +1,1 @@
+{ "v": 1, "workspaces": [ { "id": "a", "state": "ready", "flow": "idle", "phase": "idle", "feature": null, "repos": [ { "name": "api", "branch": "b", "ahead": "1", "behind": 0, "uncommitted": 0 } ], "uncommitted": 0, "age_days": 0, "stale": false, "problems": [], "transitions": [] } ] }

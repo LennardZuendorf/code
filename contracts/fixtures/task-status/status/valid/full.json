@@ -1,0 +1,13 @@
+{ "v": 1, "workspaces": [
+  { "id": "login-fix", "state": "ready", "flow": "feature", "phase": "impl", "feature": "login",
+    "repos": [
+      { "name": "api", "branch": "task/login-fix", "ahead": 2, "behind": 0, "uncommitted": 1 },
+      { "name": "web", "branch": "task/login-fix", "ahead": 0, "behind": 3, "uncommitted": 0 }
+    ],
+    "uncommitted": 1, "age_days": 2, "stale": false, "problems": [],
+    "transitions": ["2026-11-27T09:00:00Z idle -> feature.design", "2026-11-28T09:00:00Z feature.design -> feature.plan"] },
+  { "id": "old-one", "state": "incomplete", "flow": "unknown", "phase": "unknown", "feature": null,
+    "repos": [ { "name": "api", "branch": "task/old-one", "ahead": null, "behind": null, "uncommitted": 0 } ],
+    "uncommitted": 0, "age_days": null, "stale": false,
+    "problems": ["cursor at /w/old-one/.vibe/run/flow/state.json is malformed: expected value"], "transitions": [] }
+] }

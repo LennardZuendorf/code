@@ -156,7 +156,7 @@ fn sync_lock_busy_exits_1() {
         "{}",
         out.text()
     );
-    assert!(out.text().contains("run vibe config doctor; remove its lock file only after independently verifying the holder stopped"), "{}", out.text());
+    assert!(out.text().contains("run vibe doctor; remove its lock file only after independently verifying the holder stopped"), "{}", out.text());
     assert!(!home.path(".claude/CLAUDE.md").exists());
 }
 

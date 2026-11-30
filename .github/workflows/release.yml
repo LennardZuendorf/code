@@ -1,0 +1,244 @@
+name: release
+
+# One train: a `v<semver>` tag builds the four targets and publishes
+# `vibe-<ver>-<triple>.tar.gz` plus `SHA256SUMS` on GitHub Releases. The asset contract is
+# documented in install.sh; every packaging step lives in scripts/package-release.sh so it
+# can be run (and is tested, tests/release-package.sh) locally.
+#
+# Hand-written matrix, not cargo-dist: its defaults (.tar.xz, per-asset sha256.sum) contradict
+# the contract install.sh consumes.
+#
+#   tag push v*                      -> build, package, merge, publish the release
+#   workflow_dispatch dry_run=true   -> build, package, merge, list; publishes nothing (default)
+#   workflow_dispatch dry_run=false  -> publishes, but only for a `tag` that already exists
+#                                       (gh release create --verify-tag never creates a tag)
+#
+# A tag is v<Cargo workspace version>[-<prerelease>]; the script refuses any other tag. Tags
+# with a prerelease suffix (v0.4.0-rc) are published as GitHub prereleases.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and package only; publish nothing
+        type: boolean
+        default: true
+      tag:
+        description: Existing tag to build (e.g. v0.4.0-rc). Empty builds the selected ref as v<Cargo version>.
+        type: string
+        required: false
+        default: ''
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+
+      - name: Validate the tag against Cargo.toml
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -eu
+          # The publish gate lives in the script so it is tested (tests/release-package.sh):
+          # only a tag push, or a dispatch with dry_run exactly false and an existing tag input.
+          out=$(sh scripts/package-release.sh --plan "$EVENT" "$REF_NAME" "$INPUT_DRY_RUN" "$INPUT_TAG")
+          printf '%s\n' "$out" | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    name: build (${{ matrix.triple }})
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # macOS: both Apple targets build on the arm64 runner. x86_64-apple-darwin is a plain
+          # rustc cross build (Apple's clang handles both architectures), no cross tooling.
+          - triple: aarch64-apple-darwin
+            runner: macos-latest
+          - triple: x86_64-apple-darwin
+            runner: macos-latest
+          # Linux: musl is built natively on a runner of the same architecture with the distro's
+          # musl-tools, so no `cross`/Docker is needed. ubuntu-24.04-arm is GitHub's free arm64
+          # runner for public repositories.
+          - triple: x86_64-unknown-linux-musl
+            runner: ubuntu-latest
+          - triple: aarch64-unknown-linux-musl
+            runner: ubuntu-24.04-arm
+    env:
+      TRIPLE: ${{ matrix.triple }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      # crates/vibe/build.rs reads ../.. to embed the skills, so this must be a full checkout,
+      # never a packaged crate.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+
+      - name: Toolchain (pinned by rust-toolchain.toml)
+        run: |
+          rustup toolchain install
+          rustup target add "$TRIPLE"
+
+      - name: musl-tools
+        if: contains(matrix.triple, 'linux-musl')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
+      - name: Build
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
+        run: cargo build --release --locked -p vibe --target "$TRIPLE"
+
+      - name: Package
+        run: sh scripts/package-release.sh "$VERSION" "$TRIPLE" "target/$TRIPLE/release/vibe" dist
+
+      # Smoke: run the packaged binary on the runner that built it. x86_64-apple-darwin is
+      # built on an arm64 runner, so it runs under Rosetta when the runner has it.
+      - name: Smoke (packaged binary runs)
+        run: |
+          set -eu
+          mkdir smoke
+          tar -xzf "dist/vibe-$VERSION-$TRIPLE.tar.gz" -C smoke
+          run=
+          if [ "$TRIPLE" = x86_64-apple-darwin ]; then
+            if arch -x86_64 /usr/bin/true 2>/dev/null; then run='arch -x86_64'
+            else echo "::warning::no Rosetta on this runner; $TRIPLE is packaged but not executed"; exit 0; fi
+          fi
+          out=$($run ./smoke/vibe --version)
+          echo "$out"
+          case $out in "vibe ${VERSION%%-*}") ;; *) echo "unexpected version output: $out" >&2; exit 1 ;; esac
+          file smoke/vibe || true
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.triple }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  assemble:
+    name: SHA256SUMS + contract check
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+
+      - name: Download the per-target artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Merge SHA256SUMS
+        run: sh scripts/package-release.sh --merge "$VERSION" dist
+
+      - name: Listing
+        run: |
+          ls -l dist
+          echo '--- SHA256SUMS'
+          cat dist/SHA256SUMS
+
+      # The consumer end of the contract: the real bootstrapper installs from the assembled
+      # directory (a file:// mirror) on this runner, with checksum verification.
+      - name: install.sh consumes the assets
+        run: |
+          set -eu
+          export HOME="$RUNNER_TEMP/home" TMPDIR="$RUNNER_TEMP"
+          mkdir -p "$HOME"
+          VIBE_RELEASE_BASE="file://$PWD/dist" sh install.sh --version "$VERSION" --bin-dir "$HOME/bin"
+          "$HOME/bin/vibe" --version
+
+      - name: Upload SHA256SUMS
+        uses: actions/upload-artifact@v4
+        with:
+          name: sha256sums
+          path: dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: publish release
+    needs: [plan, assemble]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+
+      - name: Download the per-target artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      # Re-verify and re-merge here so the published SHA256SUMS is always derived from the
+      # exact tarballs that are uploaded.
+      - name: Merge SHA256SUMS
+        run: sh scripts/package-release.sh --merge "$VERSION" dist
+
+      # Created as a draft and published last, so `releases/latest` never serves a release
+      # that is still missing assets. --verify-tag refuses to create a tag that does not exist.
+      - name: Create or update the release
+        run: |
+          set -eu
+          set -- dist/vibe-*.tar.gz dist/SHA256SUMS
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" --clobber "$@"
+          else
+            gh release create "$TAG" --verify-tag --draft --title "$TAG" --generate-notes "$@"
+          fi
+          gh release edit "$TAG" --draft=false --prerelease="$PRERELEASE"
+          gh release view "$TAG" --json tagName,isPrerelease,assets --jq '.tagName, .isPrerelease, (.assets[].name)'

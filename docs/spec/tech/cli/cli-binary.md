@@ -3,23 +3,24 @@ type: tech
 applies:
   - "crates/vibe/**"
   - "vibe/**"
-updated: 2026-11-12
+updated: 2026-11-29
 ---
 
 # The vibe binary
 
-`crates/vibe`, bin `vibe`, embeds the shared `vibe-spec` library. This sole
-approved tool-crate dependency does not permit other peer imports or spec
-vocabulary in `vibe-core`.
+`crates/vibe`, bin `vibe`, embeds the shared `vibe-spec` and `vibe-flow` libraries.
+These are the only tool-crate edges, enforced by the workspace graph test (`check_graph` allows exactly them; [D54](../../decisions/d54-task-workspaces-and-the-full-vibe-cli.md)), and
+concern vocabulary stays out of `vibe-core`. This is the direction of
+[D52](../../decisions/d52-one-product-four-concerns.md); `vibe-instruct` joins when it exists.
 
 ## Implemented source surface
 
-`vibe config` exposes exactly seven operations: `init`, `import-mcp`, `status`,
-`sync`, `install`, `uninstall`, `doctor`. Their flags and handlers are preserved;
-see [Global store and projection](cli-store.md). Top-level commands are
-`config`, `hook`, `spec` and generated `help`. Bare `vibe config` shows usage
-and exits 2 without effects. Old `store`, `sync`, `install`, `uninstall` and
-`doctor` commands are removed without aliases; they exit 2 before effects.
+`vibe config` exposes four store operations: `init`, `import-mcp`, `status`, `sync`;
+see [Global store and projection](cli-store.md). Top-level commands are `config`,
+`install`, `uninstall`, `doctor`, `hook`, `spec`, `flow`, `task` and generated `help`.
+The installer release keeps `install`, `uninstall` and `doctor` at the top level
+(D48 amended); `config install|uninstall|doctor`, `store` and bare `sync` do not
+exist and exit 2 before effects. Bare `vibe config` shows usage and exits 2 without effects.
 `config store` and `config hook` do not exist.
 
 Embedded `vibe spec`
@@ -27,15 +28,30 @@ needs no peer or Node; `VIBE_SPEC_BIN` is deprecated and ignored. Raw spec argum
 `vibe-spec` remains available for installed skills/hooks. Central source delivery
 does not change release/installer distribution.
 
-The front door owns SessionStart projection only, one entry per harness merged
-by `vibe config install` (D48). It registers no plugin hook. Spec, flow and instruct
+`vibe install` wires six hosts (claude, codex, droid, opencode, hermes, omp) at global
+or local scope, and the hooks run through `vibe hook <event> --host <id>`
+([installer](../../areas/installer.md), D48 amended). Spec, flow and instruct
 retain their own hook ownership (D25).
 
-## Planned C1–C6 surface
+## Known guard gaps
 
-C1–C6 remain NOT STARTED. Approved spec-projects-mcp is a spec-only C1/F22
-carve-out; it does not deliver general dispatch, Spaces or worktree lifecycle.
-See [Projects and MCP](../spec/spec-projects-mcp.md),
-[worktree lifecycle](cli-worktree.md) and [global spec space](cli-space.md).
-Independent tool installation/release trains remain; making the installer
-default to central `vibe` remains release/install work.
+`vibe doctor` names these; none is faked away.
+
+- Shell writes are warn-only; the guard blocks edit tools.
+- Codex and Droid patch-tool coverage rests on an unverified payload field and fails open.
+- Codex hooks need one-time trust in `/hooks`.
+- OpenCode has no Stop that can force a continue.
+- Hermes Stop (`pre_verify`) fires only after edits, and the hook cwd may differ.
+- Hermes and OpenCode show guard warnings only through the relay.
+
+## Task workspaces and the planned surface
+
+`vibe task start|list|status|remove|archive` and `vibe flow ...` (a raw
+passthrough to `vibe_flow::cli::run`, beside `vibe spec ...`) are implemented:
+see [task workspaces](cli-worktree.md) (C2, C3, C6; D54). C1 general dispatch,
+C4 and C5 remain NOT STARTED. Approved spec-projects-mcp is a spec-only C1/F22
+carve-out. See [Projects and MCP](../spec/spec-projects-mcp.md) and
+[global spec space](cli-space.md).
+Independent tool installation and release trains are current behavior that
+[D52](../../decisions/d52-one-product-four-concerns.md) retires; moving the
+installer to the central `vibe` is release/install work.

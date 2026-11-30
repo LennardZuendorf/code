@@ -1,0 +1,4 @@
+{ "v": 1, "extra": true, "workspaces": [
+  { "id": "a", "state": "ready", "flow": "idle", "phase": "idle", "feature": null, "repos": [], "uncommitted": 0,
+    "age_days": 0, "stale": false, "problems": [], "transitions": [], "future": 1 }
+] }

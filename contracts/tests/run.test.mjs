@@ -60,6 +60,12 @@ check('a dropped store-state required field fails', (d) => edit(d, STORE, (s) =>
 check('a store def without v const fails', (d) => edit(d, STORE, (s) => { s.$defs.sync.properties.v.const = 2; return s; }), 1, /sync must require "v"/);
 check('too few invalid mcp goldens fails the floor', (d) => unlinkSync(join(d, `${SFX}/mcp/invalid/servers-array.json`)), 1, /vibe-store mcp: 1 invalid golden\(s\) \(floor 2\)/);
 check('an empty store_hash golden fails when the pattern is strict', (d) => edit(d, STORE, (s) => { s.$defs.state.properties.store_hash.pattern = '^[0-9a-f]{16}$'; return s; }), 1, /state\/valid\/empty-store-hash\.json/);
+const TASK = 'task-status.schema.json';
+const TFX = 'fixtures/task-status';
+check('a dropped task-status row field fails', (d) => edit(d, TASK, (s) => { s.$defs.workspace.required = s.$defs.workspace.required.filter((k) => k !== 'problems'); return s; }), 1, /workspace requires/);
+check('a task-status def without v const fails', (d) => edit(d, TASK, (s) => { s.$defs.status.properties.v.const = 2; return s; }), 1, /status must require "v"/);
+check('an invalid task-status golden that validates fails', (d) => writeFileSync(join(d, `${TFX}/status/invalid/v2.json`), readFileSync(join(d, `${TFX}/status/valid/full.json`))), 1, /status\/invalid\/v2\.json: validates, but must fail/);
+check('too few invalid task-status goldens fails the floor', (d) => { for (const f of ['v2', 'workspaces-not-array', 'missing-transitions', 'unknown-state']) unlinkSync(join(d, `${TFX}/status/invalid/${f}.json`)); }, 1, /task-status status: 1 invalid golden\(s\) \(floor 2\)/);
 
 console.log(`\n=== results: ${passed} passed, ${failed} failed ===`);
 process.exit(failed === 0 ? 0 : 1);

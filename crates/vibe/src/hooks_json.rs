@@ -10,7 +10,7 @@ const MATCHER: &str = "startup|resume|clear";
 
 /// The characters a double-quoted shell word cannot hold literally. A backslash is an
 /// ordinary path separator on Windows, so it is rejected elsewhere only.
-fn unquotable(c: char) -> bool {
+pub(crate) fn unquotable(c: char) -> bool {
     matches!(c, '"' | '$' | '`' | '\n' | '\r') || (c == '\\' && !cfg!(windows))
 }
 

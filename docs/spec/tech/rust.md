@@ -13,7 +13,7 @@ updated: 2026-11-04
 
 Branch doc for the Rust implementation: workspace layout, the port from the
 Node engine and bash scripts, the hook shim, the TUI, and distribution.
-**Current source:** the workspace contains `vibe`, `vibe-core`, `vibe-spec`, `vibe-parity` and `vibe-flow`. The Rust spec baseline, flow F5/F6 and C0 store/projection front door are implemented. The later C1–C6 CLI modules remain pending. JS still composes injection; migration shell shims remain. Flow transition enforcement, ledger, Rust orders/payloads, instruct, signals and TUI remain pending. Source completion does not establish release or installed runtime behavior.
+**Current source:** the workspace contains `vibe`, `vibe-core`, `vibe-spec`, `vibe-parity` and `vibe-flow`. The Rust spec baseline, flow F5/F6 and C0 store/projection front door plus task workspaces (C2, C3, C6; D54) are implemented. C1, C4 and C5 remain pending. JS still composes injection; migration shell shims remain. Flow transition enforcement, ledger, Rust orders/payloads, instruct, signals and TUI remain pending. Source completion does not establish release or installed runtime behavior.
 
 ## Notes
 

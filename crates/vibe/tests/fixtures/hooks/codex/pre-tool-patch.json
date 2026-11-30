@@ -1,0 +1,9 @@
+{
+  "hook_event_name": "PreToolUse",
+  "session_id": "codex-1",
+  "cwd": "/work/proj",
+  "tool_name": "apply_patch",
+  "tool_input": {
+    "command": "*** Begin Patch\n*** Update File: docs/spec/lessons.md\n@@\n-a\n+b\n*** End Patch"
+  }
+}

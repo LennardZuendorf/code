@@ -3,12 +3,12 @@ type: hub
 scope: design
 design_format: google-labs-code/design.md-inspired
 children: [concepts/design-principles.md, concepts/interaction-conventions.md, concepts/information-hierarchy.md, parts/flow/concepts/tui-conventions.md, parts/spec/concepts/spec-document-ergonomics.md]
-updated: 2026-10-19
+updated: 2026-11-29
 ---
 
 # vibe — Design
 
-Cross-cutting design language for the personal coding-agent toolkit. This is not a visual product; design here means interaction shape, information hierarchy, agent-facing tone, and the ergonomics of moving through work across three independent tools.
+Cross-cutting design language for the personal coding-agent toolkit. This is not a visual product; design here means interaction shape, information hierarchy, agent-facing tone, and the ergonomics of moving through work across one product's four concerns.
 
 For UI-heavy projects, `docs/spec/design.md` should follow or reference the
 google-labs-code [`DESIGN.md`](https://github.com/google-labs-code/design.md)

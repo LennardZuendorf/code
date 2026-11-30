@@ -3,7 +3,7 @@ use vibe_core::markers::{self, Style};
 
 use super::{Ctx, shared};
 use crate::paths::Harness;
-use crate::plan::{Note, PlanItem, Projection, block_item, guard_target};
+use crate::plan::{Note, Projection, block_item, guard_target};
 use crate::translate::toml::{codex_tables, scan_mcp_tables};
 use crate::translate::{Translated, codex as translate_codex};
 
@@ -145,10 +145,6 @@ pub fn plan_uninstall(ctx: &Ctx, h: Harness) -> Projection {
         p.merge(shared::drop_empty_created(ctx, removal, text_is_empty));
     }
     p.merge(shared::hook_uninstall(ctx, h, &dir.join("hooks.json")));
-    debug_assert!(
-        p.items
-            .iter()
-            .all(|i| !matches!(i, PlanItem::ClaudeCli { .. }))
-    );
+    p.merge(super::plugin::plan_uninstall(ctx, h));
     p
 }

@@ -16,7 +16,11 @@ use crate::paths::FlowPaths;
 
 /// The doctrine block for the installed skill, without its trailing newline.
 pub fn doctrine_text(paths: &FlowPaths) -> String {
-    let Ok(text) = std::fs::read_to_string(paths.skill_path()) else {
+    let Some(text) = paths
+        .read_data("SKILL.md")
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+    else {
         return String::new();
     };
     match extract(&text, "vibe:doctrine") {

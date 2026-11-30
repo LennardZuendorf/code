@@ -1,30 +1,29 @@
 ---
 type: concept
-updated: 2026-10-19
+updated: 2026-11-29
 ---
 
 # Architecture Overview
 
 ```mermaid
 flowchart TD
-  CC["Claude Code hooks"] --> SHIM["bin/hook.sh"]
-  OC["OpenCode shim"] --> SHIM
-  SHIM --> SP["vibe-spec"]
-  SHIM --> FL["vibe-flow"]
-  SHIM --> IN["vibe-instruct"]
-  SP --> CORE["vibe-core"]
-  FL --> CORE
-  IN --> CORE
-  CLI["vibe (v0.5)"] --> CORE
-  CLI -.exec.-> SP
-  CLI -.exec.-> FL
-  CLI -.exec.-> IN
-  FL --> RUN[".vibe/run/ — cursor, ledger, inject payload"]
-  IN -.reads.-> RUN
-  IN -.reads.-> PROV[".vibe/providers/*.json"]
-  SP --> DOCS["docs/spec/ (legacy root still resolves)"]
-  SP --> MD["AGENTS.md managed blocks"]
-  FL --> MD
-  IN -->|recomposes| MD
-  CLI -.reads.-> GLOB["~/.config/vibe/ — registry, global lessons, global blocks"]
+  HOST["Agent hosts: Claude Code, Codex, OpenCode, Droid"] -->|files, verbs, hooks| AD["Host adapters"]
+  AD --> CLI["vibe CLI"]
+  CLI --> MEM["Memory"]
+  CLI --> FLOW["Flow"]
+  CLI --> STEER["Steering"]
+  CLI --> TASK["Tasks"]
+  CORE["Neutral core"] --- MEM
+  CORE --- FLOW
+  CORE --- STEER
+  CORE --- TASK
+  FLOW -->|spawns only independent checks| CHK["Verification and review processes"]
+  MEM --> SPEC["Spec root, feature artifacts, lessons"]
+  STEER --> OUT["Projected configuration and instructions"]
+  TASK --> WT["One worktree per repo"]
+  FLOW --> RUN["Runtime state: local, disposable"]
+  STEER -.reads.-> SPEC
+  STEER -.reads.-> RUN
 ```
+
+The host's session is the orchestrator and sits outside this graph: it calls the CLI and reads what the CLI projects. Flow is the only concern that writes workflow state. Steering reads Memory and Flow state and writes only projected files.

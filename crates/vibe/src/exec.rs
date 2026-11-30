@@ -9,8 +9,8 @@ use vibe_core::fs::{Write, commit, restore};
 use vibe_core::lock::{Acquired, Lock, STALE, refresh_path, verify_path};
 
 use crate::links;
-use crate::paths::Paths;
-use crate::plan::{CliOp, Note, OwnedEdit, PlanItem, Projection, Stamp};
+use crate::paths::{Harness, Paths};
+use crate::plan::{CliOp, Note, OnFailure, OwnedEdit, PlanItem, Projection, Stamp};
 use crate::state::{self, State};
 
 /// What a run did, as output lines.
@@ -124,50 +124,115 @@ fn first_line(bytes: &[u8]) -> String {
         .to_string()
 }
 
-/// What one `claude` call came to.
+/// What one host CLI call came to.
 enum CliResult {
     Done,
-    /// The `claude` executable does not exist.
+    /// The executable does not exist.
     Missing,
+    /// The directory the call runs in does not exist (a project whose repository is gone).
+    NoDir(PathBuf),
 }
 
-fn run_cli(paths: &Paths, claude_bin: &str, op: &CliOp) -> Result<CliResult, String> {
-    let mut cmd = Command::new(claude_bin);
+/// A failed call: the full line for the output, and the CLI's own words.
+struct CliFail {
+    line: String,
+    why: String,
+}
+
+/// The first non-empty line of the call's stderr, else of its stdout, else its status.
+fn why(out: &std::process::Output) -> String {
+    let mut why = first_line(&out.stderr);
+    if why.is_empty() {
+        why = first_line(&out.stdout);
+    }
+    if why.is_empty() {
+        why = out.status.to_string();
+    }
+    why
+}
+
+fn run_cli(paths: &Paths, claude_bin: &str, op: &CliOp) -> Result<CliResult, CliFail> {
+    if let CliOp::PluginCli { cwd: Some(dir), .. } = op
+        && let Err(e) = fs::metadata(dir)
+        && matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+    {
+        // Only a directory that is not there: an unreadable one fails the call and keeps
+        // the record.
+        return Ok(CliResult::NoDir(dir.clone()));
+    }
+    let program = match op {
+        CliOp::PluginCli { host, .. } if *host != Harness::Claude => host.id(),
+        _ => claude_bin,
+    };
+    let mut cmd = Command::new(program);
     cmd.env("HOME", &paths.home);
     #[cfg(windows)]
     cmd.env("USERPROFILE", &paths.home);
+    if let CliOp::PluginCli { host, cwd, .. } = op {
+        if *host == Harness::Codex && paths.codex_dir != paths.home.join(".codex") {
+            cmd.env("CODEX_HOME", &paths.codex_dir);
+        }
+        if let Some(dir) = cwd {
+            cmd.current_dir(dir);
+        }
+    }
     match &paths.claude_config_env {
         Some(dir) => cmd.env("CLAUDE_CONFIG_DIR", dir),
         None => cmd.env_remove("CLAUDE_CONFIG_DIR"),
     };
-    let name = match op {
+    let label = match op {
         CliOp::Add { name, json } => {
             cmd.args(["mcp", "add-json", "--scope", "user", name, json]);
-            name
+            format!("claude mcp add {name}")
         }
         CliOp::Remove { name } => {
             cmd.args(["mcp", "remove", "--scope", "user", name]);
-            name
+            format!("claude mcp remove {name}")
         }
-    };
-    let verb = if matches!(op, CliOp::Add { .. }) {
-        "add"
-    } else {
-        "remove"
+        CliOp::PluginCli { host, args, .. } => {
+            cmd.arg("plugin").args(args);
+            format!("{} plugin {}", host.id(), args.join(" "))
+        }
     };
     let out = match cmd.stdin(Stdio::null()).output() {
         Ok(o) => o,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(CliResult::Missing),
-        Err(e) => return Err(format!("claude mcp {verb} {name}: {e}")),
+        Err(e) => {
+            return Err(CliFail {
+                line: format!("{label}: {e}"),
+                why: e.to_string(),
+            });
+        }
     };
     if out.status.success() {
         return Ok(CliResult::Done);
     }
-    let mut why = first_line(&out.stderr);
-    if why.is_empty() {
-        why = out.status.to_string();
-    }
-    Err(format!("claude mcp {verb} {name}: {why}"))
+    let why = why(&out);
+    Err(CliFail {
+        line: format!("{label}: {why}"),
+        why,
+    })
+}
+
+/// True when the CLI's own words say the plugin or marketplace is not there: the word
+/// `plugin` or `marketplace`, or a plugin id (`name@marketplace`, as OMP words it), comes
+/// before a "not found" or "not installed" phrase. Anything
+/// else (`node: command not found`, `settings file not found`) leaves the record in place.
+fn says_absent(why: &str) -> bool {
+    let text = why.to_lowercase();
+    let subject = |end: usize| {
+        let head = &text[..end];
+        head.contains("plugin") || head.contains("marketplace") || head.contains('@')
+    };
+    [
+        "not found",
+        "not installed",
+        "not be installed",
+        "not configured",
+    ]
+    .iter()
+    .filter_map(|phrase| text.find(phrase))
+    .any(subject)
 }
 
 /// Applies a plan: all file writes in one commit, then removals, then links, then `claude`
@@ -234,10 +299,41 @@ pub fn apply(
     }
 
     let mut missing_noted = false;
+    let mut broken: BTreeSet<Harness> = BTreeSet::new();
+    let mut gone: BTreeSet<Harness> = BTreeSet::new();
+    let mut dead_dirs: BTreeSet<PathBuf> = BTreeSet::new();
     for (i, item) in proj.items.iter().enumerate() {
         let PlanItem::ClaudeCli { op } = item else {
             continue;
         };
+        let plugin = match op {
+            CliOp::PluginCli {
+                host, on_failure, ..
+            } => Some((*host, *on_failure)),
+            _ => None,
+        };
+        // A plugin call is a chain: once one fails, the rest for that host would fail for the
+        // same reason. A host whose CLI is missing at an uninstall has nothing left to run.
+        if let Some((host, _)) = plugin {
+            if broken.contains(&host) {
+                continue;
+            }
+            if gone.contains(&host) {
+                ok.insert(i);
+                continue;
+            }
+        }
+        // A project whose repository is gone: its remaining calls have nowhere to run.
+        if let CliOp::PluginCli {
+            cwd: Some(dir),
+            on_failure: OnFailure::GoneIfAbsent,
+            ..
+        } = op
+            && dead_dirs.contains(dir)
+        {
+            ok.insert(i);
+            continue;
+        }
         if let Err(e) = verify_path(&lock) {
             out.failed.push(e);
             return (out, state);
@@ -248,16 +344,79 @@ pub fn apply(
                 ok.insert(i);
                 out.applied.push(item.describe());
             }
-            Ok(CliResult::Missing) => {
-                if !missing_noted {
+            Ok(CliResult::NoDir(dir)) => match plugin {
+                Some((host, OnFailure::GoneIfAbsent)) => {
+                    // Only this project's record goes; the other records and the shared
+                    // marketplace are still removed.
+                    ok.insert(i);
+                    if dead_dirs.insert(dir.clone()) {
+                        out.notes.push(Note::Info(format!(
+                            "{}: project {} no longer exists; project-scope plugin record dropped",
+                            host.id(),
+                            dir.display()
+                        )));
+                    }
+                }
+                Some((_, OnFailure::Continue)) => {
+                    ok.insert(i);
+                    out.notes.push(Note::Info(format!(
+                        "project {} no longer exists \u{2014} continuing",
+                        dir.display()
+                    )));
+                }
+                Some((host, OnFailure::Fail)) => {
+                    broken.insert(host);
+                    out.failed.push(format!(
+                        "{}: project {} no longer exists \u{2014} plugin not changed",
+                        host.id(),
+                        dir.display()
+                    ));
+                }
+                None => {}
+            },
+            Ok(CliResult::Missing) => match plugin {
+                Some((host, OnFailure::GoneIfAbsent)) => {
+                    gone.insert(host);
+                    ok.insert(i);
+                    out.notes.push(Note::Info(format!(
+                        "{}: CLI not found: plugin record dropped, remove manually if still present",
+                        host.id()
+                    )));
+                }
+                Some((host, _)) => {
+                    broken.insert(host);
+                    out.failed.push(format!(
+                        "{id}: `{id}` CLI not found on PATH \u{2014} plugin not changed",
+                        id = host.id()
+                    ));
+                }
+                None if !missing_noted => {
                     missing_noted = true;
                     out.cli_missing = true;
                     out.notes.push(Note::Skipped(
                         "claude: CLI not found \u{2014} MCP not projected".to_string(),
                     ));
                 }
-            }
-            Err(line) => out.failed.push(line),
+                None => {}
+            },
+            Err(CliFail { line, why }) => match plugin {
+                Some((_, OnFailure::Continue)) => {
+                    // An upgrade removes what the old install left; it may be gone already.
+                    ok.insert(i);
+                    out.notes
+                        .push(Note::Info(format!("{line} \u{2014} continuing")));
+                }
+                Some((_, OnFailure::GoneIfAbsent)) if says_absent(&why) => {
+                    ok.insert(i);
+                    out.notes
+                        .push(Note::Info(format!("{line} \u{2014} already gone")));
+                }
+                Some((host, _)) => {
+                    broken.insert(host);
+                    out.failed.push(line);
+                }
+                None => out.failed.push(line),
+            },
         }
     }
 
@@ -299,7 +458,9 @@ pub fn record_stamp(paths: &Paths, state: State, stamp: Stamp, out: &mut Outcome
     new
 }
 
-fn save(paths: &Paths, new: &State, out: &mut Outcome) -> bool {
+/// Writes `new` to `state.json` under the lock the caller holds. False when it failed (the
+/// reason is in `out.failed`).
+pub fn save(paths: &Paths, new: &State, out: &mut Outcome) -> bool {
     if let Err(e) =
         verify_path(&paths.lock_file()).and_then(|()| paths.guard_parent(&paths.state_file()))
     {
@@ -476,4 +637,33 @@ fn created_dirs(proj: &Projection, i: usize) -> Vec<PathBuf> {
             _ => None,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::says_absent;
+
+    #[test]
+    fn absent_means_the_plugin_or_marketplace_is_not_there() {
+        // The real answers of claude, codex, droid and omp.
+        for why in [
+            "✘ Failed to uninstall plugin \"vibe@vibe\": Plugin \"vibe@vibe\" not found in installed plugins",
+            "✘ Failed to remove marketplace: Marketplace 'nosuch' not found",
+            "Error: marketplace `nosuch` is not configured or installed",
+            "Error: Failed to uninstall plugin \"vibe@d1\". It may not be installed.",
+            "Error: Marketplace \"nosuch\" not found",
+            "\u{2718} vibe@vibe is not installed",
+            "\u{2718} Failed to uninstall vibe@vibe: Error: Plugin \"vibe@vibe\" is not installed in project scope",
+        ] {
+            assert!(says_absent(why), "{why}");
+        }
+        for why in [
+            "node: command not found",
+            "settings file not found",
+            "boom",
+            "permission denied",
+        ] {
+            assert!(!says_absent(why), "{why}");
+        }
+    }
 }

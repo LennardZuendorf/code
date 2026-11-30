@@ -787,6 +787,7 @@ dependencies = [
  "clap",
  "serde_json",
  "vibe-core",
+ "vibe-flow",
  "vibe-spec",
 ]
 
