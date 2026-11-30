@@ -1603,6 +1603,28 @@ test('Task 3.2 actor: `vibe policy decide --actor root` passes the actor; a bad 
   }
 });
 
+test('receipt nit 1: `--actor` is read wherever it sits among decide operands, as the Rust CLI does', () => {
+  const sb = makePolicySandbox({ version: 1, rules: [ACTOR_RULE()] });
+  try {
+    const trailing = runDecide(sb.vibeDir, ['src/a.js', 'feature.impl', '--actor', 'root']);
+    assertEqual(trailing.stdout, 'warn:root writes in feature.impl\n');
+    const between = runDecide(sb.vibeDir, ['src/a.js', '--actor=root', 'feature.impl']);
+    assertEqual(between.stdout, 'warn:root writes in feature.impl\n');
+    const afterDelegate = runDecide(sb.vibeDir, ['src/a.js', 'feature.impl', '--actor', 'delegate']);
+    assertEqual(afterDelegate.stdout, 'allow\n');
+    const noValue = runDecide(sb.vibeDir, ['src/a.js', 'feature.impl', '--actor']);
+    assertEqual(noValue.code, 1);
+    assertEqual(noValue.stdout, '');
+    const bad = runDecide(sb.vibeDir, ['src/a.js', 'feature.impl', '--actor', 'robot']);
+    assertEqual(bad.code, 1);
+    assertEqual(bad.stdout, '');
+    const afterTerminator = runDecide(sb.vibeDir, ['--', 'src/a.js', 'feature.impl']);
+    assertEqual(afterTerminator.stdout, 'allow\n');
+  } finally {
+    sb.cleanup();
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Task 3.3 — the shipped `root-write` arm on `src-tests` (D4, Decision 1/2).
 // ---------------------------------------------------------------------------

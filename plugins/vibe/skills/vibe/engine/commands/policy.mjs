@@ -113,23 +113,29 @@ export const DECIDE_REFUSED = 2;
 const ACTOR_FLAG = '--actor';
 const ACTOR_VALUES = new Set(['root', 'delegate']);
 
-// A leading `--actor <root|delegate>` / `--actor=<...>` on decide's operands.
-// An unknown value is a usage error: silently dropping it would answer as if no
-// caller were named, and a typo would then read as "delegate: allow".
+// `--actor <root|delegate>` / `--actor=<...>` anywhere among decide's operands
+// (the Rust CLI's clap parser reads the flag wherever it sits); `--` ends the
+// flags. An unknown or missing value is a usage error: silently dropping it would
+// answer as if no caller were named, and a typo would then read as "delegate:
+// allow".
 function parseActor(args) {
-  const rest = [...args];
+  const rest = [];
   let actor;
-  while (rest.length > 0) {
-    const head = rest[0];
-    let value;
-    if (head === ACTOR_FLAG) {
-      rest.shift();
-      value = rest.shift();
-    } else if (typeof head === 'string' && head.startsWith(`${ACTOR_FLAG}=`)) {
-      rest.shift();
-      value = head.slice(ACTOR_FLAG.length + 1);
-    } else {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === '--') {
+      rest.push(...args.slice(i + 1));
       break;
+    }
+    let value;
+    if (arg === ACTOR_FLAG) {
+      i += 1;
+      value = args[i];
+    } else if (typeof arg === 'string' && arg.startsWith(`${ACTOR_FLAG}=`)) {
+      value = arg.slice(ACTOR_FLAG.length + 1);
+    } else {
+      rest.push(arg);
+      continue;
     }
     if (!ACTOR_VALUES.has(value)) return { rest, bad: true };
     actor = value;
