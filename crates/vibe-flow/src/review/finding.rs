@@ -154,7 +154,7 @@ pub enum Rejection {
     Invalid(String),
 }
 
-fn id_ok(id: &str) -> bool {
+pub(crate) fn id_ok(id: &str) -> bool {
     !id.is_empty()
         && id
             .bytes()

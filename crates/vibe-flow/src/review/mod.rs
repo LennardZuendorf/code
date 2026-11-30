@@ -7,6 +7,7 @@
 pub mod finding;
 pub mod gate;
 pub mod settings;
+pub mod store;
 
 /// Exit status: the review is current, complete and clean.
 pub const EXIT_CLEAN: u8 = 0;

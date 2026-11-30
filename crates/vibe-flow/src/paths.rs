@@ -287,6 +287,11 @@ impl FlowPaths {
         self.run_dir().join("evidence")
     }
 
+    /// `.vibe/run/flow/reviews`, the review run store.
+    pub fn reviews_dir(&self) -> PathBuf {
+        self.run_dir().join("reviews")
+    }
+
     fn run_dir(&self) -> PathBuf {
         self.root.join(".vibe").join("run").join("flow")
     }

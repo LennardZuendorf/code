@@ -2,7 +2,12 @@
 //! vibe-review tests, one section per plan unit. Each guard is proven by a test
 //! that plants the defect it exists to catch.
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::PathBuf,
+    time::{Duration, Instant, SystemTime},
+};
+use vibe_flow::paths::{Env as FlowEnv, FlowPaths};
 use vibe_flow::review::finding::{
     Category, Finding, FindingVerdict, Rejection, Severity, StageId, assign_id, parse_finding,
 };
@@ -11,6 +16,7 @@ use vibe_flow::review::gate::{
     exit_status,
 };
 use vibe_flow::review::settings::{Settings, branch_point, load, read_repo_review};
+use vibe_flow::review::store::{MAX_WAIT, NewRun, PriorState, RunState, Store, clamp_wait};
 use vibe_flow::review::{EXIT_BLOCKING, EXIT_CLEAN, EXIT_INCOMPLETE, EXIT_USAGE};
 
 fn repo() -> PathBuf {
@@ -716,4 +722,380 @@ fn settings_an_unknown_base_or_a_broken_repo_file_is_reported_not_trusted() {
     let loaded = load(&store_env(&empty), &root, "main").unwrap();
     assert_eq!(loaded.settings, Settings::defaults());
     assert_eq!(loaded.ignored.len(), 1, "{:?}", loaded.ignored);
+}
+
+// ---- vibe-review/4: run store ----------------------------------------------
+
+struct NoEnv;
+
+impl FlowEnv for NoEnv {
+    fn get(&self, _key: &str) -> Option<String> {
+        None
+    }
+}
+
+fn flow_paths(label: &str) -> (PathBuf, FlowPaths) {
+    let root = sandbox::dir(label);
+    let paths = FlowPaths::resolve(Some(&root), None, &root, &NoEnv);
+    (root, paths)
+}
+
+fn digest(n: u64) -> String {
+    format!("git-object:{n:012x}{}", "0".repeat(28))
+}
+
+fn new_run<'a>(candidate: &'a str, feature: Option<&'a str>, explicit: bool) -> NewRun<'a> {
+    NewRun {
+        candidate,
+        base: "a1b2c3d",
+        host: "claude",
+        feature,
+        explicit,
+    }
+}
+
+fn pending_finding() -> Finding {
+    parse_finding(&answer(json!({})), StageId::S2).unwrap()
+}
+
+fn status_state(store: &Store, id: &str) -> String {
+    store.status(id).unwrap()["state"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn store_a_new_run_is_open_with_a_stable_id_and_a_lock() {
+    let (root, paths) = flow_paths("store-new");
+    let store = Store::new(&paths);
+    let d1 = digest(1);
+    let run = store.create_run(&new_run(&d1, Some("f"), false)).unwrap();
+    assert_eq!(run.id(), "rev-000000000001-1");
+    let dir = root.join(".vibe/run/flow/reviews").join(run.id());
+    assert!(dir.join("run.lock").is_file(), "the run holds its own lock");
+    assert_eq!(status_state(&store, run.id()), "running");
+    let st = store.status(run.id()).unwrap();
+    assert_eq!(st["candidate"]["digest"], json!(d1));
+    assert_eq!(st["host"], json!("claude"));
+    run.finish(RunState::Done, None, None, None).unwrap();
+
+    let again = store.create_run(&new_run(&d1, Some("f"), false)).unwrap();
+    assert_eq!(
+        again.id(),
+        "rev-000000000001-2",
+        "the sequence number grows per candidate"
+    );
+    let other = store
+        .create_run(&new_run(&digest(2), Some("f"), false))
+        .unwrap();
+    assert_eq!(other.id(), "rev-000000000002-1");
+}
+
+#[test]
+fn store_fetch_on_an_open_run_shows_stages_so_far_and_pending_findings() {
+    let (_root, paths) = flow_paths("store-fetch");
+    let store = Store::new(&paths);
+    let run = store
+        .create_run(&new_run(&digest(3), Some("f"), false))
+        .unwrap();
+    let stages = [Stage {
+        id: StageId::S1,
+        outcome: Outcome::Ran,
+    }];
+    let findings = [pending_finding()];
+    run.progress(&stages, &findings).unwrap();
+    let got = store.fetch(run.id(), Duration::ZERO).unwrap();
+    assert_eq!(got["state"], json!("running"));
+    assert_eq!(got["stages"].as_array().unwrap().len(), 1);
+    assert_eq!(got["counts"]["pending"], json!(1));
+    assert_eq!(got["counts"]["confirmed"], json!(0));
+    assert_eq!(got["findings"][0]["verdict"], json!("pending"));
+    assert_eq!(
+        got["verdict"],
+        Value::Null,
+        "no verdict before the run closes"
+    );
+}
+
+#[test]
+fn store_fetch_waits_a_bounded_time_and_returns_done_when_the_run_closes() {
+    let (_root, paths) = flow_paths("store-wait");
+    let store = Store::new(&paths);
+    let run = store
+        .create_run(&new_run(&digest(4), Some("f"), false))
+        .unwrap();
+    let id = run.id().to_string();
+
+    let begun = Instant::now();
+    let got = store
+        .fetch_polling(&id, Duration::from_millis(200), Duration::from_millis(10))
+        .unwrap();
+    assert_eq!(got["state"], json!("running"));
+    assert!(begun.elapsed() >= Duration::from_millis(200), "it waited");
+    assert!(
+        begun.elapsed() < Duration::from_secs(5),
+        "and no longer than asked"
+    );
+
+    let closer = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(150));
+        run.finish(
+            RunState::Done,
+            Some(Verdict::Passed),
+            None,
+            Some("report.md"),
+        )
+        .unwrap();
+    });
+    let begun = Instant::now();
+    let got = store
+        .fetch_polling(&id, Duration::from_secs(20), Duration::from_millis(10))
+        .unwrap();
+    closer.join().unwrap();
+    assert_eq!(got["state"], json!("done"));
+    assert_eq!(got["verdict"], json!("passed"));
+    assert_eq!(got["report"], json!("report.md"));
+    assert!(
+        begun.elapsed() < Duration::from_secs(10),
+        "it returned on close, not at the deadline"
+    );
+}
+
+#[test]
+fn store_the_wait_is_capped() {
+    assert_eq!(clamp_wait(Duration::from_secs(1)), Duration::from_secs(1));
+    assert_eq!(clamp_wait(Duration::from_secs(100_000)), MAX_WAIT);
+}
+
+#[test]
+fn store_an_unchanged_candidate_returns_the_existing_run_and_a_failed_run_does_not_count() {
+    let (_root, paths) = flow_paths("store-existing");
+    let store = Store::new(&paths);
+    let d = digest(5);
+    assert_eq!(store.existing_run(&d).unwrap(), None);
+    let run = store.create_run(&new_run(&d, Some("f"), false)).unwrap();
+    let id = run.id().to_string();
+    assert_eq!(
+        store.existing_run(&d).unwrap(),
+        Some(id.clone()),
+        "an open run is returned too"
+    );
+    run.finish(RunState::Done, Some(Verdict::Passed), None, None)
+        .unwrap();
+    assert_eq!(store.existing_run(&d).unwrap(), Some(id));
+    assert_eq!(
+        store.existing_run(&digest(6)).unwrap(),
+        None,
+        "another candidate has none"
+    );
+
+    let broken = store
+        .create_run(&new_run(&digest(7), Some("f"), false))
+        .unwrap();
+    broken
+        .finish(RunState::Failed, None, Some("host exited early"), None)
+        .unwrap();
+    assert_eq!(
+        store.existing_run(&digest(7)).unwrap(),
+        None,
+        "a failed run is retried"
+    );
+}
+
+fn blocking_golden() -> Value {
+    let path = repo().join("contracts/fixtures/review/review/valid/blocking.json");
+    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+}
+
+#[test]
+fn store_a_changed_candidate_carries_earlier_findings_and_marks_dismissed_ones() {
+    let (_root, paths) = flow_paths("store-prior");
+    let store = Store::new(&paths);
+    let d1 = digest(8);
+    let first = store.create_run(&new_run(&d1, Some("f"), false)).unwrap();
+    first
+        .write_immutable("latest.json", &blocking_golden())
+        .unwrap();
+    first
+        .finish(RunState::Done, Some(Verdict::GapsFound), None, None)
+        .unwrap();
+
+    assert!(
+        store.prior("f", &d1).unwrap().is_empty(),
+        "the same candidate is the existing run, not a prior"
+    );
+    assert!(
+        store.prior("other", &digest(9)).unwrap().is_empty(),
+        "another feature has none"
+    );
+
+    let prior = store.prior("f", &digest(9)).unwrap();
+    assert_eq!(prior.len(), 2, "the blocking golden holds two findings");
+    assert!(prior.iter().all(|p| p.state == PriorState::Open));
+    let ids: Vec<&str> = prior.iter().map(|p| p.finding.id.as_str()).collect();
+    assert!(
+        ids.contains(&"f-1a2b3c4d") && ids.contains(&"f-5e6f7a8b"),
+        "{ids:?}"
+    );
+
+    store.dismiss("f", "f-5e6f7a8b").unwrap();
+    store.dismiss("f", "f-5e6f7a8b").unwrap();
+    let prior = store.prior("f", &digest(9)).unwrap();
+    let state = |id: &str| prior.iter().find(|p| p.finding.id == id).unwrap().state;
+    assert_eq!(state("f-5e6f7a8b"), PriorState::Dismissed);
+    assert_eq!(state("f-1a2b3c4d"), PriorState::Open);
+}
+
+#[test]
+fn store_the_run_cap_stops_the_sixth_automatic_run_and_an_explicit_continue_passes() {
+    let (_root, paths) = flow_paths("store-cap");
+    let store = Store::new(&paths);
+    for n in 0..5 {
+        store.check_cap("f", 5, false).unwrap();
+        let run = store
+            .create_run(&new_run(&digest(100 + n), Some("f"), false))
+            .unwrap();
+        run.finish(RunState::Done, Some(Verdict::GapsFound), None, None)
+            .unwrap();
+    }
+    assert_eq!(store.automatic_runs("f").unwrap(), 5);
+    let err = store.check_cap("f", 5, false).unwrap_err();
+    assert!(err.contains("--continue") && err.contains('5'), "{err}");
+    store.check_cap("f", 5, true).unwrap();
+    store.check_cap("other", 5, false).unwrap();
+
+    let explicit = store
+        .create_run(&new_run(&digest(200), Some("f"), true))
+        .unwrap();
+    explicit.finish(RunState::Done, None, None, None).unwrap();
+    assert_eq!(
+        store.automatic_runs("f").unwrap(),
+        5,
+        "an explicit run is not automatic"
+    );
+    assert!(
+        store.check_cap("f", 5, false).is_err(),
+        "the next automatic run still needs the instruction"
+    );
+}
+
+#[test]
+fn store_a_running_review_does_not_take_the_runtime_lock() {
+    use vibe_core::lock::{Acquired, Lock, STALE};
+    let (root, paths) = flow_paths("store-lock");
+    let store = Store::new(&paths);
+    let run = store
+        .create_run(&new_run(&digest(10), Some("f"), false))
+        .unwrap();
+    let runtime_lock = root.join(".vibe/run/flow/runtime.lock");
+    assert!(!runtime_lock.exists(), "the review holds only its own lock");
+    match Lock::acquire(&runtime_lock, STALE).unwrap() {
+        Acquired::Got(_) => {}
+        Acquired::Busy => panic!("a cursor write would be stalled by the review"),
+    }
+    drop(run);
+}
+
+#[test]
+fn store_a_run_that_ended_without_finishing_reports_failed_and_a_silent_one_reports_stalled() {
+    let (root, paths) = flow_paths("store-liveness");
+    let store = Store::new(&paths);
+    let gone = store
+        .create_run(&new_run(&digest(11), Some("f"), false))
+        .unwrap();
+    let gone_id = gone.id().to_string();
+    drop(gone);
+    let got = store.status(&gone_id).unwrap();
+    assert_eq!(got["state"], json!("failed"));
+    assert!(got["reason"].as_str().unwrap().contains("without a result"));
+
+    let quiet = store
+        .create_run(&new_run(&digest(12), Some("f"), false))
+        .unwrap();
+    assert_eq!(status_state(&store, quiet.id()), "running");
+    let lock = root
+        .join(".vibe/run/flow/reviews")
+        .join(quiet.id())
+        .join("run.lock");
+    let old = SystemTime::now() - Duration::from_secs(300);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&lock)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    assert_eq!(status_state(&store, quiet.id()), "stalled");
+}
+
+#[test]
+fn store_ids_and_paths_are_confined_to_the_run_directory() {
+    let (root, paths) = flow_paths("store-confined");
+    let store = Store::new(&paths);
+    for bad in [
+        "../x",
+        "rev-12-1",
+        "rev-000000000000-",
+        "REV-000000000000-1",
+        "rev-000000000000-1/../..",
+        "",
+    ] {
+        assert!(store.status(bad).is_err(), "{bad:?} must be refused");
+    }
+    let run = store
+        .create_run(&new_run(&digest(13), Some("f"), false))
+        .unwrap();
+    for rel in [
+        "../escape.json",
+        "/abs.json",
+        "stages/../../escape.json",
+        "",
+    ] {
+        assert!(
+            run.write_immutable(rel, &json!({})).is_err(),
+            "{rel:?} must be refused"
+        );
+    }
+    assert!(!root.join(".vibe/run/flow/reviews/escape.json").exists());
+
+    // A reviews directory that is a symlink out of the project is refused, and nothing lands outside.
+    let (root2, paths2) = flow_paths("store-symlink");
+    let outside = sandbox::dir("store-outside");
+    fs::create_dir_all(root2.join(".vibe/run/flow")).unwrap();
+    std::os::unix::fs::symlink(&outside, root2.join(".vibe/run/flow/reviews")).unwrap();
+    assert!(
+        Store::new(&paths2)
+            .create_run(&new_run(&digest(14), Some("f"), false))
+            .is_err()
+    );
+    assert_eq!(
+        fs::read_dir(&outside).unwrap().count(),
+        0,
+        "nothing was written outside the project"
+    );
+
+    // Reading through that symlink is refused too: a foreign run directory is never listed.
+    fs::create_dir_all(outside.join("rev-000000000099-1")).unwrap();
+    assert!(
+        Store::new(&paths2).list_runs().is_err(),
+        "listing must not follow the symlink out"
+    );
+    assert!(Store::new(&paths2).existing_run(&digest(99)).is_err());
+}
+
+#[test]
+fn store_immutable_records_accept_a_rewrite_of_the_same_bytes_and_refuse_a_different_one() {
+    let (_root, paths) = flow_paths("store-immutable");
+    let store = Store::new(&paths);
+    let run = store
+        .create_run(&new_run(&digest(15), Some("f"), false))
+        .unwrap();
+    run.write_immutable("stages/S-1.json", &json!({ "a": 1 }))
+        .unwrap();
+    run.write_immutable("stages/S-1.json", &json!({ "a": 1 }))
+        .unwrap();
+    assert!(
+        run.write_immutable("stages/S-1.json", &json!({ "a": 2 }))
+            .is_err()
+    );
 }
