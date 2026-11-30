@@ -1129,3 +1129,45 @@ Tags make entries retrievable — scan for tags matching the work in hand.
 **Rule:** When an op's answer (status, digest, event) is derived from one resolved set, gate reads and writes on that same set, never on a looser name match. Test each way a file can match the name yet fall outside the set: the other layer, an older dated file, a lower-priority backend.
 **Tags:** spec, feature, tools, review
 **Date:** 2026-11-30
+
+### A removed CLI form leaves callers in tests, not just docs
+**Pattern:** Replacing the positional `feature <name>` with `feature <op>` broke 15 existing tests and parity corpus entries. Only the first workspace run found them, after the docs sweep had passed.
+**Rule:** Before the first workspace run, grep tests, fixtures and parity corpora for every spelling of a removed or renamed CLI form (single-line, split argv, prose). Port the callers in the same change.
+**Tags:** tests, cli, refactor, verification
+**Date:** 2026-11-30
+
+### Fixtures that add a fallback plan mask the default superpowers-only layer
+**Pattern:** `feature check` failed with `no_units` in a real git checkout that held only superpowers plans. Every test fixture also added a fallback plan with units, so the default layer was never exercised.
+**Rule:** Test the default layer on its own, in a real checkout, before adding fixtures for optional layers. A fixture that adds a second source must not be the only proof that the first source works.
+**Tags:** spec, tests, fixtures, defaults
+**Date:** 2026-11-30
+
+### Build create-versus-edit fixtures against the seeded global store
+**Pattern:** `project init` seeds the global store with files. A test that expected a write to create a file hit an edit of the seeded file, and the revision guard refused it.
+**Rule:** Build global-store fixtures by running the same seeding as production, then read which files exist before choosing create or edit. Assert the revision of the seeded file, not an assumed absent one.
+**Tags:** spec, storage, tests, fixtures
+**Date:** 2026-11-30
+
+### Controller verification runs the CI entry, not only cargo
+**Pattern:** Cargo unit tests passed while the final review predicted a red `vibe-plugin` leg: a stale committed README copy in the materialized plugin tree. Materialized and embedded copies and adapter suites fail separately from unit tests.
+**Rule:** Before claiming verified, run `bash tests/run.sh` (the CI entry) next to cargo. When a change touches a doc or asset that has materialized or embedded copies, regenerate the copies and let that entry prove them.
+**Tags:** ci, verification, release, plugins
+**Date:** 2026-11-30
+
+### Verify an implementer's revert with a diff against the base
+**Pattern:** An implementer reported a revert done after `git checkout <path>`. That command restores from the index, which already held the committed edit, so the revert was a no-op and the unwanted change stayed.
+**Rule:** Check every "reverted" claim with `git diff <base> -- <path>` (or `git diff --stat <base>`) and expect empty output. Restore a path from the base with `git checkout <base> -- <path>`, never from the index.
+**Tags:** process, review, git, verification
+**Date:** 2026-11-30
+
+### Refuse a write whose path equals an existing key ignoring case
+**Pattern:** A write guard looked up the existing key by exact case, while the filesystem resolved the path case-insensitively. On a case-insensitive volume, `Plan.md` bypassed the guard and overwrote `plan.md`.
+**Rule:** Compare write targets to existing keys ignoring case, and refuse a match that differs only by case, on every filesystem. Test with a case-variant path on a case-sensitive volume, so the result does not depend on the host.
+**Tags:** spec, filesystem, writes, security
+**Date:** 2026-11-30
+
+### Check the base's decision numbers before numbering a new decision
+**Pattern:** The branch numbered a new decision D51 while main added `d51-the-task-is-the-work-unit.md` during review. The merge collided on the number and the references.
+**Rule:** List `docs/spec/decisions` on the fetched base immediately before choosing a decision number, and again after every merge from main. Renumber the branch's decision and its references on a collision.
+**Tags:** spec, decisions, merge
+**Date:** 2026-11-30
