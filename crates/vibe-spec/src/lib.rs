@@ -25,6 +25,7 @@ mod delta;
 mod documents;
 mod drift;
 mod execution;
+mod feature_ops;
 mod frontmatter;
 mod git;
 mod hook;
@@ -48,6 +49,7 @@ mod scan_merges;
 mod setup;
 mod storage;
 mod superpowers;
+mod tasks;
 mod text;
 mod trace;
 mod transaction;
@@ -72,6 +74,9 @@ pub use validate::{
     Diagnostic, ValidateRequest, ValidationFinding, ValidationResult, ValidationScope,
 };
 
+pub use feature_ops::{
+    ChangeEvent, ChangeSink, FeatureOp, FeatureOpRequest, StrategyOp, StrategyOpRequest,
+};
 pub use lessons::LessonsRequest;
 pub use query::{FeatureRequest, PlanRequest};
 

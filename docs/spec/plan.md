@@ -35,7 +35,7 @@ Rust Instruct is active planning again. The trusted Flow runner precedes TUI wor
 
 ## Decisions and questions
 
-- [Decisions](decisions/README.md) — D8 to D54, one note each
+- [Decisions](decisions/README.md) — D8 to D55, one note each
 - [Resolved open items](questions/resolved-open-items.md) — OPEN-2, OPEN-3, OPEN-4/OPEN-7, OPEN-6
 
 ## Branch work
@@ -47,3 +47,4 @@ Rust Instruct is active planning again. The trusted Flow runner precedes TUI wor
 | config-namespace | [Seven shared-configuration operations under `vibe config`](tech/cli/cli-binary.md); old commands removed without aliases; merged and independently reviewed | DONE |
 | spec-projects-mcp | [Embedded spec, project storage and local Rust MCP](tech/spec/spec-projects-mcp.md); merged and independently reviewed | DONE |
 | task-workspaces | [`vibe task start\|list\|status\|remove\|archive`](tech/cli/cli-worktree.md) with embedded `vibe flow` ([D54](decisions/d54-task-workspaces-and-the-full-vibe-cli.md)); C2, C3, C6 | IN REVIEW |
+| spec-strategy-feature-tools | [Two spec op tools, strategy and feature, with `close`](tech/spec/spec-feature-tools.md); closes [#126](https://github.com/LennardZuendorf/vibe/issues/126) on merge, spec text only for #86 and #107, roadmap only for #52 and #118 | IN PROGRESS |

@@ -143,13 +143,19 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// A feature's layer and docs (Spec JSON v1 `feature` with --json).
+    /// Strategy (root spec) ops: read, write, check.
+    Strategy {
+        #[command(subcommand)]
+        command: StrategyCommand,
+    },
+    /// Feature ops: status, read, write, task, check, close.
+    ///
+    /// The feature name is always an argument after the op, so a feature
+    /// named like an op (`status`, `task`) stays reachable:
+    /// `feature status task`.
     Feature {
-        /// Feature name (lowercase-kebab).
-        name: String,
-        /// Print Spec JSON v1.
-        #[arg(long)]
-        json: bool,
+        #[command(subcommand)]
+        command: FeatureCommand,
     },
     /// Check that merged features left a wrap-up trail.
     ///
@@ -260,6 +266,127 @@ enum Command {
         /// The hook event.
         #[arg(value_enum)]
         event: HookEvent,
+    },
+}
+
+/// `strategy <op>`: the root spec, never a feature artifact.
+#[derive(Subcommand)]
+enum StrategyCommand {
+    /// Print a root-spec document (`spec/...`) with its revision.
+    Read {
+        /// Logical path, for example `spec/product.md`.
+        path: String,
+        /// Print the typed response as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Replace a root-spec document; refused when `--expect` is stale.
+    Write {
+        /// Logical path, for example `spec/product.md`.
+        path: String,
+        /// The document's current revision (the empty-file hash for a new file).
+        #[arg(long)]
+        expect: String,
+        /// Read the replacement UTF-8 Markdown from this file; omit to read stdin.
+        #[arg(long, value_name = "FILE")]
+        content_file: Option<PathBuf>,
+        /// Print the typed response as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Validate the root spec and check it for drift.
+    Check {
+        /// Promote every non-off check to error.
+        #[arg(long)]
+        strict: bool,
+        /// Print the typed response as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// `feature <op>`: one feature's artifacts.
+#[derive(Subcommand)]
+enum FeatureCommand {
+    /// List features, or one feature with its task rows and source revisions.
+    Status {
+        /// Feature name (lowercase-kebab); omit to list every feature.
+        name: Option<String>,
+        /// Print the typed response as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print one bound feature artifact with its revision.
+    Read {
+        /// Feature name.
+        name: String,
+        /// Logical path of a bound artifact, as `feature status` lists it.
+        path: String,
+        /// Print the typed response as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Replace one bound feature artifact; refused when `--expect` is stale.
+    Write {
+        /// Feature name.
+        name: String,
+        /// Logical path of a bound artifact.
+        path: String,
+        /// The artifact's current revision.
+        #[arg(long)]
+        expect: String,
+        /// Read the replacement UTF-8 Markdown from this file; omit to read stdin.
+        #[arg(long, value_name = "FILE")]
+        content_file: Option<PathBuf>,
+        /// Print the typed response as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Tick (`--done`) or untick (`--undone`) one box of one plan task.
+    #[command(group = clap::ArgGroup::new("state").required(true).multiple(false).args(["done", "undone"]))]
+    Task {
+        /// Feature name.
+        name: String,
+        /// The task's native id, for example `Task 3` or `alpha/3`.
+        #[arg(long)]
+        id: String,
+        /// The 1-based box among the task's boxes.
+        #[arg(long)]
+        step: Option<usize>,
+        /// Tick the box.
+        #[arg(long)]
+        done: bool,
+        /// Untick the box.
+        #[arg(long)]
+        undone: bool,
+        /// The plan's current revision.
+        #[arg(long)]
+        expect: String,
+        /// Print the typed response as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Compare a feature with the strategy (drift and trace).
+    Check {
+        /// Feature name.
+        name: String,
+        /// Print the typed response as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Close a feature once: promote it into the root spec and remove its artifacts.
+    Close {
+        /// Feature name.
+        name: String,
+        /// Confirm that closing removes the feature's artifacts.
+        #[arg(long)]
+        confirm: bool,
+        /// The context revision, as `spec_promote` takes it.
+        #[arg(long)]
+        expect: String,
+        /// Print the typed response as JSON.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -854,6 +981,13 @@ fn execute(
         };
         return cx.finish(code, stdout);
     }
+    let op = match op_call(&cli, cwd, input) {
+        Ok(op) => op,
+        Err(error) => {
+            diag!(&cx, "{error}");
+            return cx.finish(op_exit(&error), Vec::new());
+        }
+    };
     let mut domain_runtime = runtime.clone();
     if let Some(root) = &cli.root {
         domain_runtime
@@ -939,6 +1073,7 @@ fn execute(
                 &context,
                 &cli.command,
                 argv,
+                op.as_ref(),
             );
             return match result {
                 Ok((code, out)) => cx.finish(code, out),
@@ -956,6 +1091,7 @@ fn execute(
                 &context,
                 &cli.command,
                 argv,
+                op.as_ref(),
             );
             if let Some(result) = result {
                 return match result {
@@ -989,6 +1125,7 @@ fn execute(
                 &context,
                 &cli.command,
                 argv,
+                op.as_ref(),
             ) {
                 Ok((code, out)) => cx.finish(code, out),
                 Err(error) => {
@@ -1012,7 +1149,12 @@ fn execute(
                 ) =>
         {
             diag!(&cx, "{error}");
-            return cx.finish(exit::FINDINGS, Vec::new());
+            let code = if is_op_command(&cli.command) {
+                op_exit(&error)
+            } else {
+                exit::FINDINGS
+            };
+            return cx.finish(code, Vec::new());
         }
         _ => {}
     }
@@ -1034,6 +1176,10 @@ fn execute(
             return cx.finish(exit::FINDINGS, Vec::new());
         }
     };
+    if let Some(call) = &op {
+        let (code, out) = op_cli(&cx, &legacy_api, call);
+        return cx.finish(code, out);
+    }
     let (code, out) = match cli.command {
         Command::Root { json } => root::command(&cx, &found, json),
         Command::ListSpecs { args: _ } => {
@@ -1066,7 +1212,6 @@ fn execute(
             },
         ),
         Command::Plan { feature, json } => query::plan(&cx, &found, &feature, json),
-        Command::Feature { name, json } => query::feature(&cx, &found, &name, json),
         Command::CheckDrift {
             pre_merge,
             json,
@@ -1153,6 +1298,8 @@ fn execute(
         ),
         Command::Mcp { .. }
         | Command::Hook { .. }
+        | Command::Strategy { .. }
+        | Command::Feature { .. }
         | Command::Project { .. }
         | Command::Branch { .. }
         | Command::Context { .. } => (exit::OK, Vec::new()),
@@ -1239,6 +1386,7 @@ fn managed_legacy(
     context: &crate::SpecContext,
     command: &Command,
     argv: &[OsString],
+    op: Option<&OpCall>,
 ) -> Result<(u8, Vec<u8>), crate::SpecError> {
     use crate::{SpecError, SpecRequest as R};
     let api = crate::SpecApi::new(runtime.clone())?;
@@ -1264,6 +1412,15 @@ fn managed_legacy(
         (code, format!("{}\n", response.data).into_bytes())
     };
     match command {
+        Command::Strategy { .. } | Command::Feature { .. } => {
+            let call = op.ok_or_else(|| {
+                SpecError::new(
+                    "invalid_request",
+                    "strategy and feature ops carry a request",
+                )
+            })?;
+            Ok(op_cli(cx, &api, call))
+        }
         Command::Root { json } => {
             let (_, answer) = read_contextual(&api, selector, cx, |context| {
                 let data = serde_json::json!({"v":1,"root":context.spec_root,"layout":crate::layered::detect(&context.spec_root).as_str(),"source":"config","depth":0});
@@ -1338,31 +1495,6 @@ fn managed_legacy(
                         )
                     })
                     .collect::<String>();
-                Ok((0, text.into_bytes()))
-            }
-        }
-        Command::Feature { name, json } => {
-            let response = api.execute(R::Feature(crate::FeatureRequest {
-                selector: selector.clone(),
-                feature: name.clone(),
-            }))?;
-            if *json {
-                Ok(answer(response, true))
-            } else {
-                if let Some(context) = &response.context {
-                    refresh_notice(cx, context);
-                }
-                let mut text = format!(
-                    "layer: {}\n",
-                    response.data["layer"].as_str().unwrap_or_default()
-                );
-                for d in response.data["docs"].as_array().into_iter().flatten() {
-                    text += &format!(
-                        "{}\t{}\n",
-                        d["kind"].as_str().unwrap_or_default(),
-                        d["path"].as_str().unwrap_or_default()
-                    );
-                }
                 Ok((0, text.into_bytes()))
             }
         }
@@ -1456,6 +1588,7 @@ fn repo_legacy(
     context: &crate::SpecContext,
     command: &Command,
     argv: &[OsString],
+    op: Option<&OpCall>,
 ) -> Option<Result<(u8, Vec<u8>), crate::SpecError>> {
     let api = match crate::SpecApi::new(runtime.clone()) {
         Ok(api) => api,
@@ -1483,7 +1616,9 @@ fn repo_legacy(
     Some(match command {
         Command::Root { .. } => return None,
         Command::Plan { feature, json } => read(&|| query::plan(cx, &found, feature, *json)),
-        Command::Feature { name, json } => read(&|| query::feature(cx, &found, name, *json)),
+        Command::Strategy { .. } | Command::Feature { .. } => {
+            return Some(Ok(op_cli(cx, &api, op?)));
+        }
         Command::LessonsFor { .. } => read(&|| lessons::run(cx, &found, &raw)),
         Command::ListSpecs { .. } => read(&|| list_specs::run(cx, &found, &raw)),
         Command::ScanMerges { .. } => read(&|| scan_merges::run(cx, &found, cwd, &raw)),
@@ -1532,7 +1667,7 @@ fn repo_legacy(
             )
         }),
         Command::Validate { .. } | Command::CheckDrift { .. } => {
-            managed_legacy(cx, runtime, selector, context, command, argv)
+            managed_legacy(cx, runtime, selector, context, command, argv, op)
         }
         Command::Init { to, json } => {
             init::repo_cli(&api, selector, cx, &found, cwd, to.as_deref(), *json)
@@ -1570,6 +1705,336 @@ fn legacy_result(
             (exit::FINDINGS, Vec::new())
         }
     }
+}
+
+/// One parsed `strategy`/`feature` call: the typed request and the output form.
+/// Built once, before any path resolves, so all three dispatch paths run the
+/// same request and render it the same way.
+struct OpCall {
+    request: crate::SpecRequest,
+    json: bool,
+}
+
+fn is_op_command(command: &Command) -> bool {
+    matches!(command, Command::Strategy { .. } | Command::Feature { .. })
+}
+
+/// The exit code of a refused op: no spec root (either spelling) is 3, an
+/// invalid feature name is usage (as `plan --feature` already treats it), every
+/// other refusal is 1.
+fn op_exit(error: &crate::SpecError) -> u8 {
+    match error.code.as_str() {
+        "no_spec_root" | "spec_root_unavailable" => exit::NO_ROOT,
+        "invalid_feature" => exit::USAGE,
+        _ => exit::FINDINGS,
+    }
+}
+
+fn op_content(
+    cwd: &std::path::Path,
+    file: Option<&PathBuf>,
+    stdin: &mut dyn std::io::Read,
+) -> Result<String, crate::SpecError> {
+    let mut bytes = Vec::new();
+    if let Some(file) = file {
+        bytes = std::fs::read(cwd.join(file)).map_err(crate::documents::io)?;
+    } else {
+        stdin
+            .read_to_end(&mut bytes)
+            .map_err(crate::documents::io)?;
+    }
+    String::from_utf8(bytes).map_err(|_| {
+        crate::SpecError::new("invalid_document", "replacement Markdown must be UTF-8")
+    })
+}
+
+fn op_call(
+    cli: &Cli,
+    cwd: &std::path::Path,
+    stdin: &mut dyn std::io::Read,
+) -> Result<Option<OpCall>, crate::SpecError> {
+    use crate::{FeatureOp, FeatureOpRequest, SpecRequest, StrategyOp, StrategyOpRequest};
+    let selector = crate::ContextSelector {
+        project: cli.project.clone(),
+        checkout: cli.checkout.clone(),
+        branch: cli.branch.clone(),
+    };
+    let strategy = |op, json| {
+        Ok(Some(OpCall {
+            request: SpecRequest::StrategyOp(StrategyOpRequest {
+                selector: selector.clone(),
+                op,
+            }),
+            json,
+        }))
+    };
+    let feature = |op, json| {
+        Ok(Some(OpCall {
+            request: SpecRequest::FeatureOp(FeatureOpRequest {
+                selector: selector.clone(),
+                op,
+            }),
+            json,
+        }))
+    };
+    match &cli.command {
+        Command::Strategy { command } => match command {
+            StrategyCommand::Read { path, json } => {
+                strategy(StrategyOp::Read { path: path.clone() }, *json)
+            }
+            StrategyCommand::Write {
+                path,
+                expect,
+                content_file,
+                json,
+            } => strategy(
+                StrategyOp::Write {
+                    path: path.clone(),
+                    content: op_content(cwd, content_file.as_ref(), stdin)?,
+                    expected_revision: expect.clone(),
+                },
+                *json,
+            ),
+            StrategyCommand::Check { strict, json } => {
+                strategy(StrategyOp::Check { strict: *strict }, *json)
+            }
+        },
+        Command::Feature { command } => match command {
+            FeatureCommand::Status { name, json } => feature(
+                FeatureOp::Status {
+                    feature: name.clone(),
+                },
+                *json,
+            ),
+            FeatureCommand::Read { name, path, json } => feature(
+                FeatureOp::Read {
+                    feature: name.clone(),
+                    path: path.clone(),
+                },
+                *json,
+            ),
+            FeatureCommand::Write {
+                name,
+                path,
+                expect,
+                content_file,
+                json,
+            } => feature(
+                FeatureOp::Write {
+                    feature: name.clone(),
+                    path: path.clone(),
+                    content: op_content(cwd, content_file.as_ref(), stdin)?,
+                    expected_revision: expect.clone(),
+                },
+                *json,
+            ),
+            FeatureCommand::Task {
+                name,
+                id,
+                step,
+                done,
+                expect,
+                json,
+                undone: _,
+            } => feature(
+                FeatureOp::Task {
+                    feature: name.clone(),
+                    id: id.clone(),
+                    step: *step,
+                    done: *done,
+                    expected_revision: expect.clone(),
+                },
+                *json,
+            ),
+            FeatureCommand::Check { name, json } => feature(
+                FeatureOp::Check {
+                    feature: name.clone(),
+                },
+                *json,
+            ),
+            FeatureCommand::Close {
+                name,
+                confirm,
+                expect,
+                json,
+            } => feature(
+                FeatureOp::Close {
+                    feature: name.clone(),
+                    confirm: *confirm,
+                    expected_revision: expect.clone(),
+                },
+                *json,
+            ),
+        },
+        _ => Ok(None),
+    }
+}
+
+/// Run one op over the resolved API and print it. Errors are printed here so
+/// the three dispatch paths share one exit mapping.
+fn op_cli(cx: &crate::api::Execution<'_>, api: &crate::SpecApi, call: &OpCall) -> (u8, Vec<u8>) {
+    match api.execute(call.request.clone()) {
+        Ok(response) => {
+            if let Some(context) = &response.context {
+                refresh_notice(cx, context);
+            }
+            op_render(cx, call, &response.data)
+        }
+        Err(error) => {
+            diag!(cx, "{error}");
+            (op_exit(&error), Vec::new())
+        }
+    }
+}
+
+fn op_render(
+    cx: &crate::api::Execution<'_>,
+    call: &OpCall,
+    data: &serde_json::Value,
+) -> (u8, Vec<u8>) {
+    use crate::{FeatureOp, SpecRequest, StrategyOp};
+    let count = |v: &serde_json::Value| v.as_u64().unwrap_or(0);
+    let code = match &call.request {
+        crate::SpecRequest::StrategyOp(r) if matches!(r.op, StrategyOp::Check { .. }) => {
+            if count(&data["validation"]["errors"]) + count(&data["drift"]["errors"]) > 0 {
+                exit::FINDINGS
+            } else {
+                exit::OK
+            }
+        }
+        SpecRequest::FeatureOp(r) if matches!(r.op, FeatureOp::Check { .. }) => {
+            if count(&data["strategy"]["drift"]["errors"]) > 0 {
+                exit::FINDINGS
+            } else {
+                exit::OK
+            }
+        }
+        _ => exit::OK,
+    };
+    if call.json {
+        return (code, format!("{data}\n").into_bytes());
+    }
+    let text = |v: &serde_json::Value| v.as_str().unwrap_or_default().to_owned();
+    let findings = |out: &mut String, label: &str, section: &serde_json::Value| {
+        *out += &format!(
+            "{label}\terrors={} warnings={}\n",
+            count(&section["errors"]),
+            count(&section["warnings"])
+        );
+        for f in section["findings"].as_array().into_iter().flatten() {
+            *out += &format!(
+                "  {}\t{}\t{}\n",
+                text(&f["severity"]),
+                text(&f["file"]),
+                text(&f["message"])
+            );
+        }
+    };
+    let mut out = String::new();
+    let (strategy_op, feature_op) = match &call.request {
+        SpecRequest::StrategyOp(r) => (Some(&r.op), None),
+        SpecRequest::FeatureOp(r) => (None, Some(&r.op)),
+        _ => (None, None),
+    };
+    match (strategy_op, feature_op) {
+        (Some(StrategyOp::Read { .. }), _) | (_, Some(FeatureOp::Read { .. })) => {
+            // The document itself, byte for byte; the revision goes to stderr.
+            diag!(cx, "revision: {}", text(&data["revision"]));
+            return (code, text(&data["content"]).into_bytes());
+        }
+        (Some(StrategyOp::Write { .. }), _) | (_, Some(FeatureOp::Write { .. })) => {
+            out += &format!(
+                "wrote\t{}\nrevision\t{}\nstore\t{}\n",
+                text(&data["path"]),
+                text(&data["revision"]),
+                text(&data["store"])
+            );
+        }
+        (Some(StrategyOp::Check { .. }), _) => {
+            out += &format!("store\t{}\n", text(&data["store"]));
+            findings(&mut out, "validation", &data["validation"]);
+            findings(&mut out, "drift", &data["drift"]);
+        }
+        (_, Some(FeatureOp::Check { .. })) => {
+            out += &format!(
+                "feature\t{}\nstore\t{}\n",
+                text(&data["feature"]),
+                text(&data["store"])
+            );
+            findings(&mut out, "drift", &data["strategy"]["drift"]);
+            let trace = &data["strategy"]["trace"];
+            if trace.is_object() {
+                out += &format!(
+                    "trace\tunits={} uncited={}\n",
+                    count(&trace["units"]),
+                    trace["uncited"].as_array().map_or(0, Vec::len)
+                );
+            } else {
+                out += "trace\tnot run\n";
+            }
+        }
+        (_, Some(FeatureOp::Task { .. })) => {
+            out += &format!(
+                "{}\t{}\nrevision\t{}\ndigest\t{}\n",
+                text(&data["id"]),
+                text(&data["status"]),
+                text(&data["revision"]),
+                text(&data["digest"])
+            );
+        }
+        (_, Some(FeatureOp::Close { .. })) => {
+            out += &format!("closed\t{}\n", text(&data["feature"]));
+            for path in data["removed"].as_array().into_iter().flatten() {
+                out += &format!("removed\t{}\n", text(path));
+            }
+        }
+        (_, Some(FeatureOp::Status { feature: None })) => {
+            for f in data["features"].as_array().into_iter().flatten() {
+                if f["error"].is_string() {
+                    out += &format!("{}\terror: {}\n", text(&f["feature"]), text(&f["error"]));
+                } else {
+                    out += &format!(
+                        "{}\t{}\t{}/{}\n",
+                        text(&f["feature"]),
+                        text(&f["backend"]),
+                        count(&f["done"]),
+                        count(&f["total"])
+                    );
+                }
+            }
+        }
+        (_, Some(FeatureOp::Status { feature: Some(_) })) => {
+            out += &format!(
+                "feature\t{}\nstore\t{}\nlayer\t{}\n",
+                text(&data["feature"]),
+                text(&data["store"]),
+                text(&data["layer"])
+            );
+            for r in data["rows"].as_array().into_iter().flatten() {
+                out += &format!(
+                    "{}\t{}\t{}\n",
+                    text(&r["id"]),
+                    text(&r["status"]),
+                    text(&r["title"])
+                );
+            }
+            for d in data["docs"].as_array().into_iter().flatten() {
+                out += &format!("doc\t{}\t{}\n", text(&d["kind"]), text(&d["path"]));
+            }
+            for f in data["features"].as_array().into_iter().flatten() {
+                for source in f["source"].as_array().into_iter().flatten() {
+                    out += &format!(
+                        "source\t{}\t{}\n",
+                        text(&source["path"]),
+                        text(&source["revision"])
+                    );
+                }
+                out += &format!("digest\t{}\n", text(&f["digest"]));
+            }
+        }
+        _ => {}
+    }
+    (code, out.into_bytes())
 }
 
 /// Streaming binary boundary shared by the central and compatibility executables.

@@ -151,13 +151,14 @@ fn discover_mode(
 }
 
 /// Domain discovery retains the legacy precedence without printing diagnostics.
+/// A miss is `no_spec_root` (CLI exit 3): the caller never guesses a store.
 pub(crate) fn discover_context(cwd: &Path, env: Option<&OsStr>) -> Result<Root, crate::SpecError> {
     discover(cwd, None, env).map_err(|miss| {
         crate::SpecError::new(
             if matches!(miss, Miss::BadConfig { .. }) {
                 "invalid_config"
             } else {
-                "spec_root_unavailable"
+                "no_spec_root"
             },
             miss.message(),
         )

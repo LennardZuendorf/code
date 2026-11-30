@@ -51,3 +51,4 @@ Index of the architecture decisions; each decision is its own note in this folde
 - [D52 — One product, four concerns](d52-one-product-four-concerns.md)
 - [D53 — One orchestrator session, guided not replaced](d53-one-orchestrator-session-guided.md)
 - [D54 — Task workspaces: the shipped `vibe task` (v0.5)](d54-task-workspaces-and-the-full-vibe-cli.md)
+- [D55 — Two spec tools with an `op` discriminator, closed by `close`](d55-two-spec-tools-with-ops.md)
