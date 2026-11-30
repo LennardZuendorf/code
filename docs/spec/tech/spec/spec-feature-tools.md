@@ -32,14 +32,14 @@ Every op, and the legacy `spec_read` and `spec_write`, resolves one store: expli
 ## Status, tasks and revisions
 
 - Status is derived: `todo`, `in-progress` or `done`. Feature totals sum box counts; a fallback table row counts 1/1 when `done`, else 0/1.
-- `status` lists features that have a plan. A name that refuses appears as `{feature, error}`. A name held only by `openspec/changes/<f>` is not listed and refuses by name with `openspec_unreadable`.
+- `status` lists each dated superpowers plan name and each `spec/features/<f>/` folder that holds a fallback doc (`product`, `tech`, `design`, `plan` or `research`), so a fallback feature without a plan is listed with 0/0. A name that refuses appears as `{feature, error}`. A name held only by `openspec/changes/<f>` is not listed and refuses by name with `openspec_unreadable`.
 - A named `status` carries rows with `done/total`, per-file `source[{path, revision}]` and a feature `digest` over the sorted path and revision pairs, so any change shows.
 - `task` flips one `- [ ]` or `- [x]` box under `### Task <n>:` or `### <f>/<n>`. A table is read-only (`task_form_unsupported`). CRLF is kept and fenced boxes are ignored. Refusals: `task_not_found`, `task_ambiguous`, `step_required`, `step_not_found`, `already_set`, `revision_changed`.
 - `write` and `task` check the file's own revision (a content hash) inside the transaction lock. The document layer's token covers the whole context, so an unrelated concurrent write can give a spurious `revision_changed`; the caller re-reads and retries.
 
 ## Paths and separation
 
-- Feature `read` and `write` accept only paths bound to the feature (`path_not_bound`). `write` refuses an existing artifact filed under another name (`feature_bound_elsewhere`). An unbound name gives `feature_not_found` and creates nothing; creation stays with the backend's writer. Ambiguity and `openspec_unreadable` refuse before any byte is written.
+- Feature `read` and `write` act only on the feature's resolved source files, the files `status` reports and digests (`path_not_bound` otherwise): not the other layer's file, an older dated plan, or a fallback file under a name that superpowers wins. A forced `featureLayer` never switches silently. `write` refuses an existing artifact filed under another name (`feature_bound_elsewhere`). An unbound name gives `feature_not_found` and creates nothing; creation stays with the backend's writer. Ambiguity and `openspec_unreadable` refuse before any byte is written.
 - Strategy refuses `spec/features/` (`path_not_strategy`, ASCII-case-insensitive) and a path equal to an existing key ignoring case (`path_case_collision`). A strategy `write` may create a missing `spec/...` file with the empty-file revision; a feature `write` never creates.
 
 ## Check and close

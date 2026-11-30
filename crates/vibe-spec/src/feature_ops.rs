@@ -426,8 +426,8 @@ impl SpecApi {
         self.read_domain(selector, |context, files| {
             let layer = self.feature_layer(context, selector)?;
             let project = self.project_dir(context, selector)?;
-            locate(files, feature, layer, project.as_deref())?;
-            ensure_bound(files, feature, path)?;
+            let located = locate(files, feature, layer, project.as_deref())?;
+            ensure_source(&located, feature, path)?;
             let bytes = files.get(path).map_or(&[][..], Vec::as_slice);
             let content = std::str::from_utf8(bytes).map_err(|_| {
                 SpecError::new("invalid_document", "document is not UTF-8 Markdown")
@@ -463,7 +463,7 @@ impl SpecApi {
             let layer = self.feature_layer(context, selector)?;
             let project = self.project_dir(context, selector)?;
             let located = locate(files, &call.feature, layer, project.as_deref())?;
-            ensure_bound(files, &call.feature, &call.path)
+            ensure_source(&located, &call.feature, &call.path)
                 .map_err(|e| bound_elsewhere(e, files, call))?;
             Ok(Some(located.source))
         })
@@ -687,14 +687,21 @@ fn collision(files: &Files, path: &str) -> Result<(), SpecError> {
     }
 }
 
-/// `path` must be one of the feature's bound files, else `path_not_bound`.
-fn ensure_bound(files: &Files, feature: &str, path: &str) -> Result<(), SpecError> {
-    if query::bound_files(files, feature).iter().any(|p| p == path) {
+/// `path` must be one of the feature's resolved source files (the files `status`
+/// reports and digests), else `path_not_bound`. A bound-looking file outside that
+/// set (the other layer, an older dated plan) is refused: acting on it would
+/// leave the digest and the change event blind to a real write.
+fn ensure_source(located: &Located, feature: &str, path: &str) -> Result<(), SpecError> {
+    if located.source.iter().any(|(p, _)| p == path) {
         return Ok(());
     }
+    let own: Vec<&str> = located.source.iter().map(|(p, _)| p.as_str()).collect();
     Err(SpecError::new(
         "path_not_bound",
-        format!("{path} is not a bound file of {feature}"),
+        format!(
+            "{path} is not a source file of {feature} (source: {})",
+            own.join(" and ")
+        ),
     ))
 }
 
@@ -711,6 +718,9 @@ fn bound_elsewhere(e: SpecError, files: &Files, call: &WriteCall) -> SpecError {
     let Some(other) = crate::transaction::features(&alone).into_iter().next() else {
         return e;
     };
+    if other == call.feature {
+        return e;
+    }
     let own = query::bound_files(files, &call.feature).join(" and ");
     SpecError::new(
         "feature_bound_elsewhere",

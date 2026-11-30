@@ -2005,8 +2005,9 @@ fn op_render(
         }
         (_, Some(FeatureOp::Status { feature: Some(_) })) => {
             out += &format!(
-                "feature\t{}\nlayer\t{}\n",
+                "feature\t{}\nstore\t{}\nlayer\t{}\n",
                 text(&data["feature"]),
+                text(&data["store"]),
                 text(&data["layer"])
             );
             for r in data["rows"].as_array().into_iter().flatten() {

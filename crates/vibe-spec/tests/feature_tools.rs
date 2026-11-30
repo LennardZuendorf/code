@@ -422,6 +422,16 @@ fn a_feature_named_status_can_be_ticked() {
 }
 
 #[test]
+fn task_on_a_duplicate_heading_is_task_ambiguous_and_leaves_the_file_alone() {
+    let p = project("ft-task-duplicate-heading");
+    let dup = "# Alpha plan\n\n### Task 1: First\n- [ ] one\n\n### Task 1: Again\n- [ ] two\n";
+    common::write(&p, PLAN, dup);
+    let err = task(&p, "alpha", "Task 1", Some(1), true).unwrap_err();
+    assert_eq!(err.code, "task_ambiguous");
+    assert_eq!(std::fs::read(p.join(PLAN)).unwrap(), dup.as_bytes());
+}
+
+#[test]
 fn task_ticks_a_fallback_unit_plan() {
     let p = project("ft-task-unit");
     let data = task(&p, "beta", "beta/1", Some(2), false).unwrap();
@@ -770,6 +780,138 @@ fn write_that_leaves_two_backends_holding_one_name_is_refused_before_any_byte_is
         !p.join("docs/superpowers/plans/2026-02-01-gamma.md")
             .exists()
     );
+}
+
+/// Hash of a file as `read`/`write` compare it, without going through `status`.
+fn hash_of(p: &Path, rel: &str) -> String {
+    vibe_core::markers::hash_bytes(&std::fs::read(p.join(rel)).unwrap())
+}
+
+const AUTH_SP: &str = "docs/superpowers/plans/2026-02-01-auth.md";
+const AUTH_SP_LOGICAL: &str = "superpowers/plans/2026-02-01-auth.md";
+const AUTH_FB: &str = "docs/spec/features/auth/plan.md";
+const AUTH_FB_LOGICAL: &str = "spec/features/auth/plan.md";
+
+/// `auth` held by both layers (allowed: superpowers wins unless a layer is forced).
+fn two_layer_project(name: &str) -> vibe_core::testscratch::Scratch {
+    let p = project(name);
+    common::write(&p, AUTH_SP, "# Auth sp\n\n### Task 1: A\n- [ ] a\n");
+    common::write(&p, AUTH_FB, "# Auth fb\n\n### auth/1 - A\n- [ ] a\n");
+    p
+}
+
+/// Read and write of `path` are refused with `code` and every file keeps its bytes.
+fn assert_read_write_refused(p: &Path, feature: &str, path: &str, rel: &str, code: &str) {
+    let before = std::fs::read(p.join(rel)).unwrap();
+    assert_eq!(
+        read(p, feature, path).unwrap_err().code,
+        code,
+        "read {path}"
+    );
+    let err = write_at(p, feature, path, "# lost\n", &hash_of(p, rel)).unwrap_err();
+    assert_eq!(err.code, code, "write {path}");
+    assert_eq!(std::fs::read(p.join(rel)).unwrap(), before, "{path}");
+}
+
+#[test]
+fn read_and_write_act_only_on_the_forced_layers_files() {
+    let p = two_layer_project("ft-forced-layer-files");
+    common::write(&p, ".vibe/spec.json", "{\"featureLayer\": \"vibe\"}\n");
+    // The fallback layer is selected: it is readable and writable, the other layer is not.
+    let data = status(&p, Some("auth")).unwrap();
+    assert_eq!(data["features"][0]["layer"], "fallback");
+    assert_read_write_refused(&p, "auth", AUTH_SP_LOGICAL, AUTH_SP, "path_not_bound");
+    read(&p, "auth", AUTH_FB_LOGICAL).unwrap();
+    // And the reverse: with the superpowers layer selected, the fallback file is refused.
+    common::write(
+        &p,
+        ".vibe/spec.json",
+        "{\"featureLayer\": \"superpowers\"}\n",
+    );
+    assert_read_write_refused(&p, "auth", AUTH_FB_LOGICAL, AUTH_FB, "path_not_bound");
+    read(&p, "auth", AUTH_SP_LOGICAL).unwrap();
+}
+
+#[test]
+fn an_older_dated_plan_is_not_a_source_file_and_is_refused() {
+    let p = project("ft-older-plan");
+    let old = "docs/superpowers/plans/2026-01-01-alpha.md";
+    common::write(&p, old, "# Alpha old\n");
+    common::write(
+        &p,
+        "docs/superpowers/plans/2026-03-03-alpha.md",
+        "# Alpha newest\n\n### Task 1: A\n- [ ] a\n",
+    );
+    let data = status(&p, Some("alpha")).unwrap();
+    let source = data["features"][0]["source"].as_array().unwrap();
+    assert!(
+        source
+            .iter()
+            .all(|s| s["path"] != "superpowers/plans/2026-01-01-alpha.md"),
+        "{source:?}"
+    );
+    assert_read_write_refused(
+        &p,
+        "alpha",
+        "superpowers/plans/2026-01-01-alpha.md",
+        old,
+        "path_not_bound",
+    );
+    // The newest plan, the one `status` reports, still writes.
+    let newest = "superpowers/plans/2026-03-03-alpha.md";
+    let revision = hash_of(&p, "docs/superpowers/plans/2026-03-03-alpha.md");
+    write_at(&p, "alpha", newest, "# Alpha newest 2\n", &revision).unwrap();
+}
+
+#[test]
+fn a_name_held_by_both_layers_refuses_the_fallback_file() {
+    let p = two_layer_project("ft-superpowers-wins");
+    let data = status(&p, Some("auth")).unwrap();
+    assert_eq!(data["features"][0]["layer"], "superpowers");
+    assert_read_write_refused(&p, "auth", AUTH_FB_LOGICAL, AUTH_FB, "path_not_bound");
+    // The winning layer's plan writes normally.
+    let revision = hash_of(&p, AUTH_SP);
+    write_at(&p, "auth", AUTH_SP_LOGICAL, "# Auth sp 2\n", &revision).unwrap();
+}
+
+#[test]
+fn a_write_to_a_source_file_changes_the_digest_and_its_event_says_so() {
+    let p = project("ft-event-from-to");
+    let (api, sink) = recording_api(&p);
+    let digest = || {
+        status(&p, Some("alpha")).unwrap()["features"][0]["digest"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let write = |content: &str| {
+        run_with(
+            &api,
+            FeatureOp::Write {
+                feature: "alpha".into(),
+                path: ALPHA_LOGICAL.into(),
+                content: content.into(),
+                expected_revision: plan_revision(&p, "alpha"),
+            },
+        )
+        .unwrap()
+    };
+    let before = digest();
+    // Identical bytes: a no-op write, from == to, digest unchanged.
+    write(ALPHA_PLAN);
+    assert_eq!(digest(), before);
+    let first = events(&sink);
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].from, first[0].to);
+    // A real write moves the digest and the event reports the move.
+    write("# Alpha plan\n\n### Task 1: First\n- [x] one\n- [x] two\n");
+    let after = digest();
+    assert_ne!(before, after);
+    let all = events(&sink);
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[1].from, before);
+    assert_eq!(all[1].to, after);
+    assert_ne!(all[1].from, all[1].to);
 }
 
 /// The plan's hash without going through `status` (which refuses an ambiguous name).
@@ -1824,6 +1966,8 @@ fn feature_status_json_matches_the_typed_api() {
     let text = text.text();
     assert!(serde_json::from_str::<Value>(&text).is_err(), "{text}");
     assert!(text.contains("Task 1\tin-progress\tFirst"), "{text}");
+    // The store the answer came from is stated, as in every other human text form.
+    assert!(text.contains("\nstore\trepo\n"), "{text}");
 }
 
 #[test]

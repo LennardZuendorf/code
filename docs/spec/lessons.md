@@ -1123,3 +1123,9 @@ Tags make entries retrievable — scan for tags matching the work in hand.
 **Rule:** Compare a failing timing test against a clean checkout of the base on the same machine before calling it a regression. Run suites that time `doctor` with no live cursor in the worktree.
 **Tags:** tests, performance, flow, doctor, verification
 **Date:** 2026-11-29
+
+### Gate a write on the set the answer reports, not on a wider match
+**Pattern:** `feature write` checked a path against every file whose name matched the feature, while `status`, the digest and the change event used the one resolved layer's newest design and plan. A write to the other layer's file, or to an older dated plan, committed but left the digest and the event unchanged, and a forced layer switched silently.
+**Rule:** When an op's answer (status, digest, event) is derived from one resolved set, gate reads and writes on that same set, never on a looser name match. Test each way a file can match the name yet fall outside the set: the other layer, an older dated file, a lower-priority backend.
+**Tags:** spec, feature, tools, review
+**Date:** 2026-11-30
