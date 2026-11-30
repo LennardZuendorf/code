@@ -1,0 +1,63 @@
+name: Verify vibe formula
+
+# Tap-side check for Formula/vibe.rb. Lives beside the shards-cli workflow
+# (.github/workflows/verify.yml), which owns its own formula and cask, so the two
+# can be rendered independently without either overwriting the other.
+
+on:
+  push:
+    paths:
+      - Formula/vibe.rb
+      - .github/workflows/verify-vibe.yml
+  pull_request:
+    paths:
+      - Formula/vibe.rb
+      - .github/workflows/verify-vibe.yml
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    name: ruby syntax
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Ruby syntax
+        run: ruby -c Formula/vibe.rb
+
+  audit:
+    name: style and audit
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Tap style
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          set -eu
+          tap="{{TAP_NAME}}"
+          if ! command -v brew >/dev/null 2>&1; then
+            echo "Homebrew is not installed on this runner; skipping brew style"
+            exit 0
+          fi
+          brew tap --custom-remote "$tap" "$GITHUB_WORKSPACE"
+          if brew commands --quiet | grep -qx trust; then brew trust --tap "$tap"; fi
+          brew style Formula/vibe.rb
+      - name: Audit stable metadata (online)
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          set -eu
+          tap="{{TAP_NAME}}"
+          if ! curl -fsS -m 15 -o /dev/null "https://github.com/{{RELEASE_REPOSITORY}}"; then
+            echo "no network to github.com; skipping brew audit --online"
+            exit 0
+          fi
+          brew audit --strict --online "$tap/vibe"

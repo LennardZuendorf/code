@@ -1,0 +1,55 @@
+class Vibe < Formula
+  desc "Spec-first workflow harness for coding agents"
+  homepage "https://github.com/{{RELEASE_REPOSITORY}}"
+  version "{{VERSION}}"
+  license "MIT"
+
+  on_macos do
+    on_arm do
+      url "{{MACOS_ARM_URL}}"
+      sha256 "{{MACOS_ARM_SHA}}"
+    end
+
+    on_intel do
+      url "{{MACOS_INTEL_URL}}"
+      sha256 "{{MACOS_INTEL_SHA}}"
+    end
+  end
+
+  on_linux do
+    on_arm do
+      url "{{LINUX_ARM_URL}}"
+      sha256 "{{LINUX_ARM_SHA}}"
+    end
+
+    on_intel do
+      url "{{LINUX_INTEL_URL}}"
+      sha256 "{{LINUX_INTEL_SHA}}"
+    end
+  end
+
+  def install
+    bin.install "vibe"
+    # Compatibility names: `vibe-spec` and `vibe-flow` are multicall aliases of the
+    # same binary, exactly as install.sh creates them beside the installed `vibe`.
+    bin.install_symlink "vibe" => "vibe-spec"
+    bin.install_symlink "vibe" => "vibe-flow"
+  end
+
+  def caveats
+    <<~EOS
+      vibe-spec and vibe-flow are compatibility symlinks to vibe. Both names run the
+      same binary; the subcommands (for example `vibe spec validate`) are unchanged.
+    EOS
+  end
+
+  test do
+    assert_match(/^vibe #{Regexp.escape(version.to_s)}$/, shell_output("#{bin}/vibe --version").strip)
+
+    %w[vibe-spec vibe-flow].each do |name|
+      link = bin/name
+      assert_predicate link, :symlink?
+      assert_equal (bin/"vibe").realpath, link.realpath
+    end
+  end
+end

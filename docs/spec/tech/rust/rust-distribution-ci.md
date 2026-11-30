@@ -3,6 +3,8 @@ type: tech
 applies:
   - "install.sh"
   - "scripts/package-release.sh"
+  - "scripts/release/homebrew.sh"
+  - "packaging/homebrew/**"
   - ".github/**"
 updated: 2026-11-30
 ---
@@ -36,6 +38,11 @@ and `vibe doctor`.
 
 `install.sh` never registers agents; `vibe install` does, and records every action so
 `vibe uninstall` reverses only what it recorded ([installer](../../areas/installer.md)).
+
+## Homebrew tap
+
+`scripts/release/homebrew.sh` renders the formula from verified release assets; the tap is
+shared with `shards-cli`, so vibe writes sibling files ([homebrew tap](rust-homebrew-tap.md)).
 
 ## CI matrix
 

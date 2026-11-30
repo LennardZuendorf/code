@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/run.sh — combined test runner: spec + flow + adapters + hookshim + engine + oracles + contracts + literals + skills + bootstrap + release suites, plus live vibe-spec checks.
+# tests/run.sh — combined test runner: spec + flow + adapters + hookshim + engine + oracles + contracts + literals + skills + bootstrap + release + homebrew suites, plus live vibe-spec checks.
 #
 # This is a reporter/aggregator: it runs ALL suites even when one fails, prints a
 # per-suite PASS/FAIL line plus a final summary, and exits non-zero if any suite
@@ -63,8 +63,8 @@ fi
 # adapters folded under flow/tests/adapters), and the JS engine suite under
 # flow/engine/tests. `engine` runs under `node`, not `bash` — everything else
 # does — so interpreter is its own parallel array rather than assumed.
-SUITE_NAMES=(spec flow adapters hookshim engine oracles contracts literals skills bootstrap release)
-SUITE_INTERPRETERS=("$SELF_BASH" "$SELF_BASH" "$SELF_BASH" "$SELF_BASH" node "$SELF_BASH" "$SELF_BASH" "$SELF_BASH" "$SELF_BASH" "$SELF_BASH" "$SELF_BASH")
+SUITE_NAMES=(spec flow adapters hookshim engine oracles contracts literals skills bootstrap release homebrew)
+SUITE_INTERPRETERS=("$SELF_BASH" "$SELF_BASH" "$SELF_BASH" "$SELF_BASH" node "$SELF_BASH" "$SELF_BASH" "$SELF_BASH" "$SELF_BASH" "$SELF_BASH" "$SELF_BASH" "$SELF_BASH")
 SUITE_SCRIPTS=(
   "spec/tests/run.sh"
   "flow/tests/run.sh"
@@ -77,6 +77,7 @@ SUITE_SCRIPTS=(
   "tests/skills/run.sh"
   "tests/install-bootstrap.sh"
   "tests/release-package.sh"
+  "tests/release-homebrew.sh"
 )
 
 overall=0
