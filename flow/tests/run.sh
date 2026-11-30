@@ -397,7 +397,7 @@ while IFS= read -r st; do
 done < <(jq -r '.states | keys[]' "$MACHINE")
 avg_bytes=$((total_bytes / order_count))
 assert_eq "skills-v2" "all orders blocks stay within 400 bytes" "$over_budget" ""
-assert_eq "skills-v2" "average orders block stays within 280 bytes" "$([[ "$avg_bytes" -le 280 ]] && echo ok)" "ok"
+assert_eq "skills-v2" "average orders block stays within 275 bytes" "$([[ "$avg_bytes" -le 275 ]] && echo ok)" "ok"
 assert_eq "skills-v2" "confirm appears only in gate orders" "$bad_gate" ""
 
 missing_accept=""; has_rubric=""
