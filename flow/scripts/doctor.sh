@@ -203,6 +203,20 @@ else
   fi
 fi
 
+# delegate-returned hook (Task 4.3): Claude wires it as PostToolUse (Agent|Task); the
+# other install.sh hosts have no equivalent hook, which is informational, never a failure.
+_dr=delegate-returned.sh
+if [[ ! -f "$CLAUDE_HOOKS_DIR/$_dr" ]]; then
+  warn adapter.delegate-returned ".claude/hooks/$_dr missing — re-run install.sh"
+elif [[ -f "$SETTINGS" ]] && grep -qF "$_dr" "$SETTINGS"; then
+  ok adapter.delegate-returned "PostToolUse Agent|Task wired in .claude/settings.json"
+else
+  warn adapter.delegate-returned "hook present but NOT wired in .claude/settings.json (PostToolUse Agent|Task) — re-run install.sh"
+fi
+for _h in opencode codex droid; do
+  printf 'info adapter.delegate-returned.%s skipped (no equivalent hook)\n' "$_h"
+done
+
 # instruction coverage (flow-legibility/5): the working-model doctrine reaches the
 # agent via the <!-- vibe:doctrine --> block (rendered into AGENTS.md / emitted by
 # the SessionStart hook) OR a wired SessionStart hook. Warn only when neither.

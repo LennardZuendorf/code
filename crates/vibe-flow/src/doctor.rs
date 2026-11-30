@@ -302,11 +302,48 @@ fn check_adapter(root: &Path) -> Adapter {
             ".claude/settings.json absent and hook scripts missing — re-run install.sh",
         ));
     }
+    lines.push_str(&check_delegate_returned(
+        root,
+        settings_present,
+        &settings_text,
+    ));
     Adapter {
         lines,
         settings_present,
         settings_text,
     }
+}
+
+/// The delegate-returned hook is wired as PostToolUse (Agent|Task) on Claude
+/// only; hosts without an equivalent hook get an informational line.
+const DELEGATE_HOOK: &str = "delegate-returned.sh";
+const HOSTS_WITHOUT_DELEGATE_HOOK: [&str; 3] = ["opencode", "codex", "droid"];
+
+fn check_delegate_returned(root: &Path, settings_present: bool, settings_text: &str) -> String {
+    let mut lines = String::new();
+    let script = root.join(".claude").join("hooks").join(DELEGATE_HOOK);
+    if !is_regular_file(&script) {
+        lines.push_str(&warn(
+            "adapter.delegate-returned",
+            &format!(".claude/hooks/{DELEGATE_HOOK} missing — re-run install.sh"),
+        ));
+    } else if settings_present && settings_text.contains(DELEGATE_HOOK) {
+        lines.push_str(&ok(
+            "adapter.delegate-returned",
+            "PostToolUse Agent|Task wired in .claude/settings.json",
+        ));
+    } else {
+        lines.push_str(&warn(
+            "adapter.delegate-returned",
+            "hook present but NOT wired in .claude/settings.json (PostToolUse Agent|Task) — re-run install.sh",
+        ));
+    }
+    for host in HOSTS_WITHOUT_DELEGATE_HOOK {
+        lines.push_str(&format!(
+            "info adapter.delegate-returned.{host} skipped (no equivalent hook)\n"
+        ));
+    }
+    lines
 }
 
 /// `find <dir> -maxdepth N -type f -name plugin.json -path '*vibe*'` — the
@@ -602,11 +639,19 @@ mod tests {
             "{\"flow\":\"idle\",\"phase\":\"idle\",\"feature\":null,\"updated\":\"2026-01-01T00:00:00Z\"}\n",
         )
         .expect("cursor");
-        for script in super::HOOK_SCRIPTS {
+        for script in super::HOOK_SCRIPTS
+            .iter()
+            .copied()
+            .chain([super::DELEGATE_HOOK])
+        {
             fs::create_dir_all(root.join(".claude/hooks")).expect("hooks");
             fs::write(root.join(".claude/hooks").join(script), "#!/bin/sh\n").expect("hook");
         }
-        let settings = format!("{{\"hooks\":\"{}\"}}\n", super::HOOK_SCRIPTS.join(" "));
+        let settings = format!(
+            "{{\"hooks\":\"{} {}\"}}\n",
+            super::HOOK_SCRIPTS.join(" "),
+            super::DELEGATE_HOOK
+        );
         fs::write(root.join(".claude/settings.json"), settings).expect("settings");
         let paths = FlowPaths::resolve(Some(&root), None, &root, &NoEnv);
         let out = run(&paths, &options());
@@ -619,7 +664,7 @@ mod tests {
             .map(|line| line.split_whitespace().nth(1).unwrap_or(""))
             .collect();
         assert_eq!(
-            &ids[..13],
+            &ids[..17],
             [
                 "tool.jq",
                 "tool.node",
@@ -632,11 +677,15 @@ mod tests {
                 "adapter.script.pre-tool-use-guard.sh",
                 "adapter.script.stop-gate.sh",
                 "adapter.activation",
+                "adapter.delegate-returned",
+                "adapter.delegate-returned.opencode",
+                "adapter.delegate-returned.codex",
+                "adapter.delegate-returned.droid",
                 "instruction.coverage",
                 "deps.manifest",
             ]
         );
-        assert!(ids[13..].iter().all(|id| id.starts_with("dep.")), "{ids:?}");
+        assert!(ids[17..].iter().all(|id| id.starts_with("dep.")), "{ids:?}");
         assert!(
             out.stdout
                 .contains("ok   machine state-machine.json present")
@@ -658,6 +707,51 @@ mod tests {
             "{:?}",
             out.stdout
         );
+    }
+
+    #[test]
+    fn task_4_3_delegate_returned_reports_wired_unwired_and_absent() {
+        let root = scratch("delegate");
+        let hooks = root.join(".claude/hooks");
+        fs::create_dir_all(&hooks).expect("hooks");
+        let line = |root: &Path| {
+            let paths = FlowPaths::resolve(Some(root), None, root, &NoEnv);
+            let out = run(&paths, &options());
+            assert_eq!(out.code, 0);
+            out.stdout
+                .lines()
+                .filter(|l| l.contains("adapter.delegate-returned"))
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let skipped = [
+            "info adapter.delegate-returned.opencode skipped (no equivalent hook)",
+            "info adapter.delegate-returned.codex skipped (no equivalent hook)",
+            "info adapter.delegate-returned.droid skipped (no equivalent hook)",
+        ];
+        let absent = line(&root);
+        assert_eq!(
+            absent[0],
+            "warn adapter.delegate-returned .claude/hooks/delegate-returned.sh missing — re-run install.sh"
+        );
+        assert_eq!(&absent[1..], skipped);
+        fs::write(hooks.join("delegate-returned.sh"), "#!/bin/sh\n").expect("script");
+        let unwired = line(&root);
+        assert_eq!(
+            unwired[0],
+            "warn adapter.delegate-returned hook present but NOT wired in .claude/settings.json (PostToolUse Agent|Task) — re-run install.sh"
+        );
+        fs::write(
+            root.join(".claude/settings.json"),
+            "{\"hooks\":\"delegate-returned.sh\"}\n",
+        )
+        .expect("settings");
+        let wired = line(&root);
+        assert_eq!(
+            wired[0],
+            "ok   adapter.delegate-returned PostToolUse Agent|Task wired in .claude/settings.json"
+        );
+        assert_eq!(&wired[1..], skipped);
     }
 
     #[test]

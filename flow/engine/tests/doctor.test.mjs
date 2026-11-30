@@ -277,6 +277,33 @@ function addSettings(sandbox, wiredNames) {
   writeFileSync(path.join(sandbox.dir, '.claude', 'settings.json'), `${JSON.stringify(body, null, 2)}\n`);
 }
 
+const DELEGATE_HOOK = 'delegate-returned.sh';
+
+// Task 4.3: the PostToolUse (Agent|Task) delegate-returned hook. `script`
+// writes .claude/hooks/delegate-returned.sh; `wired` appends its settings.json
+// entry (settings.json must already exist, or is created).
+function addDelegateHook(sandbox, { script = true, wired = true } = {}) {
+  if (script) {
+    mkdirSync(path.join(sandbox.dir, '.claude', 'hooks'), { recursive: true });
+    writeFileSync(path.join(sandbox.dir, '.claude', 'hooks', DELEGATE_HOOK), '#!/usr/bin/env bash\necho stub\n');
+  }
+  if (wired) {
+    const sp = path.join(sandbox.dir, '.claude', 'settings.json');
+    let body = { hooks: {} };
+    try {
+      body = JSON.parse(readFileSync(sp, 'utf8'));
+    } catch {}
+    body.hooks.PostToolUse = [
+      {
+        matcher: 'Agent|Task',
+        hooks: [{ type: 'command', command: `bash "$CLAUDE_PROJECT_DIR/.claude/hooks/${DELEGATE_HOOK}"`, timeout: 10 }],
+      },
+    ];
+    mkdirSync(path.dirname(sp), { recursive: true });
+    writeFileSync(sp, `${JSON.stringify(body, null, 2)}\n`);
+  }
+}
+
 // A fully "healthy install" sandbox — every check ok. Individual tests
 // mutate/omit pieces of this to force specific warns.
 function makeHealthySandbox() {
@@ -288,6 +315,7 @@ function makeHealthySandbox() {
   addSkillMd(sandbox);
   addHooks(sandbox);
   addSettings(sandbox, HOOK_SCRIPTS);
+  addDelegateHook(sandbox);
   addDeps(sandbox);
   sandbox.specBin = addSpecBin(sandbox);
   return sandbox;
@@ -901,6 +929,89 @@ test('parity: adapter — settings.json absent AND scripts missing', () => {
 // ---------------------------------------------------------------------------
 // instruction.coverage — three carriers, independently and combined.
 // ---------------------------------------------------------------------------
+
+// Task 4.3 — adapter.delegate-returned. The plan names the check
+// `adapter.subagent-stop`; the carrier chosen in Task 4.1 is PostToolUse
+// (matcher Agent|Task), so the id names the engine command instead.
+const HOSTS_WITHOUT_HOOK = ['opencode', 'codex', 'droid'];
+
+function delegateLines(stdout) {
+  return stdout.split('\n').filter((l) => l.includes('adapter.delegate-returned'));
+}
+
+test('Task 4.3: adapter.delegate-returned ok when script present and wired, and matches the oracle', () => {
+  const sandbox = makeHealthySandbox();
+  try {
+    const e = runEngine(sandbox);
+    const o = runOracle(sandbox);
+    assertEqual(e.code, 0);
+    const lines = delegateLines(e.stdout);
+    assertEqual(lines[0], 'ok   adapter.delegate-returned PostToolUse Agent|Task wired in .claude/settings.json');
+    assertEqual(lines.length, 4);
+    for (const h of HOSTS_WITHOUT_HOOK) {
+      assert(
+        lines.includes(`info adapter.delegate-returned.${h} skipped (no equivalent hook)`),
+        `missing skipped line for ${h}:\n${lines.join('\n')}`,
+      );
+    }
+    assertEqual(e.stdout, o.stdout);
+  } finally {
+    cleanupAll(sandbox);
+  }
+});
+
+test('Task 4.3: adapter.delegate-returned warns when the script is present but not wired', () => {
+  const sandbox = makeBaseSandbox();
+  addSpecSkill(sandbox, 'realdir');
+  addHooks(sandbox);
+  addSettings(sandbox, HOOK_SCRIPTS);
+  addDelegateHook(sandbox, { script: true, wired: false });
+  try {
+    const e = runEngine(sandbox);
+    const o = runOracle(sandbox);
+    assertEqual(e.code, 0);
+    assertEqual(
+      delegateLines(e.stdout)[0],
+      'warn adapter.delegate-returned hook present but NOT wired in .claude/settings.json (PostToolUse Agent|Task) — re-run install.sh',
+    );
+    assertEqual(e.stdout, o.stdout);
+  } finally {
+    cleanupAll(sandbox);
+  }
+});
+
+test('Task 4.3: adapter.delegate-returned warns re-run install.sh when the script is absent', () => {
+  const sandbox = makeBaseSandbox();
+  addSpecSkill(sandbox, 'realdir');
+  addHooks(sandbox);
+  addSettings(sandbox, HOOK_SCRIPTS);
+  try {
+    const e = runEngine(sandbox);
+    const o = runOracle(sandbox);
+    assertEqual(e.code, 0);
+    assertEqual(
+      delegateLines(e.stdout)[0],
+      'warn adapter.delegate-returned .claude/hooks/delegate-returned.sh missing — re-run install.sh',
+    );
+    assertEqual(e.stdout, o.stdout);
+  } finally {
+    cleanupAll(sandbox);
+  }
+});
+
+test('Task 4.3: host lines are informational, never warn or fail', () => {
+  const sandbox = makeBaseSandbox();
+  try {
+    const e = runEngine(sandbox);
+    assertEqual(e.code, 0);
+    for (const h of HOSTS_WITHOUT_HOOK) {
+      const line = delegateLines(e.stdout).find((l) => l.includes(`.${h} `));
+      assertEqual(line, `info adapter.delegate-returned.${h} skipped (no equivalent hook)`);
+    }
+  } finally {
+    cleanupAll(sandbox);
+  }
+});
 
 test('parity: instruction.coverage — no carriers at all warns', () => {
   const sandbox = makeHealthySandbox();
