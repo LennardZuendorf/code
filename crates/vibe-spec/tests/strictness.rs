@@ -535,21 +535,26 @@ fn hits<'a>(v: &'a serde_json::Value, id: &str, needle: &str) -> Vec<&'a serde_j
 
 #[test]
 fn every_check_is_either_triggered_or_pending() {
-    assert!(PENDING.is_empty(), "F17 leaves no check untriggered");
     let all = registered();
-    for id in PENDING {
-        assert!(
-            all.iter().any(|r| r == id),
-            "{id}: PENDING but not registered"
-        );
-    }
-    for id in registered() {
-        let pending = PENDING.contains(&id.as_str());
-        assert!(
-            trigger(&id).is_some() != pending,
-            "{id}: needs exactly one of a trigger or a PENDING entry"
-        );
-    }
+    assert!(
+        !all.is_empty(),
+        "validate registered no checks — this test asserted nothing"
+    );
+    // F17 leaves none pending, but the guard compares the two live sets rather
+    // than asserting a const is empty: `PENDING.is_empty()` folds to `true` at
+    // compile time and no change to the registry can ever falsify it (#135).
+    let mut untriggered: Vec<&str> = all
+        .iter()
+        .map(String::as_str)
+        .filter(|id| trigger(id).is_none())
+        .collect();
+    let mut pending: Vec<&str> = PENDING.to_vec();
+    untriggered.sort_unstable();
+    pending.sort_unstable();
+    assert_eq!(
+        untriggered, pending,
+        "every registered check needs exactly one of a trigger or a PENDING entry"
+    );
 }
 
 #[test]

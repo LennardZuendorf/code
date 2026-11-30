@@ -1,5 +1,6 @@
-# MSRV (D19). Bumped only at a tagged release. CI's stable leg overrides
-# this with RUSTUP_TOOLCHAIN; local Homebrew cargo (no rustup) ignores it.
+# MSRV (D19). Bumped only at a tagged release. CI's rust-check lints on this
+# pin and rust-test runs it, so a local `cargo clippy` matches CI; the test
+# matrix also carries a stable leg. Local Homebrew cargo (no rustup) ignores it.
 [toolchain]
 channel = "1.88"
 components = ["clippy", "rustfmt"]

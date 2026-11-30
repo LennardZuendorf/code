@@ -4,7 +4,7 @@ applies:
   - "install.sh"
   - "scripts/package-release.sh"
   - ".github/**"
-updated: 2026-11-29
+updated: 2026-11-30
 ---
 
 # Distribution
@@ -41,8 +41,8 @@ and `vibe doctor`.
 
 | Job | Runs |
 |---|---|
-| `rust-check` | fmt, clippy `-D warnings`, `cargo-deny` (the bash job holds `check`) |
-| `rust-test` | unit + integration, 3 OS x stable + MSRV |
+| `rust-check` | fmt, clippy `-D warnings`, `cargo-deny` on the pinned 1.88 toolchain, so a local `cargo clippy` matches CI (the bash job holds `check`) |
+| `rust-test` | unit + integration, 2 OS x stable + MSRV |
 | `parity` | `crates/vibe-parity` vs. the frozen oracles |
 | `shellcheck` | `install.sh`, `scripts/package-release.sh` and the retained hook scripts |
 | `cross-smoke` | build all targets; `--version` under qemu for aarch64-linux |

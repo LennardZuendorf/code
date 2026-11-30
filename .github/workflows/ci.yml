@@ -228,9 +228,10 @@ jobs:
     name: rust — fmt, clippy, deny
     runs-on: ubuntu-latest
     env:
-      # fmt and clippy run on stable, the toolchain they were authored
-      # against; rust-test's 1.88 leg proves MSRV.
-      RUSTUP_TOOLCHAIN: stable
+      # The pin is the contract (#135): a contributor's `cargo clippy` obeys
+      # rust-toolchain.toml, so CI lints on the same toolchain. Linting on
+      # stable here hid a pinned-toolchain failure that only appeared locally.
+      RUSTUP_TOOLCHAIN: '1.88'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -238,7 +239,7 @@ jobs:
           persist-credentials: false
 
       - name: Toolchain
-        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
+        run: rustup toolchain install 1.88 --profile minimal --component clippy,rustfmt
 
       - name: Format
         run: cargo fmt --all --check
