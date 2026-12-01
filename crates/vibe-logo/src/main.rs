@@ -1,59 +1,49 @@
 //! Renders the vibe wordmark as a deterministic rainbow pixel-art SVG.
 //!
-//! This is a development tool, not part of the shipped `vibe` binary. It has no
-//! dependencies, reads no image files, and defines its bitmap font in code so
-//! the output is reproducible from source alone.
+//! This is a development tool, not part of the shipped `vibe` binary. It has a
+//! single runtime dependency (`fontdue`) and rasterises the word from the
+//! vendored, OFL-licensed `Press Start 2P` font at build time; the emitted SVG
+//! contains no font reference and no embedded raster — only `<rect>` pixels.
 //!
 //! Run with `cargo run -p vibe-logo`; it writes `docs/img/logo.svg`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// Width of one glyph cell, in font pixels.
-const GLYPH_W: usize = 5;
-/// Height of one glyph cell, in font pixels.
-const GLYPH_H: usize = 7;
-/// Empty columns between glyphs, in font pixels.
-const GLYPH_GAP: usize = 1;
-/// Dark border around the wordmark, in font pixels.
-const MARGIN: usize = 2;
-/// SVG units per font pixel. Keeps the font blocky while leaving room for a
-/// 1-unit keyline instead of a cell-thick one.
-const SUB: usize = 4;
-/// Pixels per SVG unit in the emitted `width`/`height` attributes.
-const SCALE: usize = 5;
+use fontdue::{Font, FontSettings};
 
-/// The wordmark, 5x7 per glyph. `1` is ink, `0` is ground.
+/// The vendored font. SIL Open Font License 1.1; see `assets/OFL.txt`.
+const FONT_BYTES: &[u8] = include_bytes!("../assets/PressStart2P-Regular.ttf");
+
+/// The wordmark text. Lowercase, four glyphs.
+const WORD: &str = "vibe";
+
+/// Rasterisation size in font pixels.
 ///
-/// Classic LCD shapes: a `v` that stays parallel for three rows before it
-/// converges, an `i` with a detached dot, a `b` with an ascender and a closed
-/// bowl, and an `e` whose lower-right aperture stays open.
-const GLYPHS: [(char, [&str; GLYPH_H]); 4] = [
-    (
-        'v',
-        [
-            "00000", "10001", "10001", "10001", "01010", "00100", "00000",
-        ],
-    ),
-    (
-        'i',
-        [
-            "00100", "00000", "00100", "00100", "00100", "00100", "00000",
-        ],
-    ),
-    (
-        'b',
-        [
-            "10000", "10000", "11110", "10001", "10001", "11110", "00000",
-        ],
-    ),
-    (
-        'e',
-        [
-            "00000", "01110", "10001", "11110", "10000", "01110", "00000",
-        ],
-    ),
-];
+/// Press Start 2P draws 2 px stems at 8 px and 4 px at 16 px, but its counters
+/// are only 1 px and 2 px tall there: a true 1 px dilation then fills them, and
+/// the `e` renders as a solid block with white slots. At 24 px the same design
+/// has 6 px stems and 3 px counters, so a 1 px keyline leaves every counter
+/// dark, while the grid stays coarse (~100 units across) and the strokes stay
+/// in the 5-6 px range the wordmark is modelled on.
+const PX: f32 = 24.0;
+
+/// Coverage at or above this value becomes ink. Everything else is ground, so
+/// the output has no antialiased pixels at all.
+const INK_THRESHOLD: u8 = 128;
+
+/// Empty pixels around the ink. One for the outline, one for the shadow.
+const PAD: i32 = 2;
+
+/// Emitted `width` in CSS pixels; the height follows the grid's aspect ratio.
+const DISPLAY_W: usize = 360;
+
+/// Dark ground.
+const GROUND: &str = "#0b1020";
+/// White 1-pixel keyline.
+const OUTLINE: &str = "#ffffff";
+/// Grey extrusion, one pixel down-right of the keyline.
+const SHADOW: &str = "#4a5068";
 
 /// Rainbow ramp sampled left-to-right from the previous `docs/img/logo.png`.
 ///
@@ -70,46 +60,96 @@ const RAMP: [(f32, &str); 8] = [
     (1.00, "#7b5be8"), // purple
 ];
 
-const WORD_W: usize = GLYPHS.len() * GLYPH_W + (GLYPHS.len() - 1) * GLYPH_GAP;
-const VIEW_W: usize = (WORD_W + 2 * MARGIN) * SUB;
-const VIEW_H: usize = (GLYPH_H + 2 * MARGIN) * SUB;
+/// Extra pixels between glyph advances, so neighbouring keylines do not merge.
+const TRACKING: i32 = 2;
 
-type Cell = (isize, isize);
+type Cell = (i32, i32);
 
-/// Ink cells of one glyph at font resolution, in row/column order.
-fn glyph_cells(index: usize) -> Vec<(usize, usize)> {
-    let origin_x = MARGIN + index * (GLYPH_W + GLYPH_GAP);
-    let mut cells = Vec::new();
-    for (row, line) in GLYPHS[index].1.iter().enumerate() {
-        for (col, px) in line.bytes().enumerate() {
-            if px == b'1' {
-                cells.push((origin_x + col, MARGIN + row));
-            }
-        }
-    }
-    cells
+/// One rasterised glyph, positioned on a shared baseline at y = 0.
+struct Glyph {
+    /// Ink pixels relative to the artwork origin, in row/column order.
+    ink: Vec<Cell>,
 }
 
-/// Ink cells of the whole word, in glyph/row/column order.
-fn ink_cells() -> Vec<(usize, usize)> {
-    (0..GLYPHS.len()).flat_map(glyph_cells).collect()
+/// The laid-out wordmark.
+struct Artwork {
+    width: usize,
+    height: usize,
+    ink: BTreeSet<Cell>,
+    /// Ink pixels counted per glyph before placement. Equal to `ink.len()`
+    /// unless glyphs overlap.
+    glyph_pixels: usize,
 }
 
-/// One glyph expanded to SVG units: every font pixel becomes a `SUB`-sized
-/// block. The returned pairs are the ink and its eight-neighbour ring, so each
-/// glyph gets an identically weighted 1-unit keyline no matter its shape.
-fn glyph_units(index: usize) -> (BTreeSet<Cell>, BTreeSet<Cell>) {
-    let mut ink = BTreeSet::new();
-    for (x, y) in glyph_cells(index) {
-        for dy in 0..SUB {
-            for dx in 0..SUB {
-                ink.insert(((x * SUB + dx) as isize, (y * SUB + dy) as isize));
+/// Parse the embedded font. A corrupt vendored asset is a programming error,
+/// so this panics rather than threading a `Result` through every call site.
+fn font() -> Font {
+    match Font::from_bytes(FONT_BYTES, FontSettings::default()) {
+        Ok(font) => font,
+        Err(err) => panic!("vendored Press Start 2P failed to parse: {err}"),
+    }
+}
+
+/// Rasterise every glyph with hard (thresholded) coverage edges.
+fn glyphs() -> Vec<Glyph> {
+    let font = font();
+    let mut glyphs = Vec::new();
+    let mut pen_x = 0i32;
+
+    for ch in WORD.chars() {
+        let (metrics, bitmap) = font.rasterize(ch, PX);
+        let top = -(metrics.ymin + metrics.height as i32);
+        let mut ink = Vec::new();
+
+        for row in 0..metrics.height {
+            for col in 0..metrics.width {
+                if bitmap[row * metrics.width + col] >= INK_THRESHOLD {
+                    ink.push((pen_x + metrics.xmin + col as i32, top + row as i32));
+                }
             }
         }
+
+        glyphs.push(Glyph { ink });
+        pen_x += metrics.advance_width.round() as i32 + TRACKING;
     }
 
+    glyphs
+}
+
+/// Lay the glyphs out, trim to the ink bounds and add the pad.
+fn artwork() -> Artwork {
+    let glyphs = glyphs();
+    let mut cells = BTreeSet::new();
+    let mut glyph_pixels = 0;
+
+    for glyph in &glyphs {
+        glyph_pixels += glyph.ink.len();
+        cells.extend(glyph.ink.iter().copied());
+    }
+
+    let min_x = cells.iter().map(|cell| cell.0).min().unwrap_or(0);
+    let min_y = cells.iter().map(|cell| cell.1).min().unwrap_or(0);
+    let max_x = cells.iter().map(|cell| cell.0).max().unwrap_or(0);
+    let max_y = cells.iter().map(|cell| cell.1).max().unwrap_or(0);
+
+    let shift = (PAD - min_x, PAD - min_y);
+    let ink = cells
+        .into_iter()
+        .map(|(x, y)| (x + shift.0, y + shift.1))
+        .collect::<BTreeSet<_>>();
+
+    Artwork {
+        width: (max_x - min_x + 1) as usize + 2 * PAD as usize,
+        height: (max_y - min_y + 1) as usize + 2 * PAD as usize,
+        ink,
+        glyph_pixels,
+    }
+}
+
+/// A true eight-neighbour dilation of the ink, minus the ink itself.
+fn outline(ink: &BTreeSet<Cell>) -> BTreeSet<Cell> {
     let mut ring = BTreeSet::new();
-    for &(x, y) in &ink {
+    for &(x, y) in ink {
         for dy in -1..=1 {
             for dx in -1..=1 {
                 let cell = (x + dx, y + dy);
@@ -119,91 +159,65 @@ fn glyph_units(index: usize) -> (BTreeSet<Cell>, BTreeSet<Cell>) {
             }
         }
     }
-    (ink, ring)
+    ring
 }
 
-/// The keyline as horizontal runs `(x, y, width)` in unit coordinates.
-///
-/// Dilation is done per glyph and nothing is shifted: the outline is a true
-/// 1-unit ring in all eight directions, so its weight is uniform.
-fn outline_runs() -> Vec<(isize, isize, usize)> {
-    let mut ring = BTreeSet::new();
-    for index in 0..GLYPHS.len() {
-        let (_, glyph_ring) = glyph_units(index);
-        ring.extend(glyph_ring);
-    }
-
-    let mut rows: BTreeMap<isize, Vec<isize>> = BTreeMap::new();
-    for (x, y) in ring {
-        rows.entry(y).or_default().push(x);
-    }
-
-    let mut runs = Vec::new();
-    for (y, xs) in rows {
-        let mut iter = xs.into_iter().peekable();
-        while let Some(start) = iter.next() {
-            let mut width = 1;
-            let mut last = start;
-            while let Some(&next) = iter.peek() {
-                if next != last + 1 {
-                    break;
-                }
-                last = next;
-                width += 1;
-                iter.next();
-            }
-            runs.push((start, y, width));
+/// The keyline silhouette shifted one pixel down-right, minus the silhouette
+/// itself: the grey extrusion sits *behind* the outline, never on top of it.
+fn shadow(ink: &BTreeSet<Cell>, outline: &BTreeSet<Cell>) -> BTreeSet<Cell> {
+    let mut cells = BTreeSet::new();
+    for &(x, y) in ink.iter().chain(outline.iter()) {
+        let cell = (x + 1, y + 1);
+        if !ink.contains(&cell) && !outline.contains(&cell) {
+            cells.insert(cell);
         }
     }
-    runs
+    cells
 }
 
-fn push_rects(svg: &mut String, cells: &[(usize, usize)], size: usize, class: &str) {
-    for &(x, y) in cells {
+/// Emit one unit rect per pixel, row-major so the file is stable.
+fn push_rects(svg: &mut String, cells: &BTreeSet<Cell>, class: &str) {
+    let mut cells: Vec<Cell> = cells.iter().copied().collect();
+    cells.sort_by_key(|(x, y)| (*y, *x));
+    for (x, y) in cells {
         svg.push_str(&format!(
-            "    <rect class=\"{class}\" x=\"{}\" y=\"{}\" width=\"{size}\" height=\"{size}\"/>\n",
-            x * SUB,
-            y * SUB
-        ));
-    }
-}
-
-/// Emit runs of unit cells as rects. Unused while the keyline is disabled — the
-/// ring tests still exercise the ring, so this stays for the larger-grid variant.
-#[allow(dead_code)]
-fn push_runs(svg: &mut String, runs: &[(isize, isize, usize)], class: &str) {
-    for &(x, y, width) in runs {
-        svg.push_str(&format!(
-            "    <rect class=\"{class}\" x=\"{x}\" y=\"{y}\" width=\"{width}\" height=\"1\"/>\n"
+            "    <rect class=\"{class}\" x=\"{x}\" y=\"{y}\" width=\"1\" height=\"1\"/>\n"
         ));
     }
 }
 
 /// Render the wordmark. Pure: identical output on every call and platform.
 fn render() -> String {
-    let outline = outline_runs();
+    let art = artwork();
+    debug_assert_eq!(
+        art.ink.len(),
+        art.glyph_pixels,
+        "glyph bitmaps overlap in the layout"
+    );
+    let outline = outline(&art.ink);
+    let shadow = shadow(&art.ink, &outline);
+    let display_h = (DISPLAY_W as f32 * art.height as f32 / art.width as f32).round() as usize;
+    let ink_left = PAD as f32;
+    let ink_right = (art.width as i32 - PAD) as f32;
 
     let mut svg = String::new();
     svg.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     svg.push_str("<!-- Generated by `cargo run -p vibe-logo`. Do not edit by hand. -->\n");
     svg.push_str(&format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {VIEW_W} {VIEW_H}\" \
-         width=\"{}\" height=\"{}\" shape-rendering=\"crispEdges\" role=\"img\" \
-         aria-label=\"vibe\">\n",
-        VIEW_W * SCALE,
-        VIEW_H * SCALE
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {} {}\" \
+         width=\"{DISPLAY_W}\" height=\"{display_h}\" shape-rendering=\"crispEdges\" \
+         role=\"img\" aria-label=\"vibe\">\n",
+        art.width, art.height
     ));
     svg.push_str("  <title>vibe</title>\n");
     svg.push_str(&format!(
-        "  <desc>Rainbow pixel-art wordmark: {GLYPH_W}x{GLYPH_H} glyph cells over a dark ground, \
-         no keyline, because at this resolution a ring is as thick as a stroke.</desc>\n"
+        "  <desc>Rainbow pixel-art wordmark rendered from Press Start 2P at {PX} px with a hard \
+         alpha threshold, a white 1-pixel keyline and a grey shadow extrusion on a dark ground.</desc>\n"
     ));
     svg.push_str("  <defs>\n");
     svg.push_str(&format!(
-        "    <linearGradient id=\"rainbow\" gradientUnits=\"userSpaceOnUse\" x1=\"{}\" \
-         y1=\"0\" x2=\"{}\" y2=\"0\">\n",
-        MARGIN * SUB,
-        (MARGIN + WORD_W) * SUB
+        "    <linearGradient id=\"rainbow\" gradientUnits=\"userSpaceOnUse\" x1=\"{ink_left}\" \
+         y1=\"0\" x2=\"{ink_right}\" y2=\"0\">\n"
     ));
     for (offset, hex) in RAMP {
         svg.push_str(&format!(
@@ -213,18 +227,17 @@ fn render() -> String {
     svg.push_str("    </linearGradient>\n");
     svg.push_str("  </defs>\n");
     svg.push_str(&format!(
-        "  <rect width=\"{VIEW_W}\" height=\"{VIEW_H}\" fill=\"#0b1020\"/>\n"
+        "  <rect class=\"ground\" width=\"{}\" height=\"{}\" fill=\"{GROUND}\"/>\n",
+        art.width, art.height
     ));
-    svg.push_str("  <g fill=\"#ffffff\">\n");
-    // No keyline. At 5x7 every stroke is one cell and every counter is one cell,
-    // so a 1-unit ring is as thick as the stroke itself: it halves the bowl of
-    // `b` into `l`+`o` and closes the aperture of `e` back into `E`. The ring is
-    // kept in the code (and exercised by the ring tests) for a future, larger
-    // glyph grid where it has room; it is simply not emitted here.
-    debug_assert!(!outline.is_empty());
+    svg.push_str(&format!("  <g fill=\"{SHADOW}\">\n"));
+    push_rects(&mut svg, &shadow, "shadow");
+    svg.push_str("  </g>\n");
+    svg.push_str(&format!("  <g fill=\"{OUTLINE}\">\n"));
+    push_rects(&mut svg, &outline, "outline");
     svg.push_str("  </g>\n");
     svg.push_str("  <g fill=\"url(#rainbow)\">\n");
-    push_rects(&mut svg, &ink_cells(), SUB, "cell");
+    push_rects(&mut svg, &art.ink, "cell");
     svg.push_str("  </g>\n");
     svg.push_str("</svg>\n");
     svg
@@ -248,98 +261,116 @@ fn main() -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
 
     fn count(haystack: &str, needle: &str) -> usize {
         haystack.matches(needle).count()
     }
 
+    fn sha256(text: &str) -> String {
+        Sha256::digest(text.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
     #[test]
     fn render_is_byte_identical_across_calls() {
-        assert_eq!(render(), render());
+        let first = render();
+        let second = render();
+        assert_eq!(first, second);
+        assert_eq!(sha256(&first), sha256(&second));
     }
 
     #[test]
-    fn svg_contains_every_glyph_cell() {
+    fn svg_contains_ink_outline_and_shadow() {
         let svg = render();
-        let font_cells: usize = GLYPHS
-            .iter()
-            .flat_map(|(_, rows)| rows.iter())
-            .map(|row| row.bytes().filter(|px| *px == b'1').count())
-            .sum();
-        assert_eq!(font_cells, 41, "font cell count changed");
-        assert_eq!(count(&svg, "class=\"cell\""), font_cells);
-        // The keyline is deliberately not emitted at this resolution.
-        assert_eq!(count(&svg, "class=\"outline\""), 0);
+        let art = artwork();
+        let outline = outline(&art.ink);
+        let shadow = shadow(&art.ink, &outline);
+
+        assert_eq!(count(&svg, "class=\"cell\""), art.ink.len());
+        assert_eq!(count(&svg, "class=\"outline\""), outline.len());
+        assert_eq!(count(&svg, "class=\"shadow\""), shadow.len());
+        assert!(!art.ink.is_empty(), "no ink");
+        assert!(!outline.is_empty(), "no outline");
+        assert!(!shadow.is_empty(), "no shadow");
     }
 
     #[test]
-    fn every_glyph_gets_the_same_keyline_weight() {
-        for index in 0..GLYPHS.len() {
-            let (ink, ring) = glyph_units(index);
-            // A true 1-unit dilation in all eight directions: the ring holds
-            // exactly the cells one step away from the ink, never the ink.
-            assert!(ring.is_disjoint(&ink));
-            for &(x, y) in &ring {
-                assert!(
-                    (-1..=1).any(|dy| (-1..=1).any(|dx| ink.contains(&(x + dx, y + dy)))),
-                    "outline cell ({x}, {y}) is not adjacent to glyph {index}"
-                );
-            }
+    fn glyph_count_matches_rendered_ink_cells() {
+        let glyphs = glyphs();
+        assert_eq!(glyphs.len(), WORD.chars().count());
+        for glyph in &glyphs {
+            assert!(!glyph.ink.is_empty(), "a glyph rasterised to nothing");
+        }
+
+        let art = artwork();
+        let per_glyph: usize = glyphs.iter().map(|glyph| glyph.ink.len()).sum();
+        assert_eq!(per_glyph, art.glyph_pixels);
+        assert_eq!(
+            per_glyph,
+            art.ink.len(),
+            "glyph bitmaps overlap in the layout"
+        );
+    }
+
+    #[test]
+    fn outline_is_a_true_eight_neighbour_dilation() {
+        let art = artwork();
+        let outline = outline(&art.ink);
+        assert!(outline.is_disjoint(&art.ink));
+        for &(x, y) in &outline {
+            assert!(
+                (-1..=1).any(|dy| (-1..=1).any(|dx| art.ink.contains(&(x + dx, y + dy)))),
+                "outline cell ({x}, {y}) has no ink neighbour"
+            );
         }
     }
 
     #[test]
-    fn glyph_spacing_is_uniform() {
-        let origins: Vec<usize> = (0..GLYPHS.len())
-            .map(|index| MARGIN + index * (GLYPH_W + GLYPH_GAP))
-            .collect();
-        for pair in origins.windows(2) {
-            assert_eq!(pair[1] - pair[0], GLYPH_W + GLYPH_GAP);
-        }
-        assert_eq!(origins.first().copied(), Some(MARGIN));
-    }
-
-    #[test]
-    fn viewbox_is_sized_to_the_glyph_grid() {
-        let svg = render();
-        let view_box = svg
-            .split("viewBox=\"")
-            .nth(1)
-            .and_then(|rest| rest.split('"').next())
-            .unwrap_or_default();
-        let dims: Vec<usize> = view_box
-            .split_whitespace()
-            .filter_map(|n| n.parse().ok())
-            .collect();
-        assert_eq!(dims.len(), 4, "viewBox {view_box:?} is not four numbers");
-        let (Some(&width), Some(&height)) = (dims.get(2), dims.get(3)) else {
-            panic!("viewBox {view_box:?} has no size");
-        };
-        assert!(width >= 20, "viewBox width {width} is too small");
-        assert!(height >= 7, "viewBox height {height} is too small");
-        assert_eq!(width, (WORD_W + 2 * MARGIN) * SUB);
-        assert_eq!(height, (GLYPH_H + 2 * MARGIN) * SUB);
-    }
-
-    #[test]
-    fn glyphs_are_five_by_seven() {
-        for (name, rows) in GLYPHS {
-            assert_eq!(rows.len(), GLYPH_H, "glyph {name} height");
-            for row in rows {
-                assert_eq!(row.len(), GLYPH_W, "glyph {name} row {row:?} width");
-                assert!(row.bytes().all(|px| px == b'1' || px == b'0'));
-            }
+    fn shadow_is_the_silhouette_offset_down_right() {
+        let art = artwork();
+        let outline = outline(&art.ink);
+        let shadow = shadow(&art.ink, &outline);
+        assert!(shadow.is_disjoint(&art.ink));
+        assert!(shadow.is_disjoint(&outline));
+        for &(x, y) in &shadow {
+            assert!(
+                art.ink.contains(&(x - 1, y - 1)) || outline.contains(&(x - 1, y - 1)),
+                "shadow cell ({x}, {y}) is not down-right of the keyline"
+            );
         }
     }
 
     #[test]
-    fn svg_is_vector_only_and_uses_the_sampled_ramp() {
+    fn svg_is_self_contained_pixels() {
         let svg = render();
+        assert!(svg.contains("shape-rendering=\"crispEdges\""));
+        assert!(svg.contains(&format!("fill=\"{GROUND}\"")));
         assert!(!svg.contains("data:image"));
         assert!(!svg.contains(".png"));
-        assert!(svg.contains("fill=\"#0b1020\""));
+        assert!(!svg.contains(".ttf"));
+        assert!(!svg.contains("<text"));
+        assert!(!svg.contains("font-family"));
         for (_, hex) in RAMP {
             assert!(svg.contains(hex), "ramp stop {hex} missing");
         }
+    }
+
+    #[test]
+    fn viewbox_matches_the_pixel_grid() {
+        let art = artwork();
+        let svg = render();
+        assert!(svg.contains(&format!("viewBox=\"0 0 {} {}\"", art.width, art.height)));
+        assert!(svg.contains("width=\"1\" height=\"1\""));
+        assert_eq!(
+            art.ink.iter().map(|cell| cell.0).max().unwrap_or(0) as usize + PAD as usize + 1,
+            art.width
+        );
+        assert_eq!(
+            art.ink.iter().map(|cell| cell.1).max().unwrap_or(0) as usize + PAD as usize + 1,
+            art.height
+        );
     }
 }
