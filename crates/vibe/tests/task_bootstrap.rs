@@ -315,7 +315,7 @@ fn missing_flow_data_gives_advice_and_continues() {
     let advice = fx.run(&entry, Some("Fix the login redirect.\n")).unwrap();
 
     let expected = format!(
-        "advice: flow not installed in api — run install.sh {} --local",
+        "advice: flow not installed in api — run vibe install --local {}",
         primary.main_checkout.display()
     );
     assert!(advice.contains(&expected), "{advice:?}");

@@ -595,6 +595,29 @@ fn non_git_cwd_without_repo_exits_1_one_line() {
     assert!(fx.registry_bytes().is_none());
 }
 
+#[cfg(unix)]
+#[test]
+fn symlinked_store_reports_the_real_cause_not_unregistered() {
+    let fx = Fx::new("ts-symstore");
+    let main = fx.unregistered("loose");
+    let real = fx.base.join("real-store");
+    fs::create_dir_all(&real).unwrap();
+    let link = fx.base.join("link-store");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+
+    let mut cmd = fx.command(&main);
+    cmd.env("VIBE_STORE", &link).args(["task", "start", ID]);
+    let o = output(&mut cmd).unwrap();
+    let stderr = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("symlink in managed storage path"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("not registered"), "{stderr}");
+    assert!(!fx.ws(ID).exists());
+}
+
 #[test]
 fn unregistered_repo_exits_1_with_advice() {
     let fx = Fx::new("ts-unreg");
