@@ -81,7 +81,7 @@ pub fn run(
             Some(rel) => Some((primary, rel)),
             None => {
                 advice.push(format!(
-                    "advice: flow not installed in {} — run install.sh {} --local",
+                    "advice: flow not installed in {} — run vibe install --local {}",
                     primary.name,
                     primary.main_checkout.display()
                 ));
