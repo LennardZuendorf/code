@@ -888,7 +888,12 @@ mod tests {
         assert!(container.is_dir(), "the killed run owns one container");
         let before = containers(&root);
         child.kill().unwrap();
-        assert!(child.wait().unwrap().code().is_none(), "SIGKILL, not exit");
+        let status = child.wait().unwrap();
+        // A signal leaves no exit code on unix; a Windows harness terminates with one.
+        #[cfg(unix)]
+        assert!(status.code().is_none(), "SIGKILL, not exit");
+        #[cfg(not(unix))]
+        let _ = status;
         let owned = local(&root, &AtomicUsize::new(1));
         if reclaim_available() {
             assert!(
