@@ -27,6 +27,7 @@ updated: 2026-11-20
 | Rust Spec | F16–F20 and F25 baseline; embedded project storage, managed documents and local MCP in [#88](https://github.com/LennardZuendorf/vibe/pull/88) | [Spec sequence](../parts/spec/concepts/spec-feature-sequence.md) |
 | Rust Flow | F5–F8; opt-in v2 runtime core from [#96](https://github.com/LennardZuendorf/vibe/pull/96) | [Flow sequence](../parts/flow/concepts/flow-feature-sequence.md) |
 | Shared CLI configuration | C0 store/projection and `vibe config` namespace | [CLI contract](../tech/cli/cli-binary.md) |
+| Task workspaces | `vibe task start\|list\|status\|remove\|archive`, embedded `vibe flow` (C2, C3, C6) | [Task workspaces](../tech/cli/cli-worktree.md) |
 
 These Rust entries record source delivery. Distribution remains a separate gate.
 

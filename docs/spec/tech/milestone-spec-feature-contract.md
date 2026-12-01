@@ -57,4 +57,4 @@ Each is an explicit refusal naming both candidates; none is resolved by preceden
 
 The durable-root authority is decided in [D49](../decisions/d49-the-spec-root-stays-the-durable-owner.md): `docs/spec/**` stays the owner and native OpenSpec remains a selectable backend. [#107](https://github.com/LennardZuendorf/vibe/issues/107) builds and dogfoods the backend.
 
-[Milestones](../concepts/product-milestones.md) · [Product requirements](../concepts/milestone-spec-workflow.md) · [OpenSpec interchange](spec/spec-openspec.md) · [Project storage](spec/spec-projects-mcp.md)
+[Milestones](../concepts/product-milestones.md) · [Product requirements](../concepts/milestone-spec-workflow.md) · [OpenSpec interchange](spec/spec-openspec.md) · [Project storage](spec/spec-projects-mcp.md) · [Feature tools](spec/spec-feature-tools.md)

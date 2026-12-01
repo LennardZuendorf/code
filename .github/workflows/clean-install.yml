@@ -1,0 +1,141 @@
+name: clean-install
+
+# Clean-machine check (#113, #39): on an ephemeral runner with no Rust toolchain on PATH, install
+# the published release through the curl one-liner, then walk the install lifecycle.
+# Run it after the owner has published a release:
+#   gh workflow run clean-install.yml -f tag=v0.4.0-rc
+# The tag selects both the install.sh revision and the release assets, so they always match.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag to install (e.g. v0.4.0-rc)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  clean-install:
+    name: clean install (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      # No checkout: the point is a machine that has nothing of the repo. HOME is the runner's
+      # real home; the runner is an ephemeral VM, so installing into it is safe.
+      - name: Install from the release, then install, doctor, re-install, uninstall
+        env:
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if ! printf '%s\n' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$'; then
+            echo "malformed tag: $TAG" >&2; exit 1
+          fi
+          VERSION=${TAG#v}
+
+          echo '::group::Remove the Rust toolchain from PATH'
+          # Drop every PATH entry that holds a Rust tool; rustup shims live in ~/.cargo/bin.
+          clean=
+          oldifs=$IFS; IFS=:
+          for d in $PATH; do
+            if [ -e "$d/cargo" ] || [ -e "$d/rustc" ] || [ -e "$d/rustup" ]; then echo "dropped $d"; continue; fi
+            clean=${clean:+$clean:}$d
+          done
+          IFS=$oldifs
+          export PATH=$clean
+          unset CARGO_HOME RUSTUP_HOME RUSTUP_TOOLCHAIN
+          for t in cargo rustc rustup; do
+            if command -v "$t" >/dev/null 2>&1; then echo "$t is still on PATH: $(command -v "$t")" >&2; exit 1; fi
+          done
+          command -v curl >/dev/null
+          echo "PATH=$PATH"
+          echo '::endgroup::'
+
+          # Files and links (with checksums / targets) under the places vibe writes to. It covers
+          # only $HOME/.config, .local/state, .local/share and .local/bin: XDG_* / VIBE_* overrides
+          # and other hosts' directories are out of scope on a bare runner.
+          snapshot() {
+            # find exits 1 for directories that do not exist yet; that is expected on a clean machine.
+            { find "$HOME/.config" "$HOME/.local/state" "$HOME/.local/share" "$HOME/.local/bin" \
+              \( -type f -o -type l \) 2>/dev/null || true; } | LC_ALL=C sort | while IFS= read -r f; do
+              if [ -L "$f" ]; then printf '%s -> %s\n' "$f" "$(readlink "$f")"; else printf '%s %s\n' "$f" "$(cksum <"$f")"; fi
+            done
+          }
+
+          pre=$(snapshot)
+
+          echo '::group::Install vibe with the curl one-liner'
+          # install.sh at the tag; VIBE_RELEASE_BASE points it at this repository's release
+          # (the script's built-in URL is the upstream repository, which a fork's run must not use).
+          export VIBE_RELEASE_BASE="https://github.com/$REPO/releases/download/$TAG"
+          curl -fsSL "https://raw.githubusercontent.com/$REPO/$TAG/install.sh" | sh -s -- --version "$VERSION"
+          export PATH="$HOME/.local/bin:$PATH"
+          unset VIBE_RELEASE_BASE
+          echo '::endgroup::'
+
+          vibe --version
+          case $(vibe --version) in "vibe ${VERSION%%-*}") ;; *) echo "unexpected version: $(vibe --version)" >&2; exit 1 ;; esac
+          # the bootstrapper links vibe-spec and vibe-flow to vibe
+          [ -L "$HOME/.local/bin/vibe-spec" ] || { echo "vibe-spec link missing" >&2; exit 1; }
+          [ -L "$HOME/.local/bin/vibe-flow" ] || { echo "vibe-flow link missing" >&2; exit 1; }
+          vibe-spec --version >/dev/null
+          vibe-flow --help >/dev/null
+
+          echo '::group::vibe install --all --dry-run (writes nothing)'
+          before=$(snapshot)
+          vibe install --all --dry-run
+          [ "$(snapshot)" = "$before" ] || { echo "dry run changed the machine" >&2; exit 1; }
+          echo '::endgroup::'
+
+          echo '::group::vibe doctor'
+          vibe doctor
+          echo '::endgroup::'
+
+          # Hosts whose CLI is absent are skipped with a note, so `--all` succeeds on a bare runner
+          # and installs the store, AGENTS.md, MCP config and the multicall links.
+          echo '::group::vibe install --all'
+          vibe install --all
+          vibe doctor
+          after_first=$(snapshot)
+          echo '::endgroup::'
+
+          echo '::group::second vibe install --all (idempotent)'
+          vibe install --all
+          [ "$(snapshot)" = "$after_first" ] || { echo "second install changed the machine" >&2; diff <(printf '%s\n' "$after_first") <(snapshot) || true; exit 1; }
+          echo '::endgroup::'
+
+          echo '::group::vibe uninstall'
+          vibe uninstall
+          # Uninstall removes what `vibe install` recorded. The binary and the links the
+          # bootstrapper made are the bootstrapper's, so they stay.
+          [ ! -e "$HOME/.config/opencode/plugins/vibe.ts" ] || { echo "plugin file survived uninstall" >&2; exit 1; }
+          [ -x "$HOME/.local/bin/vibe" ] || { echo "uninstall removed the vibe binary" >&2; exit 1; }
+          [ -L "$HOME/.local/bin/vibe-spec" ] || { echo "vibe-spec link was removed" >&2; exit 1; }
+          [ -L "$HOME/.local/bin/vibe-flow" ] || { echo "vibe-flow link was removed" >&2; exit 1; }
+          # The machine must equal its pre-install state except for what is meant to stay: the
+          # bootstrapper's entries in ~/.local/bin and the user's global store in ~/.config/vibe
+          # (store.json, AGENTS.md, mcp.json, skills), which uninstall keeps by design.
+          leftover=$(diff <(printf '%s\n' "$pre") <(snapshot) | awk -v h="$HOME" '
+            /^[<>] ?$/ { next }  # an empty snapshot is one empty line
+            /^< / { print; next }
+            /^> / { p = substr($0, 3)
+                    if (index(p, h "/.local/bin/") == 1 || index(p, h "/.config/vibe/") == 1) next
+                    print } ' || true)
+          if [ -n "$leftover" ]; then
+            echo "uninstall left the machine different from its pre-install state:" >&2
+            printf '%s\n' "$leftover" >&2
+            exit 1
+          fi
+          # a second uninstall finds nothing recorded and succeeds
+          vibe uninstall
+          vibe doctor
+          echo '::endgroup::'

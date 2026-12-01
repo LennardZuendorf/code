@@ -27,7 +27,7 @@ use crate::machine::Machine;
 use crate::paths::FlowPaths;
 
 /// The last-resort line: still valid guidance, still byte-stable.
-pub const GENERIC_FALLBACK: &str = "state=unknown · read .agents/skills/vibe/state-machine.json and pick the matching vibe phase · transition via set-state.sh";
+pub const GENERIC_FALLBACK: &str = "state=unknown · read .agents/skills/vibe/state-machine.json and pick the matching vibe phase · transition via vibe flow state set";
 
 /// The degrade line when no spec peer answers: a path pointer and nothing else.
 pub const PATH_POINTER: &str = "spec: docs/spec/ — read lessons.md and plan.md there; vibe-spec is unavailable, so no tagged lessons.";
@@ -45,15 +45,17 @@ pub fn run(paths: &FlowPaths, arg: Option<&str>) -> Outcome {
 
 /// The resolved orders text for `state`, without a trailing newline.
 pub fn orders_text(paths: &FlowPaths, state: &str, feature: &Value) -> String {
-    let machine = Machine::load(paths.data_dir()).ok();
+    let machine = Machine::load_paths(paths).ok();
     if let Some(machine) = &machine {
         let skill = machine
             .skill(state)
             .and_then(Value::as_str)
             .filter(|text| !text.is_empty());
         if let Some(skill) = skill {
-            let skill_file = skills_dir(paths).join(skill).join("SKILL.md");
-            if let Ok(text) = std::fs::read_to_string(&skill_file)
+            let skill_text = paths.embedded_skill(skill).or_else(|| {
+                std::fs::read_to_string(skills_dir(paths).join(skill).join("SKILL.md")).ok()
+            });
+            if let Some(text) = skill_text
                 && let Some(block) = extract(&text, &format!("vibe:orders:{state}"))
             {
                 let block = strip_trailing_newlines(&block);

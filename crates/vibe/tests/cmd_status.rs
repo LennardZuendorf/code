@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #![cfg(unix)]
-//! `vibe config status` and `vibe config doctor` end to end.
+//! `vibe config status` and `vibe doctor` end to end.
 mod cmd_support;
 mod common;
 use cmd_support::*;
@@ -90,11 +90,11 @@ fn doctor_flags_missing_hook_binary() {
         ".local/state/vibe/state.json",
         "{\"v\":1,\"store_hash\":\"\",\"mcp_hash\":\"\",\"targets\":{},\"owned\":{\"hooks\":{\"claude\":\"\\\"/nonexistent/dir/vibe\\\" hook session-start --harness claude\"}}}",
     );
-    let out = home.vibe(&["config", "doctor"], &[]);
+    let out = home.vibe(&["doctor"], &[]);
     assert_eq!(out.code, 1, "{}", out.text());
     assert!(
         out.text()
-            .contains("problem claude: hook binary missing \u{2014} run `vibe config install`"),
+            .contains("problem claude: hook binary missing \u{2014} run `vibe install`"),
         "{}",
         out.text()
     );
@@ -104,7 +104,7 @@ fn doctor_flags_missing_hook_binary() {
 #[test]
 fn doctor_lists_found_and_missing_clis() {
     let home = ready_home("doctor-clis");
-    let out = home.vibe(&["config", "doctor"], &[]);
+    let out = home.vibe(&["doctor"], &[]);
     assert_eq!(out.code, 0, "{}\n{}", out.text(), out.stderr);
     let text = out.text();
     let claude = home.path("bin/claude");
@@ -113,7 +113,15 @@ fn doctor_lists_found_and_missing_clis() {
             .any(|l| l == format!("found claude {}", claude.display())),
         "{text}"
     );
-    for name in ["codex", "opencode", "droid", "vibe-spec"] {
+    for name in ["codex", "droid"] {
+        let bin = home.path(&format!("bin/{name}"));
+        assert!(
+            text.lines()
+                .any(|l| l == format!("found {name} {}", bin.display())),
+            "{text}"
+        );
+    }
+    for name in ["opencode", "vibe-spec"] {
         assert!(
             text.lines().any(|l| l == format!("missing {name}")),
             "{text}"
@@ -129,7 +137,7 @@ fn doctor_reports_invalid_store_and_held_lock() {
     let home = ready_home("doctor-bad");
     home.write(".config/vibe/store.json", "{ nope");
     home.write(".local/state/vibe/lock", "4242");
-    let out = home.vibe(&["config", "doctor"], &[]);
+    let out = home.vibe(&["doctor"], &[]);
     assert_eq!(out.code, 1);
     let text = out.text();
     assert!(
@@ -160,7 +168,7 @@ fn doctor_ignores_non_executable_files_on_path() {
     let bin = home.bin_dir();
     home.write("bin/codex", "#!/bin/sh\n");
     std::fs::set_permissions(bin.join("codex"), std::fs::Permissions::from_mode(0o644)).unwrap();
-    let out = home.vibe(&["config", "doctor"], &[]);
+    let out = home.vibe(&["doctor"], &[]);
     let text = out.text();
     assert!(text.lines().any(|l| l == "missing codex"), "{text}");
     assert!(

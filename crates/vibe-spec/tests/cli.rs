@@ -156,3 +156,35 @@ fn top_level_help_documents_the_environment_and_exit_codes() {
     assert!(out.contains("2 usage"), "{out}");
     assert!(!out.contains("port of"), "{out}");
 }
+
+#[test]
+fn strategy_write_without_expect_is_usage_exit_2() {
+    let (code, _, err) = run(&["strategy", "write", "spec/product.md"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("--expect"), "{err}");
+}
+
+#[test]
+fn missing_required_cli_flags_are_usage_exit_2() {
+    for args in [
+        vec!["feature", "write", "alpha", "p.md"],
+        vec!["feature", "task", "alpha", "--done", "--expect", "r"],
+        vec![
+            "feature", "task", "alpha", "--id", "Task 1", "--expect", "r",
+        ],
+        vec!["feature", "task", "alpha", "--id", "Task 1", "--done"],
+        vec![
+            "feature", "task", "alpha", "--id", "Task 1", "--done", "--undone", "--expect", "r",
+        ],
+        vec!["feature", "close", "alpha"],
+        vec!["feature", "read", "alpha"],
+        vec!["strategy", "read"],
+    ] {
+        let (code, _, err) = run(&args);
+        assert_eq!(code, 2, "{args:?}: {err}");
+        assert!(
+            err.contains("required") || err.contains("cannot be used"),
+            "{args:?}: {err}"
+        );
+    }
+}

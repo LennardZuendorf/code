@@ -1,0 +1,9 @@
+{
+  "hook_event_name": "PreToolUse",
+  "session_id": "droid-1",
+  "cwd": "/work/proj",
+  "tool_name": "ApplyPatch",
+  "tool_input": {
+    "input": "*** Begin Patch\n*** Update File: docs/spec/lessons.md\n@@\n-a\n+b\n*** End Patch"
+  }
+}

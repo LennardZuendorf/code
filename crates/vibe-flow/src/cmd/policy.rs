@@ -7,7 +7,7 @@
 use crate::cmd::Outcome;
 use crate::cursor::read_cursor;
 use crate::paths::FlowPaths;
-use crate::policy::{Actor, Arm, Rule, States, Verdict, decide_as, load_policy, render_invariants};
+use crate::policy::{Actor, Arm, Rule, States, Verdict, decide_as, load_policy_paths, render_invariants};
 
 const USAGE: &str = "vibe policy decide: usage: vibe policy decide <path> [state]";
 
@@ -65,7 +65,7 @@ fn verdict(paths: &FlowPaths, args: &[String], refused_code: u8, actor: Option<A
     if target.is_empty() {
         return Outcome::new(1, String::new(), line(USAGE));
     }
-    let loaded = load_policy(paths.data_dir());
+    let loaded = load_policy_paths(paths);
     let mut stderr = String::new();
     for err in &loaded.errors {
         stderr.push_str(&line(&format!("vibe policy: WARN — {err}")));
@@ -118,7 +118,7 @@ fn verdict_line(verdict: &Verdict, reason: &str) -> String {
 }
 
 fn list(paths: &FlowPaths) -> Outcome {
-    let loaded = load_policy(paths.data_dir());
+    let loaded = load_policy_paths(paths);
     let mut stderr = String::new();
     for err in &loaded.errors {
         stderr.push_str(&line(&format!("vibe policy: WARN — {err}")));
@@ -155,7 +155,7 @@ fn arm_summary(arm: &Arm) -> String {
 }
 
 fn render(paths: &FlowPaths) -> Outcome {
-    let loaded = load_policy(paths.data_dir());
+    let loaded = load_policy_paths(paths);
     let mut stderr = String::new();
     for err in &loaded.errors {
         stderr.push_str(&line(&format!("vibe policy: WARN — {err}")));

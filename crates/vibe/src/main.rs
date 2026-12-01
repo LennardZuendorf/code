@@ -4,9 +4,11 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
-use vibe::cmd;
-use vibe::paths::{Harness, Paths};
+use clap::{Args, Parser, Subcommand};
+use vibe::cmd::doctor::find_on_path;
+use vibe::cmd::{self, install};
+use vibe::hookengine::Kind;
+use vibe::paths::{Harness, Paths, Scope};
 use vibe::store::{import, init};
 use vibe_core::dirs::Env;
 use vibe_core::exit;
@@ -32,6 +34,39 @@ enum Command {
         #[command(subcommand)]
         action: ConfigAction,
     },
+    /// Wire vibe into the agents.
+    Install {
+        #[command(flatten)]
+        hosts: HostArgs,
+        #[command(flatten)]
+        scope: ScopeArgs,
+        /// Directory holding vibe's own skills.
+        #[arg(long, value_name = "DIR")]
+        toolkit: Option<PathBuf>,
+        /// Show the plan without writing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Remove everything vibe created.
+    Uninstall {
+        #[command(flatten)]
+        hosts: HostArgs,
+        #[command(flatten)]
+        scope: ScopeArgs,
+        /// Show the plan without writing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Check the wiring.
+    Doctor {
+        #[command(flatten)]
+        hosts: HostArgs,
+        #[command(flatten)]
+        scope: ScopeArgs,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
     /// Run a harness hook.
     Hook {
         #[command(subcommand)]
@@ -40,6 +75,17 @@ enum Command {
     /// The spec tool.
     Spec {
         /// Arguments passed to the spec tool.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// Task workspaces: one folder with a worktree per repository.
+    Task {
+        #[command(subcommand)]
+        action: TaskAction,
+    },
+    /// The flow tool.
+    Flow {
+        /// Arguments passed to the flow tool.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -79,26 +125,121 @@ enum ConfigAction {
         #[arg(long)]
         json: bool,
     },
-    /// Wire vibe into the harnesses.
-    Install {
-        /// Harnesses to install into, comma separated; forces undetected ones too.
-        #[arg(long, value_delimiter = ',')]
-        harness: Vec<String>,
-        /// Directory holding vibe's own skills.
-        #[arg(long, value_name = "DIR")]
-        toolkit: Option<PathBuf>,
-        /// Show the plan without writing.
+}
+
+/// The host selection flags shared by `install`, `uninstall` and `doctor`.
+#[derive(Args, Default)]
+struct HostArgs {
+    /// Claude Code.
+    #[arg(long)]
+    claude: bool,
+    /// Codex CLI.
+    #[arg(long)]
+    codex: bool,
+    /// Factory Droid.
+    #[arg(long)]
+    droid: bool,
+    /// OpenCode.
+    #[arg(long)]
+    opencode: bool,
+    /// Hermes Agent.
+    #[arg(long)]
+    hermes: bool,
+    /// OMP (oh-my-pi).
+    #[arg(long)]
+    omp: bool,
+    /// Every host; without a host flag, only the detected ones.
+    #[arg(
+        long,
+        conflicts_with_all = ["claude", "codex", "droid", "opencode", "hermes", "omp", "harness"]
+    )]
+    all: bool,
+    /// Alias for the host flags: ids, comma separated.
+    #[arg(long, value_delimiter = ',', hide = true)]
+    harness: Vec<String>,
+}
+
+impl HostArgs {
+    /// The hosts the flags name, in flag order; empty when none was named.
+    fn named(&self) -> Result<Vec<Harness>, String> {
+        let mut hosts = parse_harnesses(&self.harness)?.unwrap_or_default();
+        let flags = [
+            (self.claude, Harness::Claude),
+            (self.codex, Harness::Codex),
+            (self.droid, Harness::Droid),
+            (self.opencode, Harness::Opencode),
+            (self.hermes, Harness::Hermes),
+            (self.omp, Harness::Omp),
+        ];
+        hosts.extend(flags.into_iter().filter(|(on, _)| *on).map(|(_, h)| h));
+        Ok(hosts)
+    }
+}
+
+/// The scope flags shared by `install`, `uninstall` and `doctor`.
+#[derive(Args, Default)]
+struct ScopeArgs {
+    /// Act on the user's own configuration (the default).
+    #[arg(long, conflicts_with = "local")]
+    global: bool,
+    /// Act on one repository; DIR defaults to the git root of the current directory.
+    #[arg(long, value_name = "DIR", num_args = 0..=1)]
+    local: Option<Option<PathBuf>>,
+}
+
+impl ScopeArgs {
+    fn resolve(&self) -> Result<Scope, String> {
+        let cwd = std::env::current_dir().map_err(|e| format!("current directory: {e}"))?;
+        install::resolve_scope(self.local.as_ref().map(|d| d.as_deref()), &cwd)
+    }
+}
+
+#[derive(Subcommand)]
+enum TaskAction {
+    /// Create a task workspace, or complete or extend an existing one.
+    Start {
+        /// The workspace id: lowercase letters, digits and '-'.
+        id: String,
+        /// A registered repository (project name or id); repeatable, the first is primary.
         #[arg(long)]
-        dry_run: bool,
+        repo: Vec<String>,
+        /// The ref each new worktree branch is cut from.
+        #[arg(long, value_name = "BASE")]
+        from: Option<String>,
+        /// The branch every repository uses; defaults to `task/<id>`.
+        #[arg(long, value_name = "BRANCH")]
+        branch: Option<String>,
+        /// The task brief.
+        #[arg(long, conflicts_with = "brief_file")]
+        brief: Option<String>,
+        /// Read the task brief from a file.
+        #[arg(long, value_name = "FILE")]
+        brief_file: Option<PathBuf>,
     },
-    /// Remove everything vibe created.
-    Uninstall {
-        /// Show the plan without writing.
+    /// List task workspaces.
+    List {
+        /// Print JSON.
         #[arg(long)]
-        dry_run: bool,
+        json: bool,
     },
-    /// Check the wiring.
-    Doctor,
+    /// Show task workspace status.
+    Status {
+        /// The workspace id.
+        id: Option<String>,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove a task workspace; refuses mid-flow, names unsaved files first.
+    Remove {
+        /// The workspace id.
+        id: String,
+    },
+    /// Move uncommitted spec files into the main checkout, then remove.
+    Archive {
+        /// The workspace id.
+        id: String,
+    },
 }
 
 enum StoreAction {
@@ -107,14 +248,82 @@ enum StoreAction {
     Status { json: bool },
 }
 
+/// The host a hook event comes from.
+fn host_id(id: &str) -> Result<Harness, String> {
+    Harness::parse(id).ok_or_else(|| {
+        let known: Vec<&str> = Harness::ALL.iter().map(|h| h.id()).collect();
+        format!(
+            "unknown host `{id}` (expected one of: {})",
+            known.join(", ")
+        )
+    })
+}
+
 #[derive(Subcommand)]
 enum HookEvent {
-    /// Re-project the store at session start.
+    /// Re-project the store and add the session context at session start.
     SessionStart {
-        /// The harness that started the session.
-        #[arg(long)]
+        /// The harness that started the session (legacy: the notice only).
+        #[arg(long, conflicts_with = "host")]
         harness: Option<String>,
+        /// The host that started the session: the full engine for that host.
+        #[arg(long, value_parser = host_id)]
+        host: Option<Harness>,
     },
+    /// A prompt was submitted.
+    Prompt {
+        /// The host that raised the event.
+        #[arg(long, value_parser = host_id)]
+        host: Harness,
+    },
+    /// A tool is about to run.
+    PreTool {
+        /// The host that raised the event.
+        #[arg(long, value_parser = host_id)]
+        host: Harness,
+    },
+    /// A tool ran.
+    PostTool {
+        /// The host that raised the event.
+        #[arg(long, value_parser = host_id)]
+        host: Harness,
+    },
+    /// The agent finished its turn.
+    Stop {
+        /// The host that raised the event.
+        #[arg(long, value_parser = host_id)]
+        host: Harness,
+    },
+}
+
+/// Runs a hook event. `SessionStart` without `--host` keeps the legacy notice-only path.
+fn hook_command(event: HookEvent) -> ExitCode {
+    let (host, kind) = match event {
+        HookEvent::SessionStart {
+            host: None,
+            harness,
+        } => {
+            return code(cmd::hook::run_from_env(
+                harness.as_deref().and_then(Harness::parse),
+                &mut io::stdout(),
+                &mut io::stderr(),
+            ));
+        }
+        HookEvent::SessionStart {
+            host: Some(host), ..
+        } => (host, Kind::SessionStart),
+        HookEvent::Prompt { host } => (host, Kind::Prompt),
+        HookEvent::PreTool { host } => (host, Kind::PreTool),
+        HookEvent::PostTool { host } => (host, Kind::PostTool),
+        HookEvent::Stop { host } => (host, Kind::Stop),
+    };
+    code(cmd::hook::run_engine(
+        host,
+        kind,
+        &mut io::stdin(),
+        &mut io::stdout(),
+        &mut io::stderr(),
+    ))
 }
 
 fn refuse(msg: &str) -> ExitCode {
@@ -207,19 +416,34 @@ fn sync_command(harness: &[String], dry_run: bool, json: bool) -> ExitCode {
     ))
 }
 
-fn install_command(harness: &[String], toolkit: Option<PathBuf>, dry_run: bool) -> ExitCode {
-    let harnesses = match parse_harnesses(harness) {
+fn install_command(
+    hosts: &HostArgs,
+    scope: &ScopeArgs,
+    toolkit: Option<PathBuf>,
+    dry_run: bool,
+) -> ExitCode {
+    let named = match hosts.named() {
         Ok(h) => h,
         Err(e) => return usage(&e),
     };
-    let paths = match Paths::from_env(&Env::from_process()) {
+    let scope = match scope.resolve() {
+        Ok(s) => s,
+        Err(e) => return usage(&e),
+    };
+    let env = Env::from_process();
+    let paths = match Paths::from_env(&env) {
         Ok(p) => p,
         Err(e) => return refuse(&e.to_string()),
     };
+    let sel = install::resolve_hosts(&paths, &named, hosts.all, &|name| {
+        find_on_path(name, env.var("PATH")).is_some()
+    });
     let opts = cmd::install::InstallOpts {
-        harnesses,
+        harnesses: (!named.is_empty() || hosts.all).then_some(sel.hosts),
+        explicit: sel.explicit,
         toolkit,
         dry_run,
+        scope,
     };
     code(cmd::install::install(
         &paths,
@@ -230,13 +454,44 @@ fn install_command(harness: &[String], toolkit: Option<PathBuf>, dry_run: bool) 
     ))
 }
 
-fn uninstall_command(dry_run: bool) -> ExitCode {
+/// The hosts a command acts on: the named ones; empty means every host (nothing named, or `--all`).
+fn selected_hosts(hosts: &HostArgs) -> Result<Vec<Harness>, String> {
+    if hosts.all {
+        return Ok(Vec::new());
+    }
+    hosts.named()
+}
+
+fn uninstall_command(hosts: &HostArgs, scope: &ScopeArgs, dry_run: bool) -> ExitCode {
+    let hosts = match selected_hosts(hosts) {
+        Ok(h) => h,
+        Err(e) => return usage(&e),
+    };
+    let scope = match scope.resolve() {
+        Ok(s) => s,
+        Err(e) => return usage(&e),
+    };
     let paths = match Paths::from_env(&Env::from_process()) {
         Ok(p) => p,
         Err(e) => return refuse(&e.to_string()),
     };
+    if let Scope::Local(repo) = scope {
+        if !repo.is_dir() {
+            return usage(&format!("--local {}: not a directory", repo.display()));
+        }
+        return code(cmd::uninstall::uninstall_local(
+            &paths,
+            &repo,
+            &hosts,
+            dry_run,
+            "claude",
+            &mut io::stdout(),
+            &mut io::stderr(),
+        ));
+    }
     code(cmd::uninstall::uninstall(
         &paths,
+        &hosts,
         dry_run,
         "claude",
         &mut io::stdout(),
@@ -244,13 +499,34 @@ fn uninstall_command(dry_run: bool) -> ExitCode {
     ))
 }
 
-fn doctor_command() -> ExitCode {
+fn doctor_command(hosts: &HostArgs, scope: &ScopeArgs, json: bool) -> ExitCode {
+    let hosts = match selected_hosts(hosts) {
+        Ok(h) => h,
+        Err(e) => return usage(&e),
+    };
+    let scope = match scope.resolve() {
+        Ok(s) => s,
+        Err(e) => return usage(&e),
+    };
     let paths = match Paths::from_env(&Env::from_process()) {
         Ok(p) => p,
         Err(e) => return refuse(&e.to_string()),
     };
+    let local = match &scope {
+        Scope::Local(repo) if !repo.is_dir() => {
+            return usage(&format!("--local {}: not a directory", repo.display()));
+        }
+        Scope::Local(repo) => Some(repo.as_path()),
+        Scope::Global => None,
+    };
+    let opts = cmd::doctor::DoctorOpts {
+        hosts: &hosts,
+        local,
+        json,
+    };
     code(cmd::doctor::doctor(
         &paths,
+        &opts,
         &mut io::stdout(),
         &mut io::stderr(),
     ))
@@ -272,35 +548,80 @@ fn config_command(action: ConfigAction) -> ExitCode {
             dry_run,
             json,
         } => sync_command(&harness, dry_run, json),
-        ConfigAction::Install {
-            harness,
-            toolkit,
-            dry_run,
-        } => install_command(&harness, toolkit, dry_run),
-        ConfigAction::Uninstall { dry_run } => uninstall_command(dry_run),
-        ConfigAction::Doctor => doctor_command(),
     }
 }
 
 fn main() -> ExitCode {
     // Preserve the complete spec tail, including help, `--` and OS strings.
     let argv: Vec<OsString> = std::env::args_os().collect();
+    // A copy or symlink named after a tool behaves exactly as that tool's own binary.
+    match argv.first().and_then(|argv0| vibe::multicall(argv0)) {
+        Some(vibe::Tool::Spec) => return code(vibe_spec::run_process(&argv)),
+        Some(vibe::Tool::Flow) => return code(cmd::flow::run_argv(&argv)),
+        None => {}
+    }
     if argv.get(1).is_some_and(|arg| arg == "spec") {
         return code(cmd::spec::spec(&argv[2..]));
     }
-    let cli = Cli::parse();
+    if argv.get(1).is_some_and(|arg| arg == "flow") {
+        return code(cmd::flow::flow(&argv[2..]));
+    }
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        // Exit 2 is a block to a host: a mistyped hook command must never deny a tool call.
+        Err(e) if e.use_stderr() && argv.get(1).is_some_and(|arg| arg == "hook") => {
+            let _ = e.print();
+            return ExitCode::from(exit::FINDINGS);
+        }
+        Err(e) => e.exit(),
+    };
     match cli.command {
         Command::Config { action } => config_command(action),
-        Command::Hook {
-            event: HookEvent::SessionStart { harness },
-        } => code(cmd::hook::run_from_env(
-            harness.as_deref().and_then(Harness::parse),
-            &mut io::stdout(),
-            &mut io::stderr(),
-        )),
+        Command::Hook { event } => hook_command(event),
+        Command::Install {
+            hosts,
+            scope,
+            toolkit,
+            dry_run,
+        } => install_command(&hosts, &scope, toolkit, dry_run),
+        Command::Uninstall {
+            hosts,
+            scope,
+            dry_run,
+        } => uninstall_command(&hosts, &scope, dry_run),
+        Command::Doctor { hosts, scope, json } => doctor_command(&hosts, &scope, json),
         Command::Spec { args } => {
             let args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
             code(cmd::spec::spec(&args))
+        }
+        Command::Task { action } => code(cmd::task::task(
+            match action {
+                TaskAction::Start {
+                    id,
+                    repo,
+                    from,
+                    branch,
+                    brief,
+                    brief_file,
+                } => cmd::task::TaskCommand::Start(cmd::task::StartArgs {
+                    id,
+                    repos: repo,
+                    from,
+                    branch,
+                    brief,
+                    brief_file,
+                }),
+                TaskAction::List { json } => cmd::task::TaskCommand::List { json },
+                TaskAction::Status { id, json } => cmd::task::TaskCommand::Status { id, json },
+                TaskAction::Remove { id } => cmd::task::TaskCommand::Remove { id },
+                TaskAction::Archive { id } => cmd::task::TaskCommand::Archive { id },
+            },
+            &mut io::stdout(),
+            &mut io::stderr(),
+        )),
+        Command::Flow { args } => {
+            let args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
+            code(cmd::flow::flow(&args))
         }
     }
 }

@@ -17,6 +17,7 @@ pub(super) const NAMES: &[&str] = &[
     "spec_init",
     "spec_validate",
     "spec_feature",
+    "spec_strategy",
     "spec_plan",
     "spec_lessons",
     "spec_list_specs",
@@ -105,7 +106,114 @@ fn bundle(deletions: bool) -> Value {
         &["files"],
     )
 }
+/// One op of an op tool: its name, its own fields and its required fields.
+type OpShape = (&'static str, Vec<(&'static str, Value)>, Vec<&'static str>);
+fn file_revision() -> Value {
+    json!({"type":"string","description":"Exact per-file `revision` from the matching read or status call."})
+}
+fn op_shapes(name: &str) -> Vec<OpShape> {
+    let write_fields = |feature: bool| {
+        let mut fields = vec![
+            ("path", s()),
+            ("content", s()),
+            ("expected_revision", file_revision()),
+        ];
+        let mut required = vec!["path", "content", "expected_revision"];
+        if feature {
+            fields.push(("feature", s()));
+            required.push("feature");
+        }
+        (fields, required)
+    };
+    if name == "spec_strategy" {
+        let (fields, required) = write_fields(false);
+        return vec![
+            ("read", vec![("path", s())], vec!["path"]),
+            ("write", fields, required),
+            ("check", vec![("strict", b())], vec![]),
+        ];
+    }
+    let (write, write_required) = write_fields(true);
+    vec![
+        ("status", vec![("feature", s())], vec![]),
+        (
+            "read",
+            vec![("feature", s()), ("path", s())],
+            vec!["feature", "path"],
+        ),
+        ("write", write, write_required),
+        (
+            "task",
+            vec![
+                ("feature", s()),
+                ("id", s()),
+                ("step", json!({"type":"integer","minimum":1})),
+                ("done", b()),
+                ("expected_revision", file_revision()),
+            ],
+            vec!["feature", "id", "done", "expected_revision"],
+        ),
+        ("check", vec![("feature", s())], vec!["feature"]),
+        (
+            "close",
+            vec![
+                ("feature", s()),
+                ("confirm", b()),
+                (
+                    "expected_revision",
+                    json!({"type":"string","description":"Exact context revision_token from spec_context/read, as spec_promote takes it."}),
+                ),
+            ],
+            vec!["feature", "confirm", "expected_revision"],
+        ),
+    ]
+}
+/// `oneOf` per `op` (a `const` discriminator, per-op `required`, no extra
+/// fields). The top-level `properties` is the union of every branch so the
+/// root stays a closed object. `spec_feature` also takes the legacy form: a
+/// `feature` and no `op`, read as `status` of that name.
+fn op_input(name: &str) -> Value {
+    let shapes = op_shapes(name);
+    let mut variants = Vec::new();
+    let mut union = selector();
+    let mut push_union = |key: &'static str, value: &Value| {
+        if !union.iter().any(|(k, _)| *k == key) {
+            union.push((key, value.clone()));
+        }
+    };
+    for (op, fields, required) in &shapes {
+        let mut all = selector();
+        all.push(("op", json!({"const":op})));
+        all.extend(fields.iter().cloned());
+        let mut needs = vec!["op"];
+        needs.extend(required.iter().copied());
+        variants.push(object(&all, &needs));
+        for (key, value) in fields {
+            push_union(key, value);
+        }
+    }
+    if name == "spec_feature" {
+        let mut legacy = selector();
+        legacy.push(("feature", s()));
+        variants.push(object(&legacy, &["feature"]));
+    }
+    let ops: Vec<&str> = shapes.iter().map(|(op, ..)| *op).collect();
+    let mut fields = selector();
+    fields.push(("op", json!({"enum":ops})));
+    fields.extend(
+        union
+            .into_iter()
+            .filter(|(k, _)| !matches!(*k, "project" | "checkout" | "branch")),
+    );
+    let mut result = object(&fields, &[]);
+    result["oneOf"] = Value::Array(variants);
+    result["not"] = json!({"required":["checkout","branch"]});
+    result
+}
 fn input(name: &str) -> Value {
+    if matches!(name, "spec_feature" | "spec_strategy") {
+        return op_input(name);
+    }
     let mut fields = selector();
     let mut required = vec![];
     match name {
@@ -164,7 +272,7 @@ fn input(name: &str) -> Value {
             ("scope", json!({"enum":["spec-only","with-code"]})),
             ("strict", b()),
         ]),
-        "spec_feature" | "spec_plan" => {
+        "spec_plan" => {
             fields.push(("feature", s()));
             required.push("feature");
         }
@@ -521,6 +629,20 @@ fn promotion() -> Value {
     json!({"anyOf":variants})
 }
 
+/// An op result: the `{v, store, anchor, branch}` header plus the op's fields.
+fn shaped(extra: &[(&str, Value)], required: &[&str]) -> Value {
+    let mut fields = vec![
+        ("v", version()),
+        ("store", json!({"enum":["repo","global"]})),
+        ("anchor", s()),
+        ("branch", nullable(s())),
+    ];
+    fields.extend(extra.iter().cloned());
+    let mut needs = vec!["v", "store", "anchor", "branch"];
+    needs.extend(required.iter().copied());
+    object(&fields, &needs)
+}
+
 fn data(name: &str) -> Value {
     match name {
         "spec_context" => context(),
@@ -636,18 +758,42 @@ fn data(name: &str) -> Value {
             r
         }
         "spec_validate" => validation(),
-        "spec_feature" => object(
-            &[
-                ("v", version()),
-                ("feature", s()),
-                ("layer", s()),
-                (
-                    "docs",
-                    array(object(&[("kind", s()), ("path", s())], &["kind", "path"])),
-                ),
-            ],
-            &["v", "feature", "layer", "docs"],
-        ),
+        "spec_feature" => json!({"anyOf":[
+            shaped(&[("features", array(json!({})))], &["features"]),
+            shaped(
+                &[
+                    ("feature", s()),
+                    ("layer", s()),
+                    (
+                        "docs",
+                        array(object(&[("kind", s()), ("path", s())], &["kind", "path"])),
+                    ),
+                    ("features", array(json!({}))),
+                    ("rows", array(json!({}))),
+                ],
+                &["feature", "layer", "docs", "features", "rows"],
+            ),
+            shaped(&[("feature", s()), ("path", s()), ("content", s()), ("revision", s())], &["feature", "path", "content", "revision"]),
+            shaped(&[("feature", s()), ("path", s()), ("revision", s())], &["feature", "path", "revision"]),
+            shaped(
+                &[
+                    ("feature", s()),
+                    ("id", s()),
+                    ("step", nullable(json!({"type":"integer","minimum":1}))),
+                    ("status", s()),
+                    ("revision", s()),
+                    ("digest", s()),
+                ],
+                &["feature", "id", "step", "status", "revision", "digest"],
+            ),
+            shaped(&[("feature", s()), ("strategy", json!({"type":"object"}))], &["feature", "strategy"]),
+            shaped(&[("feature", s()), ("removed", strings())], &["feature", "removed"]),
+        ]}),
+        "spec_strategy" => json!({"anyOf":[
+            shaped(&[("path", s()), ("content", s()), ("revision", s())], &["path", "content", "revision"]),
+            shaped(&[("path", s()), ("revision", s())], &["path", "revision"]),
+            shaped(&[("validation", json!({"type":"object"})), ("drift", json!({"type":"object"}))], &["validation", "drift"]),
+        ]}),
         "spec_plan" => object(
             &[
                 ("v", version()),
@@ -873,6 +1019,11 @@ fn validate(schema: &Value, value: &Value) -> bool {
     {
         return false;
     }
+    if let Some(xs) = schema["oneOf"].as_array()
+        && xs.iter().filter(|s| validate(s, value)).count() != 1
+    {
+        return false;
+    }
     if let Some(c) = schema.get("const") {
         return value == c;
     }
@@ -937,6 +1088,66 @@ fn opt(v: &Value, key: &str) -> Option<String> {
 }
 fn flag(v: &Value, key: &str) -> bool {
     v[key].as_bool().unwrap_or(false)
+}
+/// The schema admits an absent `op` only for the legacy `{feature}` form.
+fn feature_op(v: &Value) -> Result<FeatureOp, SpecError> {
+    Ok(match opt(v, "op").as_deref() {
+        None => FeatureOp::Status {
+            feature: Some(text(v, "feature")?),
+        },
+        Some("status") => FeatureOp::Status {
+            feature: opt(v, "feature"),
+        },
+        Some("read") => FeatureOp::Read {
+            feature: text(v, "feature")?,
+            path: text(v, "path")?,
+        },
+        Some("write") => FeatureOp::Write {
+            feature: text(v, "feature")?,
+            path: text(v, "path")?,
+            content: text(v, "content")?,
+            expected_revision: text(v, "expected_revision")?,
+        },
+        Some("task") => FeatureOp::Task {
+            feature: text(v, "feature")?,
+            id: text(v, "id")?,
+            step: match v.get("step") {
+                None => None,
+                Some(n) => Some(
+                    n.as_u64()
+                        .and_then(|n| usize::try_from(n).ok())
+                        .ok_or_else(|| invalid("step"))?,
+                ),
+            },
+            done: flag(v, "done"),
+            expected_revision: text(v, "expected_revision")?,
+        },
+        Some("check") => FeatureOp::Check {
+            feature: text(v, "feature")?,
+        },
+        Some("close") => FeatureOp::Close {
+            feature: text(v, "feature")?,
+            confirm: flag(v, "confirm"),
+            expected_revision: text(v, "expected_revision")?,
+        },
+        Some(_) => return Err(invalid("unknown op")),
+    })
+}
+fn strategy_op(v: &Value) -> Result<StrategyOp, SpecError> {
+    Ok(match opt(v, "op").as_deref() {
+        Some("read") => StrategyOp::Read {
+            path: text(v, "path")?,
+        },
+        Some("write") => StrategyOp::Write {
+            path: text(v, "path")?,
+            content: text(v, "content")?,
+            expected_revision: text(v, "expected_revision")?,
+        },
+        Some("check") => StrategyOp::Check {
+            strict: flag(v, "strict"),
+        },
+        _ => return Err(invalid("unknown op")),
+    })
 }
 pub(super) fn request(
     name: &str,
@@ -1040,9 +1251,13 @@ pub(super) fn request(
             scope,
             strict: flag(v, "strict"),
         }),
-        "spec_feature" => SpecRequest::Feature(FeatureRequest {
+        "spec_feature" => SpecRequest::FeatureOp(FeatureOpRequest {
             selector: sel.clone(),
-            feature: text(v, "feature")?,
+            op: feature_op(v)?,
+        }),
+        "spec_strategy" => SpecRequest::StrategyOp(StrategyOpRequest {
+            selector: sel.clone(),
+            op: strategy_op(v)?,
         }),
         "spec_plan" => SpecRequest::Plan(PlanRequest {
             selector: sel.clone(),

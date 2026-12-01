@@ -2,10 +2,10 @@
 type: area
 code:
   - "flow/content"
-updated: 2026-10-19
+updated: 2026-11-29
 ---
 
-# The instruct tool
+# The Steering concern (instruct)
 
 ## Product piece
 
@@ -17,12 +17,12 @@ Planned: the `instruct/` directory does not exist yet. The code ships today in `
 
 ## Features
 
-| Tool | Covers | Lives in |
+| Concern | Covers | Lives in |
 |---|---|---|
 | **instruct** | Layered, budgeted instruction injection: tiers, blocks, channels, providers, sync. | `instruct/` |
 
 ## Feature boundaries
 
-| Tool | Owns | Does not own | Reads from peers | Writes for peers |
+| Concern | Owns | Does not own | Reads from | Writes for |
 |---|---|---|---|---|
 | instruct | Tiers, blocks, channels, budgets, lints, providers, sources/sync, managed-block composition, `SessionStart`/`UserPromptSubmit` | Any provider's content, the cursor, spec docs | `.vibe/run/inject/*.json`, `.vibe/providers/*.json` | Nothing |

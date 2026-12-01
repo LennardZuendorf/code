@@ -4,7 +4,7 @@ applies:
   - "AGENTS.md"
   - "CLAUDE.md"
   - "crates/vibe-core/**"
-updated: 2026-10-24
+updated: 2026-11-29
 ---
 
 # Marker grammar v1
@@ -32,5 +32,5 @@ touched; a malformed, nested, or duplicated marker pair exits 2 and writes
 nothing (the `vibe` binary instead refuses that one target, leaves the file
 untouched and exits 1 after projecting the others); a managed block found in an ancestor AGENTS.md/CLAUDE.md is
 refused, never overwritten; `--check` exits 1 on drift (hash mismatch), for
-CI use. The grammar is implemented once, in `vibe-core`; no tool spells a
+CI use. The grammar is implemented once, in `vibe-core`; no concern spells a
 marker itself.

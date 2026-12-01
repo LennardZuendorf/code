@@ -3,7 +3,7 @@ type: tech
 applies:
   - "contracts/exit-codes.json"
   - "crates/**"
-updated: 2026-10-19
+updated: 2026-11-29
 ---
 
 # Exit codes and versioning
@@ -26,8 +26,9 @@ root, only `root`, `--json`, `plan`, `feature`, `validate --format json` and
 
 ## Versioning and compatibility
 
-Each tool releases on its own semver, tags `spec-v*`, `flow-v*`,
-`instruct-v*`; `vibe-core` is unversioned (internal). The one compatibility
+The product ships one version ([D52](../../decisions/d52-one-product-four-concerns.md));
+the earlier per-tool tags `spec-v*`, `flow-v*`, `instruct-v*` are replaced in the
+installer slice. `vibe-core` is unversioned (internal). The one compatibility
 rule spanning all four contracts: additive-only within a major, unknown
-fields ignored by readers, and `doctor` is the single place that checks a
-peer's contract major against what this tool expects.
+fields ignored by readers, and `doctor` is the single place that checks an
+installed component's contract major against what this build expects.

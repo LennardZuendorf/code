@@ -20,22 +20,23 @@ fn help_lists_exact_command_tree() {
     assert_eq!(top.code, 0);
     assert_eq!(
         command_rows(&top.text()),
-        ["config", "hook", "spec", "help"]
+        [
+            "config",
+            "install",
+            "uninstall",
+            "doctor",
+            "hook",
+            "spec",
+            "task",
+            "flow",
+            "help"
+        ]
     );
     let config = home.vibe(&["config", "--help"], &[]);
     assert_eq!(config.code, 0, "{}", config.stderr);
     assert_eq!(
         command_rows(&config.text()),
-        [
-            "init",
-            "import-mcp",
-            "status",
-            "sync",
-            "install",
-            "uninstall",
-            "doctor",
-            "help"
-        ]
+        ["init", "import-mcp", "status", "sync", "help"]
     );
 }
 
@@ -47,9 +48,6 @@ fn config_operation_help_preserves_options() {
         ("import-mcp", vec!["<FILE>", "--keep-literals"]),
         ("status", vec!["--json"]),
         ("sync", vec!["--harness", "--dry-run", "--json"]),
-        ("install", vec!["--harness", "--toolkit", "--dry-run"]),
-        ("uninstall", vec!["--dry-run"]),
-        ("doctor", vec![]),
     ] {
         let out = home.vibe(&["config", op, "--help"], &[]);
         assert_eq!(out.code, 0, "{op}: {}", out.stderr);
@@ -67,9 +65,9 @@ fn rejected_commands_have_no_effects() {
         &["store", "init"],
         &["store", "status"],
         &["store", "import-mcp", "input.json"],
-        &["install"],
-        &["uninstall"],
-        &["doctor"],
+        &["config", "install"],
+        &["config", "uninstall"],
+        &["config", "doctor"],
         &["config", "store"],
         &["config", "hook"],
         &["config", "unknown"],
@@ -88,6 +86,82 @@ fn rejected_commands_have_no_effects() {
         assert!(!home.path(home.store_rel()).exists(), "{args:?}");
         assert!(!home.path(".local/state/vibe").exists(), "{args:?}");
         assert!(home.claude_calls().is_empty(), "{args:?}");
+    }
+}
+
+#[test]
+fn help_lists_flow() {
+    let home = Home::new("help-flow");
+    let out = home.vibe(&["--help"], &[]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.text()
+            .lines()
+            .any(|l| l.trim_start().starts_with("flow ")),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn help_lists_task_and_flow() {
+    let home = Home::new("help-task-flow");
+    let out = home.vibe(&["--help"], &[]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let text = out.text();
+    for cmd in ["task", "flow"] {
+        assert!(
+            text.lines()
+                .any(|l| l.trim_start().starts_with(&format!("{cmd} "))),
+            "`{cmd}` missing from help:\n{text}"
+        );
+    }
+}
+
+#[test]
+fn task_help_lists_every_verb() {
+    let home = Home::new("help-task");
+    let out = home.vibe(&["task", "--help"], &[]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let text = out.text();
+    for verb in ["start", "list", "status", "remove", "archive"] {
+        assert!(
+            text.lines()
+                .any(|l| l.trim_start().starts_with(&format!("{verb} "))),
+            "`{verb}` missing from `task --help`:\n{text}"
+        );
+    }
+    // Every verb has a one-line description, and every flag is documented in its own help.
+    for (verb, flags) in [
+        (
+            "start",
+            vec!["--repo", "--from", "--branch", "--brief", "--brief-file"],
+        ),
+        ("list", vec!["--json"]),
+        ("status", vec!["--json"]),
+        ("remove", vec![]),
+        ("archive", vec![]),
+    ] {
+        let help = home.vibe(&["task", verb, "--help"], &[]);
+        assert_eq!(help.code, 0, "{verb}: {}", help.stderr);
+        let body = help.text();
+        for flag in flags {
+            let line = body
+                .lines()
+                .find(|l| l.trim_start().starts_with(flag) || l.contains(&format!(" {flag} ")))
+                .unwrap_or_else(|| panic!("{flag} missing from `task {verb} --help`:\n{body}"));
+            // clap pads the flag column from its description with two or more spaces.
+            let description = line
+                .trim()
+                .split("  ")
+                .map(str::trim)
+                .filter(|c| !c.is_empty())
+                .nth(1);
+            assert!(
+                description.is_some_and(|d| d.split_whitespace().count() >= 2),
+                "{flag} has no description in `task {verb} --help`:\n{body}"
+            );
+        }
     }
 }
 
@@ -210,6 +284,51 @@ fn default_path_reaches_the_fake_and_not_the_real_path() {
         .output()
         .unwrap();
     assert!(!none.status.success(), "a real claude is on /usr/bin:/bin");
+}
+
+#[test]
+fn install_help_lists_host_flags_and_scope() {
+    let home = Home::new("install-help");
+    let out = home.vibe(&["install", "--help"], &[]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let text = out.text();
+    for flag in [
+        "--claude",
+        "--codex",
+        "--droid",
+        "--opencode",
+        "--hermes",
+        "--omp",
+        "--all",
+        "--global",
+        "--local",
+    ] {
+        assert!(text.contains(flag), "`{flag}` missing from help:\n{text}");
+    }
+    assert!(
+        !text.contains("--harness"),
+        "alias must stay hidden:\n{text}"
+    );
+}
+
+#[test]
+fn uninstall_and_doctor_help_list_host_and_scope_flags() {
+    let home = Home::new("host-help");
+    for cmd in ["uninstall", "doctor"] {
+        let out = home.vibe(&[cmd, "--help"], &[]);
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        let text = out.text();
+        for flag in ["--claude", "--omp", "--all", "--local"] {
+            assert!(text.contains(flag), "`{flag}` missing from {cmd}:\n{text}");
+        }
+    }
+}
+
+#[test]
+fn global_and_local_conflict_exit_2() {
+    let home = Home::new("scope-conflict");
+    let out = home.vibe(&["install", "--global", "--local", "--dry-run"], &[]);
+    assert_eq!(out.code, 2, "{}", out.stderr);
 }
 
 #[test]

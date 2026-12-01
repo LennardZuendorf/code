@@ -1,5 +1,6 @@
-//! `vibe hook session-start`: the fail-open fast path.
-use std::io::Write;
+//! `vibe hook`: the fail-open fast path. `session-start` is the store re-projection;
+//! the host-neutral events live in [`crate::hookengine`].
+use std::io::{Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use vibe_core::dirs::Env;
@@ -8,6 +9,7 @@ use vibe_core::json::{self, Object, Value};
 use super::common::{self, Loaded};
 use crate::adapters::{Mode, enabled_harnesses};
 use crate::exec::{self, with_lock};
+use crate::hookengine::{self, Kind};
 use crate::paths::{Harness, Paths};
 use crate::plan::{PlanItem, Stamp};
 use crate::store;
@@ -110,7 +112,7 @@ fn notice(line: &str, harness: Option<Harness>) -> String {
             o.insert("systemMessage", Value::str(line));
             json::to_compact(&Value::Object(o))
         }
-        Some(Harness::Opencode) | None => line.to_string(),
+        Some(Harness::Opencode | Harness::Hermes | Harness::Omp) | None => line.to_string(),
     }
 }
 
@@ -144,4 +146,31 @@ pub fn run_from_env(harness: Option<Harness>, out: &mut dyn Write, err: &mut dyn
         Err(e) => return emit(Err(e.to_string()), harness, out, err),
     };
     session_start(&paths, harness, out, err)
+}
+
+/// The store re-projection of session start: the one notice line, when there is one. A panic
+/// or an unresolvable home is an `Err` naming the cause; the caller treats both as a skip.
+pub fn reprojection_notice() -> Result<Option<String>, String> {
+    let paths = Paths::from_env(&Env::from_process()).map_err(|e| e.to_string())?;
+    catch_unwind(AssertUnwindSafe(|| session(&paths)))
+        .unwrap_or_else(|_| Err("internal error".into()))
+}
+
+/// Runs the host-neutral `vibe hook <event> --host <id>` over `stdin`. The exit code is the
+/// host's contract: 2 only for a proven block, 0 for everything else, including a panic.
+pub fn run_engine(
+    host: Harness,
+    kind: Kind,
+    stdin: &mut dyn Read,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    std::panic::set_hook(Box::new(|_| {}));
+    let mut bytes = Vec::new();
+    // A failed read is an empty payload, which the engine passes silently.
+    let _ = stdin.read_to_end(&mut bytes);
+    let result = hookengine::run_full(host, kind, &bytes);
+    let _ = out.write_all(&result.stdout);
+    let _ = err.write_all(&result.stderr);
+    result.code
 }

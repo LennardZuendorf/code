@@ -204,7 +204,7 @@
         "v": { "const": 1 },
         "feature": { "$ref": "#/$defs/feature-name" },
         "layer": { "enum": ["superpowers", "fallback"] },
-        "docs": { "type": "array", "items": { "$ref": "#/$defs/doc" } },
+        "docs": { "type": "array", "items": { "$ref": "#/$defs/logical-doc" } },
         "status": { "type": "string" },
         "summary": { "type": "string" }
       }
@@ -270,7 +270,15 @@
       "required": ["kind", "path"],
       "properties": {
         "kind": { "enum": ["design", "plan", "product", "tech", "research"] },
-        "path": { "type": "string", "minLength": 1, "description": "Repo-relative path with forward slashes." }
+        "path": { "type": "string", "minLength": 1, "description": "Repo-relative path with forward slashes, as `plan --feature` reports `source` (e.g. `docs/spec/features/auth/plan.md`)." }
+      }
+    },
+    "logical-doc": {
+      "type": "object",
+      "required": ["kind", "path"],
+      "properties": {
+        "kind": { "enum": ["design", "plan", "product", "tech", "research"] },
+        "path": { "type": "string", "minLength": 1, "description": "Logical path with forward slashes, relative to the spec anchor (`spec/...`, `superpowers/...`), as `feature status` and the typed API report `docs`; not a repository path." }
       }
     }
   }

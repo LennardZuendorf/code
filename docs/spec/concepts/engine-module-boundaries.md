@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-11-12
+updated: 2026-11-29
 ---
 
 # Engine Module Boundaries
@@ -8,7 +8,7 @@ updated: 2026-11-12
 `vibe-core` is `publish = false`, internal-only, and holds every shared
 primitive: root resolution, atomic writes, marker grammar, layered JSON
 config, hook-input parsing, peer probe, contract types, ledger.
-The sole tool-crate edge is central `vibe -> vibe-spec`, enforced by the workspace
+The sole tool-crate edges are central `vibe -> vibe-spec` and `vibe -> vibe-flow`, enforced by the workspace
 graph test. Core primitives stay spec-free; the shared spec application API owns
 spec behavior, while CLI and MCP adapters own parsing/transport.
 Outside the explicit central spec adapter, no module names a state, a spec

@@ -38,16 +38,6 @@ fn exemptions_are_prefixes_or_exact_paths() {
     assert!(!exempt("tests/parity/spec.json.bak"));
     assert!(!exempt("tests/parity/flow.json.bak"));
     assert!(!exempt("tests/parity/run.sh"));
-    // The materialized copies are exempt file-by-file, never by package prefix:
-    // a blanket `plugins/vibe/skills/` rule would blind the sweep to a whole
-    // subtree, and a new file there must be seen, not skipped.
-    assert!(exempt("plugins/vibe/skills/vibe/content/policy.json"));
-    assert!(exempt(
-        "factory-plugin/skills/vibe/reference/templates/AGENTS.md"
-    ));
-    assert!(!exempt("plugins/vibe/skills/vibe/content/policy.json.bak"));
-    assert!(!exempt("plugins/vibe/skills/vibe/verify.md"));
-    assert!(!exempt("factory-plugin/skills/anything-else"));
     assert!(!exempt("flow/content/policy.json.bak"));
     assert!(!exempt("docs/superpowers"));
     assert!(!exempt("crates/vibe-spec/src/main.rs"));

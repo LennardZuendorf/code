@@ -58,7 +58,7 @@ fn explicit_runtime_isolation() {
             });
         }
     });
-    let error = invoke(&ra, &["feature".into(), "INVALID".into()]);
+    let error = invoke(&ra, &["plan".into(), "--feature".into(), "INVALID".into()]);
     assert_eq!(error.exit, 2);
     assert!(String::from_utf8_lossy(&error.stderr).contains("invalid feature name"));
     assert_eq!(std::env::current_dir().unwrap(), before_cwd);
@@ -260,7 +260,7 @@ fn parity_with(oracle: &Path, additive_top_help: bool) {
             "--format".into(),
             "json".into(),
         ],
-        vec!["feature".into(), "INVALID".into()],
+        vec!["plan".into(), "--feature".into(), "INVALID".into()],
         vec!["validate".into(), "--json".into()],
         vec!["promote".into(), "--help".into()],
         vec!["check-drift".into()],

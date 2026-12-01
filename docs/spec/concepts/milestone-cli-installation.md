@@ -1,9 +1,9 @@
 ---
 type: concept
-updated: 2026-11-21
+updated: 2026-11-29
 ---
 
-# One CLI and six-host installation
+# One CLI and supported-host installation
 
 A developer on a clean machine can install Vibe with one command, enable the intended hosts and see which features work on each host.
 
@@ -18,7 +18,7 @@ The reference install SHALL provision a verified Vibe CLI without a local Rust t
 - **THEN** Vibe is available at the selected version and can report its installed components
 
 ### Requirement: MS-INSTL-02 — Provision and verify each host
-Vibe SHALL provision MCP definitions, skills, hooks, plugins and instructions through supported surfaces for Claude Code, Codex, OpenCode, Factory Droid, Hermes Agent and OpenClaw. Doctor SHALL distinguish active, unsupported and awaiting-consent capabilities.
+Vibe SHALL provision MCP definitions, skills, hooks, plugins and instructions through supported surfaces for each supported host: Claude Code, Codex, OpenCode and Factory Droid ([D52](../decisions/d52-one-product-four-concerns.md)). Doctor SHALL distinguish active, unsupported and awaiting-consent capabilities.
 
 #### Scenario: A hook needs native consent
 - **GIVEN** a supported host has loaded a plugin but is awaiting hook consent
@@ -35,6 +35,6 @@ Reinstall, upgrade and uninstall SHALL preserve user-owned configuration. Vibe S
 
 ## Acceptance scope
 
-Prove the reference installer first. Full milestone acceptance requires an executable host/version/runtime matrix and a clean-profile journey for each of the six hosts.
+Prove the reference installer first. Full milestone acceptance requires an executable host/version/runtime matrix and a clean-profile journey for each supported host.
 
 [Milestones](product-milestones.md) · [Technical contract](../tech/milestone-install-contract.md)

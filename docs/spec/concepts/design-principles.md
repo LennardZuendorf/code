@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-10-19
+updated: 2026-11-29
 ---
 
 # Design Principles
@@ -9,6 +9,6 @@ updated: 2026-10-19
 2. **The workflow should feel guided, not trapped.** Warnings and legal next states should make the right path easy while preserving escape hatches for recovery.
 3. **Delegation should be explicit.** When `flow` uses another skill, it names the output path and expected artifact so the delegated skill cannot invent its own file layout.
 4. **Adapter copy should be boring.** Codex, Claude Code, and OpenCode wording may differ, but their rules should point back to the same tool and spec-root contracts.
-5. **Each tool must feel whole alone.** Running `spec`, `flow`, or `instruct` by itself should never look like a piece is missing — the other two are enhancements, not prerequisites.
+5. **Each concern is legible alone.** Memory, flow, steering and tasks each answer one question and fail visibly, never silently, when another is absent.
 6. **The gate is a mechanism, not a request.** A human gate is enforced by the state-machine writer refusing an unconfirmed edge, never by a hook or prose asking nicely.
-7. **The front door advises, it never blocks (v0.5).** The `vibe` CLI and its worktree/space capabilities degrade to advice lines; the only hard refusals remain the flow writer's gate and the worktree mid-flow `remove`.
+7. **Vibe advises; only the writer refuses.** Everything degrades to an advice line. The hard refusals are the writer's gates and a mid-flow `task remove`.

@@ -15,24 +15,22 @@ Most transitions auto-advance. Two edges are **human gates**: get explicit
 approval before crossing: plan → impl, and verify → ship. Other edges need no pause.
 `/flow <flow.phase> [feature] [confirm]` carries the feature; literal `confirm`
 crosses a gated edge. Never hand-edit `state.json`. The underlying command is
-`bash .agents/skills/vibe/scripts/set-state.sh <flow.phase> [feature]`.
-Gates are a convention today: `/flow` asks for a `confirm` token, and no hook or script checks it.
-`set-state.sh` writes the cursor; it does not gate. No hook enforces the two approvals; honor them yourself.
+`vibe flow state set <flow.phase> [feature]`.
+`vibe flow state set` refuses a gated edge without `--confirm`, and no hook checks that the approval was real; honor the two approvals yourself.
 ## Precedence and policy
-The cursor owns sequencing and artifact destinations; delegated skills own method. Follow current-state orders from the linked `vibe` skill, resolved by `orders.sh`,
+The cursor owns sequencing and artifact destinations; delegated skills own method. Follow current-state orders from the linked `vibe` skill, resolved by `vibe flow orders`,
 over delegated prose or artifact paths. Scope edits stay in the current state's
-write surface. Transition only via `set-state.sh`; `set-state.sh idle` always aborts.
+write surface. Transition only via `vibe flow state set`; `idle` always aborts.
 Restricted paths and states are data in `content/policy.json`, enforced by
-`detect-context.sh decide` and rendered rule-by-rule below. Absent cursor means idle.
+`vibe flow policy decide` and rendered rule-by-rule below. Absent cursor means idle.
 Standing blocks compose the per-turn prompt, session start and `vibe:rules` channels. Configure them in root `vibe.json`; edit blocks/config, never generated regions.
 ## Commands
 ```bash
 vibe-spec validate # before claiming done; absent on --only flow
-bash .agents/skills/vibe/scripts/detect-context.sh decide <path> # before writes
-bash .agents/skills/vibe/scripts/doctor.sh
-node .agents/skills/vibe/engine/cli.mjs render --list
-node .agents/skills/vibe/engine/cli.mjs render --check
-node .agents/skills/vibe/engine/cli.mjs render agents-md --write
+vibe flow policy decide <path> # before writes
+vibe flow doctor
+vibe flow render agents-md --check
+vibe flow render agents-md --write
 ```
 ## Enforcement is partial — do not trust it blindly
 The guard intercepts only `Edit`, `Write`, `MultiEdit`, and `NotebookEdit`.
@@ -54,13 +52,13 @@ _No lessons recorded yet._
 <!-- vibe:active-rules:end -->
 
 <!-- vibe:rules -->
-_Managed by vibe — rendered from the `agents-md` channel by `node .agents/skills/vibe/engine/cli.mjs render agents-md --write`. Edit the blocks or `vibe.json`, not this region._
+_Managed by vibe — rendered from the `agents-md` channel by `vibe flow render agents-md --write`. Edit the blocks or `vibe.json`, not this region._
 
 ## Write invariants
 
 Every write this harness restricts is one rule in `content/policy.json`. The
 list below is RENDERED from that file — the same data
-`detect-context.sh decide` enforces — so the prose and the enforcer cannot
+`vibe flow policy decide` enforces — so the prose and the enforcer cannot
 disagree. Edit the rules, never this text.
 
 - `.vibe/run/flow/state.json`, `.agents/skills/vibe/state.json`, `.agents/flow/state.json` — otherwise: block — state.json is written only via set-state.sh, never by direct edit
@@ -78,7 +76,7 @@ disagree. Edit the rules, never this text.
 Check a path before writing it:
 
 ```bash
-bash .agents/skills/vibe/scripts/detect-context.sh decide <path>
+vibe flow policy decide <path>
 ```
 
 ## Delegating to sub-agents
