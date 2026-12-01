@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Merge queue (#160): a queue entry is only tested if this workflow also
+  # triggers on the merge_group ref. Without it the queue waits for required
+  # checks that never report, then drops the entry — so the trigger and the
+  # ruleset have to land together.
+  merge_group:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -250,17 +255,64 @@ jobs:
       - name: cargo-deny
         uses: EmbarkStudios/cargo-deny-action@v2
 
+  rust-test-ubuntu-stable:
+    # This job is a REQUIRED status check on main. Its name must therefore
+    # exist on every pull request — including a docs-only one.
+    #
+    # A job skipped by a job-level `if:` reports its check run under the
+    # UNEXPANDED matrix name (`rust — test (${{ matrix.os }}, ...)`), never the
+    # expanded `rust — test (ubuntu-latest, stable)`: measured on #148, a
+    # docs-only PR. A requirement on the expanded name would then stay pending
+    # forever and deadlock docs PRs. So the job always runs and the steps carry
+    # the docs-only gate: a docs-only PR reports `success` in seconds, a code
+    # PR runs the real suite. `changes` is skipped on push/merge_group, which
+    # leaves docs_only empty, so those runs execute the tests as before.
+    name: rust — test (ubuntu-latest, stable)
+    needs: [changes]
+    if: always()
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - name: Checkout
+        if: needs.changes.outputs.docs_only != 'true'
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Toolchain
+        if: needs.changes.outputs.docs_only != 'true'
+        run: rustup toolchain install stable --profile minimal
+
+      - name: Setup Node
+        if: needs.changes.outputs.docs_only != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20.19'
+
+      - name: Test
+        if: needs.changes.outputs.docs_only != 'true'
+        run: cargo test --workspace --locked --no-fail-fast
+
   rust-test:
     # F4: unit + integration tests on 2 OS × stable + MSRV. RUSTUP_TOOLCHAIN
     # overrides rust-toolchain.toml so the stable leg really runs stable.
     # Tests that spawn bash or compare the corpus byte-for-byte are
     # cfg(unix). Windows is not a target (macOS and Linux only).
+    # ubuntu-latest/stable lives in the job above (it is a required check, so
+    # it cannot be skipped as a whole); the remaining three legs keep the
+    # docs-only skip because nothing about them is required.
     name: rust — test (${{ matrix.os }}, ${{ matrix.toolchain }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        toolchain: [stable, '1.88']
+        include:
+          - os: ubuntu-latest
+            toolchain: '1.88'
+          - os: macos-latest
+            toolchain: stable
+          - os: macos-latest
+            toolchain: '1.88'
     needs: [changes]
     if: always() && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true')
     runs-on: ${{ matrix.os }}
