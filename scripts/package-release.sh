@@ -73,7 +73,7 @@ known_triple() {
 package() { # <version> <triple> <binary> <outdir>
   ver=$(check_version "$1"); triple=$2 bin=$3 out=$4
   known_triple "$triple" || die "unknown target triple: $triple (want one of: $TRIPLES)"
-  [ -f "$bin" ] && [ ! -L "$bin" ] || die "not a regular file: $bin"
+  if [ ! -f "$bin" ] || [ -L "$bin" ]; then die "not a regular file: $bin"; fi
   [ -x "$bin" ] || die "not executable: $bin"
   mkdir -p "$out" || die "cannot create $out"
   out=$(CDPATH='' cd -- "$out" && pwd)
