@@ -81,9 +81,8 @@ pub fn run(
             Some(rel) => Some((primary, rel)),
             None => {
                 advice.push(format!(
-                    "advice: flow not installed in {} — run install.sh {} --local",
-                    primary.name,
-                    primary.main_checkout.display()
+                    "advice: no repo flow data in {} — .agents/flow/ or .agents/skills/vibe/ has no state-machine.json; the workspace runs without the flow",
+                    primary.name
                 ));
                 None
             }
