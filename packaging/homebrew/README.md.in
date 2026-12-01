@@ -1,12 +1,13 @@
-# vibe
+# Vibe Kit
 
 ```sh
-brew install {{TAP_NAME}}/vibe
+brew install {{TAP_NAME}}/vibe-kit
 ```
 
-The formula installs the `vibe` executable and creates `vibe-spec` and `vibe-flow` as
-compatibility symlinks to it. They are the same multicall binary under the older names,
-so scripts that call `vibe-spec` or `vibe-flow` keep working.
+The formula is `vibe-kit`; the command it installs is `vibe`. It also creates
+`vibekit`, `vibe-spec` and `vibe-flow` as symlinks to the same binary — `vibekit` for
+when another tool already owns the name `vibe`, and the two legacy names so existing
+scripts and installed hooks keep working.
 
 macOS installs the native arm64 or Intel build. Homebrew on Linux installs the static
 musl build for x86_64 or aarch64, so no particular glibc version is required. There is

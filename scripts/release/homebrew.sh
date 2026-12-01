@@ -16,7 +16,7 @@
 # is refused unless --allow-prerelease is passed explicitly.
 #
 # Output, inside <tap-checkout>:
-#   Formula/vibe.rb                    the formula
+#   Formula/vibe-kit.rb                    the formula
 #   README.vibe.md                     the tap-facing description
 #   .github/workflows/verify-vibe.yml  the tap-side lint/audit workflow
 #
@@ -189,7 +189,7 @@ write_values() {
 
 render_all() { # <out-root>
   mkdir -p "$1/Formula" "$1/.github/workflows"
-  render Formula/vibe.rb.in "$1/Formula/vibe.rb"
+  render Formula/vibe-kit.rb.in "$1/Formula/vibe-kit.rb"
   render README.md.in "$1/README.vibe.md"
   render verify.yml.in "$1/.github/workflows/verify-vibe.yml"
 }
@@ -206,10 +206,10 @@ write_values
 if [ "$DRY_RUN" -eq 1 ]; then
   render_all "$TMP/out"
   printf 'homebrew: dry run: rendered 3 files for %s, tap untouched:\n' "$VERSION" >&2
-  printf 'homebrew:   %s/Formula/vibe.rb\n' "$TAP" >&2
+  printf 'homebrew:   %s/Formula/vibe-kit.rb\n' "$TAP" >&2
   printf 'homebrew:   %s/README.vibe.md\n' "$TAP" >&2
   printf 'homebrew:   %s/.github/workflows/verify-vibe.yml\n' "$TAP" >&2
-  cat "$TMP/out/Formula/vibe.rb"
+  cat "$TMP/out/Formula/vibe-kit.rb"
   exit 0
 fi
 
@@ -219,11 +219,11 @@ fi
 
 render_all "$TMP/out"
 mkdir -p "$TAP/Formula" "$TAP/.github/workflows"
-cp "$TMP/out/Formula/vibe.rb" "$TAP/Formula/vibe.rb"
+cp "$TMP/out/Formula/vibe-kit.rb" "$TAP/Formula/vibe-kit.rb"
 cp "$TMP/out/README.vibe.md" "$TAP/README.vibe.md"
 cp "$TMP/out/.github/workflows/verify-vibe.yml" "$TAP/.github/workflows/verify-vibe.yml"
 
-printf 'homebrew: wrote %s/Formula/vibe.rb\n' "$TAP"
+printf 'homebrew: wrote %s/Formula/vibe-kit.rb\n' "$TAP"
 printf 'homebrew: wrote %s/README.vibe.md\n' "$TAP"
 printf 'homebrew: wrote %s/.github/workflows/verify-vibe.yml\n' "$TAP"
 printf 'homebrew: next: review the diff in %s, commit, and push the tap\n' "$TAP" >&2

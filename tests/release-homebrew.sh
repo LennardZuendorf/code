@@ -34,7 +34,7 @@ echo "=== release-homebrew ==="
 
 # The tree must already carry the renderer and every template; fail early and loudly.
 missing=0
-for f in "$HB" "$TPL/Formula/vibe.rb.in" "$TPL/README.md.in" "$TPL/verify.yml.in"; do
+for f in "$HB" "$TPL/Formula/vibe-kit.rb.in" "$TPL/README.md.in" "$TPL/verify.yml.in"; do
   [[ -f "$f" ]] || { fail "present" "missing ${f#"$ROOT"/}"; missing=1; }
 done
 [[ $missing -eq 0 ]] || { echo "=== results: $PASS passed, $FAIL failed ==="; exit 1; }
@@ -65,12 +65,12 @@ T1="$SCRATCH/tap1"
 make_tap "$T1"
 run_hb "$D1" "$T1"
 [[ $RC -eq 0 ]] && pass "render-ok" "renders a stable dist (exit 0)" || fail "render-ok" "exit $RC: $OUT"
-for f in Formula/vibe.rb README.vibe.md .github/workflows/verify-vibe.yml; do
+for f in Formula/vibe-kit.rb README.vibe.md .github/workflows/verify-vibe.yml; do
   [[ -f "$T1/$f" ]] && pass "render-file" "wrote $f" || fail "render-file" "missing $f"
 done
-F1="$T1/Formula/vibe.rb"
+F1="$T1/Formula/vibe-kit.rb"
 F1_TXT="$(cat "$F1" 2>/dev/null)"
-has "$F1_TXT" "class Vibe < Formula" && pass "formula-class" "formula class is Vibe" || fail "formula-class" "no class"
+has "$F1_TXT" "class VibeKit < Formula" && pass "formula-class" "formula class is Vibe" || fail "formula-class" "no class"
 has "$F1_TXT" "version \"$VER\"" && pass "formula-version" "version stanza is $VER" || fail "formula-version" "version stanza wrong"
 has "$F1_TXT" "https://github.com/$REPO" && pass "formula-homepage" "homepage points at $REPO" || fail "formula-homepage" "homepage wrong"
 [[ "$(printf '%s\n' "$F1_TXT" | grep -c 'url "')" == 4 ]] && pass "formula-urls" "four url stanzas" || fail "formula-urls" "url count != 4"
@@ -109,7 +109,7 @@ if grep -q '{{' "$F1" "$T1/README.vibe.md" "$T1/.github/workflows/verify-vibe.ym
 else pass "no-placeholders" "no unrendered placeholders remain"; fi
 
 V1_TXT="$(cat "$T1/.github/workflows/verify-vibe.yml" 2>/dev/null)"
-has "$V1_TXT" "ruby -c Formula/vibe.rb" && pass "verify-ruby" "verify workflow runs ruby -c" || fail "verify-ruby" "no ruby -c"
+has "$V1_TXT" "ruby -c Formula/vibe-kit.rb" && pass "verify-ruby" "verify workflow runs ruby -c" || fail "verify-ruby" "no ruby -c"
 has "$V1_TXT" "brew audit --strict --online" && pass "verify-audit" "verify workflow audits online" || fail "verify-audit" "no audit"
 has "$V1_TXT" "$TAP" && pass "verify-tap" "verify workflow names the tap" || fail "verify-tap" "tap name missing"
 has "$V1_TXT" "skipping brew audit" && pass "verify-network-guard" "audit skips when github.com is unreachable" || fail "verify-network-guard" "no network guard"
@@ -123,7 +123,7 @@ run_hb "$D1" "$T1"
 T2="$SCRATCH/tap-dry"
 run_hb "$D1" "$T2" --dry-run
 [[ $RC -eq 0 ]] && pass "dry-ok" "--dry-run exits 0" || fail "dry-ok" "exit $RC: $OUT"
-has "$OUT" "class Vibe < Formula" && pass "dry-prints" "--dry-run prints the formula" || fail "dry-prints" "formula not printed"
+has "$OUT" "class VibeKit < Formula" && pass "dry-prints" "--dry-run prints the formula" || fail "dry-prints" "formula not printed"
 [[ ! -e "$T2" ]] && pass "dry-untouched" "--dry-run does not create the tap" || fail "dry-untouched" "dry run wrote to $T2"
 
 # ---- 3. corrupt and missing inputs ----------------------------------------------
@@ -134,7 +134,7 @@ T3="$SCRATCH/tap-bad"
 make_tap "$T3"
 run_hb "$D2" "$T3"
 [[ $RC -ne 0 ]] && has "$OUT" "checksum mismatch" && pass "bad-hash" "a hash that does not match the tarball is refused" || fail "bad-hash" "rc=$RC $OUT"
-[[ ! -e "$T3/Formula/vibe.rb" ]] && pass "bad-hash-clean" "nothing is written on a mismatch" || fail "bad-hash-clean" "formula written anyway"
+[[ ! -e "$T3/Formula/vibe-kit.rb" ]] && pass "bad-hash-clean" "nothing is written on a mismatch" || fail "bad-hash-clean" "formula written anyway"
 
 D3="$SCRATCH/dist-missing"
 cp -R "$D1" "$D3"
@@ -161,17 +161,17 @@ TRC="$SCRATCH/tap-rc"
 make_tap "$TRC"
 run_hb "$DRC" "$TRC"
 [[ $RC -ne 0 ]] && has "$OUT" "prerelease" && pass "rc-refused" "a prerelease is refused without --allow-prerelease" || fail "rc-refused" "rc=$RC $OUT"
-[[ ! -e "$TRC/Formula/vibe.rb" ]] && pass "rc-clean" "nothing is written for a refused prerelease" || fail "rc-clean" "formula written"
+[[ ! -e "$TRC/Formula/vibe-kit.rb" ]] && pass "rc-clean" "nothing is written for a refused prerelease" || fail "rc-clean" "formula written"
 run_hb "$DRC" "$TRC" --allow-prerelease
 [[ $RC -eq 0 ]] && pass "rc-allowed" "--allow-prerelease renders it" || fail "rc-allowed" "rc=$RC $OUT"
-FRC="$(cat "$TRC/Formula/vibe.rb" 2>/dev/null)"
+FRC="$(cat "$TRC/Formula/vibe-kit.rb" 2>/dev/null)"
 has "$FRC" "version \"$RC_VER\"" && has "$FRC" "/download/v$RC_VER/" && pass "rc-formula" "the formula pins the prerelease tag and version" || fail "rc-formula" "wrong prerelease output"
 
 # ---- 5. unknown placeholders -----------------------------------------------------
 FR="$SCRATCH/fakeroot"
 mkdir -p "$FR/scripts/release" "$FR/packaging/homebrew/Formula"
 cp "$HB" "$FR/scripts/release/homebrew.sh"
-cp "$TPL/Formula/vibe.rb.in" "$FR/packaging/homebrew/Formula/"
+cp "$TPL/Formula/vibe-kit.rb.in" "$FR/packaging/homebrew/Formula/"
 cp "$TPL/README.md.in" "$FR/packaging/homebrew/"
 cp "$TPL/verify.yml.in" "$FR/packaging/homebrew/"
 printf '\n{{NOT_A_REAL_VALUE}}\n' >>"$FR/packaging/homebrew/README.md.in"
@@ -179,7 +179,7 @@ T4="$SCRATCH/tap-ph"
 make_tap "$T4"
 OUT="$(sh "$FR/scripts/release/homebrew.sh" "$D1" "$T4" 2>&1)"; RC=$?
 [[ $RC -ne 0 ]] && has "$OUT" "unknown placeholder {{NOT_A_REAL_VALUE}}" && pass "unknown-placeholder" "an unknown placeholder is refused, not rendered empty" || fail "unknown-placeholder" "rc=$RC $OUT"
-[[ ! -e "$T4/Formula/vibe.rb" ]] && pass "unknown-clean" "nothing is written when a placeholder is unknown" || fail "unknown-clean" "formula written"
+[[ ! -e "$T4/Formula/vibe-kit.rb" ]] && pass "unknown-clean" "nothing is written when a placeholder is unknown" || fail "unknown-clean" "formula written"
 
 # ---- 6. usage and static checks --------------------------------------------------
 run_hb
