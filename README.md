@@ -1,8 +1,10 @@
 <div align="center">
 
-<img src="docs/img/logo.png" alt="vibe" width="360">
+<img src="docs/img/logo.png" alt="Vibe Kit" width="360">
 
-**Spec-first structure for coding with agents.**
+**Vibe Kit — spec-first structure for coding with agents.**
+
+*The product is Vibe Kit. The command is `vibe`.*
 
 [![CI](https://github.com/LennardZuendorf/vibe/actions/workflows/ci.yml/badge.svg)](https://github.com/LennardZuendorf/vibe/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
