@@ -32,7 +32,7 @@ const GLYPHS: [(char, [&str; GLYPH_H]); 4] = [
     (
         'v',
         [
-            "10001", "10001", "10001", "01010", "01010", "00100", "00000",
+            "00000", "10001", "10001", "10001", "01010", "00100", "00000",
         ],
     ),
     (
@@ -50,7 +50,7 @@ const GLYPHS: [(char, [&str; GLYPH_H]); 4] = [
     (
         'e',
         [
-            "00000", "01110", "10001", "11111", "10000", "01110", "00000",
+            "00000", "01110", "10001", "11110", "10000", "01110", "00000",
         ],
     ),
 ];
@@ -168,6 +168,9 @@ fn push_rects(svg: &mut String, cells: &[(usize, usize)], size: usize, class: &s
     }
 }
 
+/// Emit runs of unit cells as rects. Unused while the keyline is disabled — the
+/// ring tests still exercise the ring, so this stays for the larger-grid variant.
+#[allow(dead_code)]
 fn push_runs(svg: &mut String, runs: &[(isize, isize, usize)], class: &str) {
     for &(x, y, width) in runs {
         svg.push_str(&format!(
@@ -193,7 +196,7 @@ fn render() -> String {
     svg.push_str("  <title>vibe</title>\n");
     svg.push_str(&format!(
         "  <desc>Rainbow pixel-art wordmark: {GLYPH_W}x{GLYPH_H} glyph cells over a dark ground, \
-         each glyph ringed by a uniform white 1px outline.</desc>\n"
+         no keyline, because at this resolution a ring is as thick as a stroke.</desc>\n"
     ));
     svg.push_str("  <defs>\n");
     svg.push_str(&format!(
@@ -213,7 +216,12 @@ fn render() -> String {
         "  <rect width=\"{VIEW_W}\" height=\"{VIEW_H}\" fill=\"#0b1020\"/>\n"
     ));
     svg.push_str("  <g fill=\"#ffffff\">\n");
-    push_runs(&mut svg, &outline, "outline");
+    // No keyline. At 5x7 every stroke is one cell and every counter is one cell,
+    // so a 1-unit ring is as thick as the stroke itself: it halves the bowl of
+    // `b` into `l`+`o` and closes the aperture of `e` back into `E`. The ring is
+    // kept in the code (and exercised by the ring tests) for a future, larger
+    // glyph grid where it has room; it is simply not emitted here.
+    debug_assert!(!outline.is_empty());
     svg.push_str("  </g>\n");
     svg.push_str("  <g fill=\"url(#rainbow)\">\n");
     push_rects(&mut svg, &ink_cells(), SUB, "cell");
@@ -258,9 +266,10 @@ mod tests {
             .flat_map(|(_, rows)| rows.iter())
             .map(|row| row.bytes().filter(|px| *px == b'1').count())
             .sum();
-        assert_eq!(font_cells, 44, "font cell count changed");
+        assert_eq!(font_cells, 41, "font cell count changed");
         assert_eq!(count(&svg, "class=\"cell\""), font_cells);
-        assert!(count(&svg, "class=\"outline\"") > font_cells / 4);
+        // The keyline is deliberately not emitted at this resolution.
+        assert_eq!(count(&svg, "class=\"outline\""), 0);
     }
 
     #[test]
