@@ -139,8 +139,11 @@ fn artwork() -> Artwork {
         .collect::<BTreeSet<_>>();
 
     Artwork {
-        width: (max_x - min_x + 1) as usize + 2 * PAD as usize,
-        height: (max_y - min_y + 1) as usize + 2 * PAD as usize,
+        // +1: the shadow is extruded one pixel down-right, so without it the
+        // extrusion sits exactly on the right/bottom edge and the mark reads as
+        // clipped on one side only.
+        width: (max_x - min_x + 1) as usize + 2 * PAD as usize + 1,
+        height: (max_y - min_y + 1) as usize + 2 * PAD as usize + 1,
         ink,
         glyph_pixels,
     }
@@ -364,12 +367,14 @@ mod tests {
         let svg = render();
         assert!(svg.contains(&format!("viewBox=\"0 0 {} {}\"", art.width, art.height)));
         assert!(svg.contains("width=\"1\" height=\"1\""));
+        // +2, not +1: one unit of pad plus the one pixel the shadow extrusion
+        // occupies down-right, so neither edge of the mark touches the canvas.
         assert_eq!(
-            art.ink.iter().map(|cell| cell.0).max().unwrap_or(0) as usize + PAD as usize + 1,
+            art.ink.iter().map(|cell| cell.0).max().unwrap_or(0) as usize + PAD as usize + 2,
             art.width
         );
         assert_eq!(
-            art.ink.iter().map(|cell| cell.1).max().unwrap_or(0) as usize + PAD as usize + 1,
+            art.ink.iter().map(|cell| cell.1).max().unwrap_or(0) as usize + PAD as usize + 2,
             art.height
         );
     }
