@@ -3,7 +3,6 @@
 //! The host-neutral `vibe hook <event> --host <id>` engine: normalized events and per-host I/O.
 mod common;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -551,21 +550,6 @@ fn stop_blocks_once_and_never_twice() {
 
 // --- the binary ------------------------------------------------------------------------------
 
-/// Feed the payload to the child and close the pipe.
-///
-/// A hook may exit before it has read stdin — a usage error, a refusal, a
-/// fast path — and that closes the pipe while we are still writing. `EPIPE`
-/// there is a legitimate outcome of a child that declined the input, not a
-/// harness failure, so it must not panic. Any other write error still does.
-fn feed_stdin(sink: Option<std::process::ChildStdin>, stdin: &[u8]) {
-    let Some(mut sink) = sink else { return };
-    match sink.write_all(stdin) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
-        Err(e) => panic!("writing stdin to the hook child failed: {e}"),
-    }
-}
-
 /// The regression this guards: a hook that decides to exit without reading
 /// stdin closes the pipe, and `.write_all(...).unwrap()` then panicked with
 /// `BrokenPipe` — a 1-in-2 flake on the ubuntu 1.88 leg that reddened CI for
@@ -573,7 +557,7 @@ fn feed_stdin(sink: Option<std::process::ChildStdin>, stdin: &[u8]) {
 ///
 /// The child is reaped *before* the write so the reproduction is deterministic:
 /// its read end is closed by the time we hand over the payload. Against the old
-/// `.unwrap()` this panics every run; against `feed_stdin` it exits 0 every run.
+/// `.unwrap()` this panics every run; against `common::write_stdin` it exits 0.
 #[test]
 fn a_child_that_exits_without_reading_stdin_does_not_panic() {
     let mut child = Command::new("/bin/sh")
@@ -587,7 +571,7 @@ fn a_child_that_exits_without_reading_stdin_does_not_panic() {
     let sink = child.stdin.take();
     let status = child.wait().unwrap();
     // Bigger than any pipe buffer, straight into a reader that is already gone.
-    feed_stdin(sink, &vec![b'x'; 1 << 20]);
+    common::write_stdin(sink, &vec![b'x'; 1 << 20]);
     assert!(status.success(), "the child should exit 0");
 }
 
@@ -604,7 +588,7 @@ fn vibe_hook(args: &[&str], stdin: &[u8], cwd: &Path, home: &Path) -> (i32, Vec<
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    feed_stdin(child.stdin.take(), stdin);
+    common::write_stdin(child.stdin.take(), stdin);
     let out = child.wait_with_output().unwrap();
     (
         out.status.code().unwrap_or(-1),
