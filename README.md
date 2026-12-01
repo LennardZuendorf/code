@@ -244,6 +244,15 @@ compatibility symlinks (three sibling skill dirs, `using-spec` never nested).
 bash tests/run.sh   # spec, flow, adapters, hookshim, engine, oracles, contracts, literals, skills, bootstrap, release + live vibe-spec checks
 ```
 
+The full suite belongs to CI: locally, run one test by name
+(`cargo test -p vibe --test cmd_doctor`). A full Rust run creates about 200 fixture
+homes and workspaces and execs the debug `vibe` binary (108 MB), so budget minutes and
+a scratch disk, not seconds. Every fixture home and container is reclaimed when it goes
+out of scope; a run that is killed (`SIGKILL`, a cancelled card, a full disk) leaves its
+directories behind, and the next run in the same temp root reclaims them from the record
+the dead run left. Where the host cannot prove a dead owner (`/proc` unavailable, or not
+Linux), the leftovers stay — cleanup is never guessed.
+
 CI runs `shellcheck` on every tracked `*.sh`, the combined suite on Linux and
 macOS `bash` 3.2, the engine suite jq-less and from a space-containing path, a
 `CLAUDE_PROJECT_DIR` hermeticity leg, `vibe-spec validate --strict`,

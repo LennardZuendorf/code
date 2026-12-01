@@ -1171,3 +1171,9 @@ Tags make entries retrievable — scan for tags matching the work in hand.
 **Rule:** List `docs/spec/decisions` on the fetched base immediately before choosing a decision number, and again after every merge from main. Renumber the branch's decision and its references on a collision.
 **Tags:** spec, decisions, merge
 **Date:** 2026-11-30
+
+### A scope guard is not cleanup when the fleet kills runs
+**Pattern:** A leaked scope left 809 `vibe-test-*` directories (5.8 GiB) in fifteen minutes on a box where test runs are killed by card timeouts and OOM, and `/` reached 100%. Two causes: `Drop` never runs for a killed process, and one fixture home had no `Drop` at all — 195 per suite run, each carrying its own 108.5 MB copy of the debug binary.
+**Rule:** This narrows the 2026-11-02 rule for aborted data. A scope reserves its container, then writes a record of what it owns (`<root>/.live/<pid>-<started>-<n>.json`: container name, marker, pid, device, inode) *before* it puts anything in it, and retires that record on drop. A later reservation in the same root reclaims a container only when all of the record still proves it: the OS says the pid is gone, the name is one plain component inside that root, device and inode match, the marker matches byte for byte, and the record was claimed by rename first. Age and a `vibe-*` name still prove nothing. Never hardlink an executable into a fixture that changes its mode or contents — the fixture takes its own copy — because a link shares the inode with the build output.
+**Tags:** tests, scratch, tmpdir, disk, ownership
+**Date:** 2026-12-01

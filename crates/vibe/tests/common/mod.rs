@@ -7,9 +7,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Output, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
+
+use vibe_core::testscratch::{Scratch, scratch};
 
 /// What a process produced.
 #[derive(Debug)]
@@ -146,9 +147,34 @@ pub fn write_exec(path: &Path, text: &str) {
 
 /// Copies the executable `src` to `path` and makes it executable, under the same lock as
 /// [`write_exec`].
+///
+/// A debug `vibe` binary is ~110 MB and every fixture home used to get its own full
+/// copy of it; a whole suite of those is what filled the disk. A hardlink shares the
+/// inode, so the fixture still execs exactly those bytes and costs no blocks. The
+/// linked path is read-and-exec only — writing through it would write the source.
+/// Where linking is impossible (another filesystem) this falls back to a real copy.
 pub fn copy_exec(src: &Path, path: &Path) {
     let _guard = fork_lock();
     fs::create_dir_all(path.parent().unwrap()).unwrap();
+    if fs::hard_link(src, path).is_err() {
+        fs::copy(src, path).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+}
+
+/// A private copy of `src` at `path` that the fixture may break.
+///
+/// [`copy_exec`] links, so replacing the mode or the bytes through its path would
+/// rewrite the build's own binary for every other test. Fixtures that deliberately
+/// unexec or corrupt the binary take their own copy instead.
+pub fn own_exec(src: &Path, path: &Path) {
+    let _guard = fork_lock();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let _ = fs::remove_file(path);
     fs::copy(src, path).unwrap();
     #[cfg(unix)]
     {
@@ -157,9 +183,15 @@ pub fn copy_exec(src: &Path, path: &Path) {
     }
 }
 
-/// A scratch `HOME` directory, removed and recreated on construction.
+/// A scratch `HOME` directory, reserved for this test and removed when it ends.
+///
+/// The reservation is a `Scratch`, so a clean exit removes the home and a killed run
+/// leaves a record the next one reclaims. Before that, every home cost a `vibe-test-*`
+/// directory per `Home::new` — 195 of them per suite run, none of them ever removed.
 pub struct Home {
     pub dir: PathBuf,
+    /// Keeps the reservation alive: `dir` lives inside it, and dropping it cleans up.
+    _owner: Option<Scratch>,
 }
 
 /// Drops the Windows verbatim prefix that `fs::canonicalize` adds.
@@ -199,14 +231,18 @@ fn link(target: &Path, at: &Path) {
 impl Home {
     /// A fresh, empty home named after the test.
     pub fn new(name: &str) -> Home {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("vibe-test-{name}-{}-{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
+        let owner = scratch("vibe-test", name);
+        let dir = (*owner).to_path_buf();
         Home {
-            dir: plain(fs::canonicalize(dir).unwrap()),
+            dir,
+            _owner: Some(owner),
         }
+    }
+
+    /// A home at a path the fixture already owns; it has no cleanup of its own.
+    pub fn at(dir: PathBuf) -> Home {
+        let dir = fs::canonicalize(&dir).map(plain).unwrap_or(dir);
+        Home { dir, _owner: None }
     }
 
     /// The path `rel` under the home.
