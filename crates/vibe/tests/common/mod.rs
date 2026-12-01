@@ -6,7 +6,7 @@ pub mod ws;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::process::{Child, ChildStdin, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
@@ -108,6 +108,27 @@ pub fn status(cmd: &mut Command) -> io::Result<ExitStatus> {
         let mut child = spawn_guarded(cmd)?;
         child.wait()
     })
+}
+
+/// Writes the fixture's payload to `child`'s stdin, tolerating a child that stopped reading.
+///
+/// A hook legitimately exits before it reads stdin — a usage error, an early refusal, a fast
+/// path — which closes the pipe while this write is still going. That `EPIPE` is the expected
+/// outcome on the error paths these fixtures assert on, so it is absorbed and the test reaches
+/// its real subject, the exit code. Every other write error stays loud: a blanket `let _ =`
+/// would hide a genuinely broken fixture.
+pub fn write_stdin(sink: Option<ChildStdin>, stdin: &[u8]) {
+    use std::io::{ErrorKind, Write};
+    let Some(mut pipe) = sink else {
+        return;
+    };
+    match pipe.write_all(stdin) {
+        Ok(()) => {}
+        // The child closed its read end before the write — the outcome these fixtures assert on.
+        Err(err) if err.kind() == ErrorKind::BrokenPipe => {}
+        // A blanket `let _ =` here would hide a genuinely broken fixture.
+        Err(err) => panic!("writing the fixture's stdin failed: {err}"),
+    }
 }
 
 /// Writes `text` to `path`, creates the parents, and makes it executable — all before any

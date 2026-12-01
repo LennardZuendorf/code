@@ -6,7 +6,6 @@
 mod cmd_support;
 mod common;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -64,7 +63,7 @@ fn vibe(args: &[&str], stdin: &[u8], cwd: &Path, home: &Path) -> (i32, String, S
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    common::write_stdin(child.stdin.take(), stdin);
     let out = child.wait_with_output().unwrap();
     (
         out.status.code().unwrap_or(-1),
