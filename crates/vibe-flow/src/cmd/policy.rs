@@ -7,7 +7,9 @@
 use crate::cmd::Outcome;
 use crate::cursor::read_cursor;
 use crate::paths::FlowPaths;
-use crate::policy::{Actor, Arm, Rule, States, Verdict, decide_as, load_policy_paths, render_invariants};
+use crate::policy::{
+    Actor, Arm, Rule, States, Verdict, decide_as, load_policy_paths, render_invariants,
+};
 
 const USAGE: &str = "vibe policy decide: usage: vibe policy decide <path> [state]";
 
