@@ -35,18 +35,32 @@ fn fake_listing(home: &Home, id: &str) {
 
 /// Runs the copy `bin` of vibe in `home`, with the fake CLIs on `PATH`.
 fn run_copy(home: &Home, bin: &Path, args: &[&str]) -> Out {
-    let o = Command::new(bin)
-        .args(args)
-        .current_dir(&home.dir)
-        .env_clear()
-        .env("HOME", &home.dir)
-        .env("LC_ALL", "C")
-        .env(
-            "PATH",
-            format!("{}:/usr/bin:/bin", home.path("bin").display()),
-        )
-        .output()
-        .unwrap();
+    // `bin` is a copy written moments ago, possibly with a writer still open in
+    // another test thread. On Linux exec of such a file fails with ETXTBSY
+    // (errno 26, `ExecutableFileBusy`) — a harness race, not a product failure —
+    // which made `cmd_doctor` flake on the ubuntu legs. Retry briefly instead.
+    let mut busy = 0;
+    let o = loop {
+        match Command::new(bin)
+            .args(args)
+            .current_dir(&home.dir)
+            .env_clear()
+            .env("HOME", &home.dir)
+            .env("LC_ALL", "C")
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", home.path("bin").display()),
+            )
+            .output()
+        {
+            Ok(o) => break o,
+            Err(e) if e.raw_os_error() == Some(26) && busy < 20 => {
+                busy += 1;
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(e) => panic!("running {} failed: {e}", bin.display()),
+        }
+    };
     Out {
         code: o.status.code().unwrap_or(-1),
         stdout: o.stdout,
