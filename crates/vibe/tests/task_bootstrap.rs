@@ -314,10 +314,7 @@ fn missing_flow_data_gives_advice_and_continues() {
     let entry = fx.entry(vec![primary.clone()]);
     let advice = fx.run(&entry, Some("Fix the login redirect.\n")).unwrap();
 
-    let expected = format!(
-        "advice: flow not installed in api — run vibe install --local {}",
-        primary.main_checkout.display()
-    );
+    let expected = "advice: no repo flow data in api — .agents/flow/ or .agents/skills/vibe/ has no state-machine.json; the workspace runs without the flow".to_string();
     assert!(advice.contains(&expected), "{advice:?}");
     assert!(fs::symlink_metadata(fx.root.join(".agents/flow")).is_err());
     assert!(!cursor(&fx).exists(), "no flow, so no cursor seed");
