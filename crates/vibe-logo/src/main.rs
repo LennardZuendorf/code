@@ -18,35 +18,39 @@ const GLYPH_GAP: usize = 1;
 /// Dark border around the wordmark, in font pixels.
 const MARGIN: usize = 2;
 /// SVG units per font pixel. Keeps the font blocky while leaving room for a
-/// hairline (1 unit) outline instead of a cell-thick one.
+/// 1-unit keyline instead of a cell-thick one.
 const SUB: usize = 4;
 /// Pixels per SVG unit in the emitted `width`/`height` attributes.
 const SCALE: usize = 5;
 
-/// The wordmark, 5x7 per glyph. `#` is ink, `.` is empty.
+/// The wordmark, 5x7 per glyph. `1` is ink, `0` is ground.
+///
+/// Classic LCD shapes: a `v` that stays parallel for three rows before it
+/// converges, an `i` with a detached dot, a `b` with an ascender and a closed
+/// bowl, and an `e` whose lower-right aperture stays open.
 const GLYPHS: [(char, [&str; GLYPH_H]); 4] = [
     (
         'v',
         [
-            ".....", ".....", "#...#", "#...#", ".#.#.", ".#.#.", "..#..",
+            "10001", "10001", "10001", "01010", "01010", "00100", "00000",
         ],
     ),
     (
         'i',
         [
-            "..#..", ".....", "..#..", "..#..", "..#..", "..#..", "..#..",
+            "00100", "00000", "00100", "00100", "00100", "00100", "00000",
         ],
     ),
     (
         'b',
         [
-            "#....", "#....", "#####", "#...#", "#...#", "#...#", "#####",
+            "10000", "10000", "11110", "10001", "10001", "11110", "00000",
         ],
     ),
     (
         'e',
         [
-            ".....", ".....", "####.", "#....", "###..", "#....", "####.",
+            "00000", "01110", "10001", "11111", "10000", "01110", "00000",
         ],
     ),
 ];
@@ -72,59 +76,66 @@ const VIEW_H: usize = (GLYPH_H + 2 * MARGIN) * SUB;
 
 type Cell = (isize, isize);
 
-/// Ink cells at font resolution, in glyph/row/column order.
-fn ink_cells() -> Vec<(usize, usize)> {
+/// Ink cells of one glyph at font resolution, in row/column order.
+fn glyph_cells(index: usize) -> Vec<(usize, usize)> {
+    let origin_x = MARGIN + index * (GLYPH_W + GLYPH_GAP);
     let mut cells = Vec::new();
-    for (index, (_, rows)) in GLYPHS.iter().enumerate() {
-        let origin_x = MARGIN + index * (GLYPH_W + GLYPH_GAP);
-        for (row, line) in rows.iter().enumerate() {
-            for (col, px) in line.bytes().enumerate() {
-                if px == b'#' {
-                    cells.push((origin_x + col, MARGIN + row));
-                }
+    for (row, line) in GLYPHS[index].1.iter().enumerate() {
+        for (col, px) in line.bytes().enumerate() {
+            if px == b'1' {
+                cells.push((origin_x + col, MARGIN + row));
             }
         }
     }
     cells
 }
 
-/// The ink expanded to SVG units: every font pixel becomes a `SUB`-sized block.
-fn ink_mask() -> BTreeSet<Cell> {
-    let mut mask = BTreeSet::new();
-    for (x, y) in ink_cells() {
+/// Ink cells of the whole word, in glyph/row/column order.
+fn ink_cells() -> Vec<(usize, usize)> {
+    (0..GLYPHS.len()).flat_map(glyph_cells).collect()
+}
+
+/// One glyph expanded to SVG units: every font pixel becomes a `SUB`-sized
+/// block. The returned pairs are the ink and its eight-neighbour ring, so each
+/// glyph gets an identically weighted 1-unit keyline no matter its shape.
+fn glyph_units(index: usize) -> (BTreeSet<Cell>, BTreeSet<Cell>) {
+    let mut ink = BTreeSet::new();
+    for (x, y) in glyph_cells(index) {
         for dy in 0..SUB {
             for dx in 0..SUB {
-                mask.insert(((x * SUB + dx) as isize, (y * SUB + dy) as isize));
+                ink.insert(((x * SUB + dx) as isize, (y * SUB + dy) as isize));
             }
         }
     }
-    mask
-}
 
-/// The 1-unit outline: the eight-neighbour dilation of the ink, minus the ink,
-/// shifted one unit down and right so it reads as depth rather than a border.
-///
-/// Returned as horizontal runs `(x, y, width)` in unit coordinates, which keeps
-/// the SVG small and the output order stable.
-fn outline_runs(mask: &BTreeSet<Cell>) -> Vec<(isize, isize, usize)> {
     let mut ring = BTreeSet::new();
-    for &(x, y) in mask {
+    for &(x, y) in &ink {
         for dy in -1..=1 {
             for dx in -1..=1 {
                 let cell = (x + dx, y + dy);
-                if !mask.contains(&cell) {
+                if !ink.contains(&cell) {
                     ring.insert(cell);
                 }
             }
         }
     }
+    (ink, ring)
+}
+
+/// The keyline as horizontal runs `(x, y, width)` in unit coordinates.
+///
+/// Dilation is done per glyph and nothing is shifted: the outline is a true
+/// 1-unit ring in all eight directions, so its weight is uniform.
+fn outline_runs() -> Vec<(isize, isize, usize)> {
+    let mut ring = BTreeSet::new();
+    for index in 0..GLYPHS.len() {
+        let (_, glyph_ring) = glyph_units(index);
+        ring.extend(glyph_ring);
+    }
 
     let mut rows: BTreeMap<isize, Vec<isize>> = BTreeMap::new();
     for (x, y) in ring {
-        let cell = (x + 1, y + 1);
-        if !mask.contains(&cell) {
-            rows.entry(cell.1).or_default().push(cell.0);
-        }
+        rows.entry(y).or_default().push(x);
     }
 
     let mut runs = Vec::new();
@@ -167,8 +178,7 @@ fn push_runs(svg: &mut String, runs: &[(isize, isize, usize)], class: &str) {
 
 /// Render the wordmark. Pure: identical output on every call and platform.
 fn render() -> String {
-    let mask = ink_mask();
-    let outline = outline_runs(&mask);
+    let outline = outline_runs();
 
     let mut svg = String::new();
     svg.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
@@ -183,7 +193,7 @@ fn render() -> String {
     svg.push_str("  <title>vibe</title>\n");
     svg.push_str(&format!(
         "  <desc>Rainbow pixel-art wordmark: {GLYPH_W}x{GLYPH_H} glyph cells over a dark ground, \
-         with a white 1px outline offset by one pixel.</desc>\n"
+         each glyph ringed by a uniform white 1px outline.</desc>\n"
     ));
     svg.push_str("  <defs>\n");
     svg.push_str(&format!(
@@ -246,11 +256,38 @@ mod tests {
         let font_cells: usize = GLYPHS
             .iter()
             .flat_map(|(_, rows)| rows.iter())
-            .map(|row| row.bytes().filter(|px| *px == b'#').count())
+            .map(|row| row.bytes().filter(|px| *px == b'1').count())
             .sum();
-        assert_eq!(font_cells, 46, "font cell count changed");
+        assert_eq!(font_cells, 44, "font cell count changed");
         assert_eq!(count(&svg, "class=\"cell\""), font_cells);
         assert!(count(&svg, "class=\"outline\"") > font_cells / 4);
+    }
+
+    #[test]
+    fn every_glyph_gets_the_same_keyline_weight() {
+        for index in 0..GLYPHS.len() {
+            let (ink, ring) = glyph_units(index);
+            // A true 1-unit dilation in all eight directions: the ring holds
+            // exactly the cells one step away from the ink, never the ink.
+            assert!(ring.is_disjoint(&ink));
+            for &(x, y) in &ring {
+                assert!(
+                    (-1..=1).any(|dy| (-1..=1).any(|dx| ink.contains(&(x + dx, y + dy)))),
+                    "outline cell ({x}, {y}) is not adjacent to glyph {index}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn glyph_spacing_is_uniform() {
+        let origins: Vec<usize> = (0..GLYPHS.len())
+            .map(|index| MARGIN + index * (GLYPH_W + GLYPH_GAP))
+            .collect();
+        for pair in origins.windows(2) {
+            assert_eq!(pair[1] - pair[0], GLYPH_W + GLYPH_GAP);
+        }
+        assert_eq!(origins.first().copied(), Some(MARGIN));
     }
 
     #[test]
@@ -281,7 +318,7 @@ mod tests {
             assert_eq!(rows.len(), GLYPH_H, "glyph {name} height");
             for row in rows {
                 assert_eq!(row.len(), GLYPH_W, "glyph {name} row {row:?} width");
-                assert!(row.bytes().all(|px| px == b'#' || px == b'.'));
+                assert!(row.bytes().all(|px| px == b'1' || px == b'0'));
             }
         }
     }
