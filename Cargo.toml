@@ -1,6 +1,13 @@
 [workspace]
 resolver = "3"
-members = ["crates/vibe", "crates/vibe-core", "crates/vibe-spec", "crates/vibe-parity", "crates/vibe-flow"]
+members = [
+    "crates/vibe",
+    "crates/vibe-core",
+    "crates/vibe-spec",
+    "crates/vibe-parity",
+    "crates/vibe-flow",
+    "crates/vibe-logo",
+]
 
 [workspace.package]
 version = "0.4.0"

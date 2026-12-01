@@ -809,6 +809,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "vibe-logo"
+version = "0.4.0"
+
+[[package]]
 name = "vibe-parity"
 version = "0.4.0"
 dependencies = [
