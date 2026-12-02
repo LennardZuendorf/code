@@ -900,7 +900,7 @@ const WAIVERS = [
   { file: 'commands/doctor.mjs', id: 'machine-file', reason: 'oracle-text', line: "return warn('machine', 'state-machine.json is present but not valid JSON');" },
   { file: 'commands/doctor.mjs', id: 'machine-file', reason: 'oracle-text', line: "return ok('machine', 'state-machine.json present');" },
   { file: 'commands/doctor.mjs', id: 'marker-grammar', reason: 'marker-presence-probe', line: "doctrineBlock = fs.readFileSync(skillMdPath, 'utf8').includes('<!-- vibe:doctrine -->');" },
-  { file: 'commands/doctor.mjs', id: 'marker-grammar', reason: 'oracle-text', line: "'no doctrine coverage — no <!-- vibe:doctrine --> block, no wired SessionStart hook, no per-user plugin; run install.sh (--local or --global) / setup.apply'," },
+  { file: 'commands/doctor.mjs', id: 'marker-grammar', reason: 'oracle-text', line: "'no doctrine coverage — no <!-- vibe:doctrine --> block, no wired SessionStart hook, no per-user plugin; run vibe install (--local or --global) / setup.apply'," },
   { file: 'commands/doctor.mjs', id: 'vibe-layout', reason: 'layout-name-probe', line: "if (path.basename(agentsDir) === '.agents') {" },
   { file: 'commands/doctor.mjs', id: 'cursor-path-helper', reason: 'primitive-path-consumer', line: "import { readCursor, cursorPath } from '../cursor.mjs';" },
   { file: 'commands/doctor.mjs', id: 'cursor-path-helper', reason: 'primitive-path-consumer', line: "const statePath = typeof vibeDir === 'string' ? cursorPath(vibeDir) : undefined;" },
