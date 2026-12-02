@@ -3,7 +3,7 @@ type: hub
 scope: implementation
 covers: feature sequence, binary gates, validation criteria, open decisions
 children: [concepts/product-milestones.md, concepts/feature-sequence.md, concepts/shared-feature-sequence.md, parts/spec/concepts/spec-feature-sequence.md, parts/flow/concepts/flow-feature-sequence.md, parts/instruct/concepts/instruct-feature-sequence.md, parts/cli/concepts/cli-feature-sequence.md, concepts/issue-catalog.md, concepts/feature-boundaries.md, concepts/delivered-features.md, concepts/spec-vs-implementation.md, decisions/README.md, questions/resolved-open-items.md]
-updated: 2026-11-29
+updated: 2026-12-02
 ---
 
 # vibe — Implementation Plan
@@ -48,3 +48,4 @@ Rust Instruct is active planning again. The trusted Flow runner precedes TUI wor
 | spec-projects-mcp | [Embedded spec, project storage and local Rust MCP](tech/spec/spec-projects-mcp.md); merged and independently reviewed | DONE |
 | task-workspaces | [`vibe task start\|list\|status\|remove\|archive`](tech/cli/cli-worktree.md) with embedded `vibe flow` ([D54](decisions/d54-task-workspaces-and-the-full-vibe-cli.md)); C2, C3, C6 | IN REVIEW |
 | spec-strategy-feature-tools | [Two spec op tools, strategy and feature, with `close`](tech/spec/spec-feature-tools.md); closes [#126](https://github.com/LennardZuendorf/vibe/issues/126) on merge, spec text only for #86 and #107, roadmap only for #52 and #118 | IN PROGRESS |
+| conductor-role | [Root conductor doctrine, accept clauses, conduct rubric, actor-aware root-write warn, delegate-returned event, status/dispatch verbs](features/conductor-role/product.md); [#147](https://github.com/LennardZuendorf/vibe/pull/147) | IN PROGRESS |
