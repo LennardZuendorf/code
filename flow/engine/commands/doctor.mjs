@@ -579,7 +579,7 @@ function checkInstructionCoverage(vibeDir, adapter, home) {
   }
   return warn(
     'instruction.coverage',
-    'no doctrine coverage — no <!-- vibe:doctrine --> block, no wired SessionStart hook, no per-user plugin; run install.sh (--local or --global) / setup.apply',
+    'no doctrine coverage — no <!-- vibe:doctrine --> block, no wired SessionStart hook, no per-user plugin; run vibe install (--local or --global) / setup.apply',
   );
 }
 

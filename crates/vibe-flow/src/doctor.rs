@@ -495,7 +495,7 @@ fn check_instruction_coverage(vibe_dir: &Path, adapter: &Adapter, home: &str) ->
     }
     warn(
         "instruction.coverage",
-        "no doctrine coverage — no <!-- vibe:doctrine --> block, no wired SessionStart hook, no per-user plugin; run install.sh (--local or --global) / setup.apply",
+        "no doctrine coverage — no <!-- vibe:doctrine --> block, no wired SessionStart hook, no per-user plugin; run vibe install (--local or --global) / setup.apply",
     )
 }
 
@@ -853,6 +853,16 @@ mod tests {
             out.stdout
         );
         assert!(out.stdout.contains("warn instruction.coverage "));
+        // #156: the fix advice names the installer that exists today. The
+        // retired `install.sh --local|--global` form exits 1, so a warning that
+        // still advises it sends the user into a failing command.
+        assert!(
+            out.stdout.contains(
+                "warn instruction.coverage no doctrine coverage — no <!-- vibe:doctrine --> block, no wired SessionStart hook, no per-user plugin; run vibe install (--local or --global) / setup.apply"
+            ),
+            "{}",
+            out.stdout
+        );
         assert!(out.stdout.contains("warn deps.manifest "));
     }
 

@@ -1033,6 +1033,13 @@ test('parity: instruction.coverage — no carriers at all warns', () => {
     const engineResult = runEngine(sandbox);
     assertEqual(engineResult.stdout, oracleResult.stdout);
     assertMatch(engineResult.stdout, /warn instruction\.coverage no doctrine coverage/);
+    // #156: the advice must name an installer form that exists today.
+    // `install.sh` is a release bootstrapper and rejects `--local`/`--global`
+    // (exit 1); `vibe install (--local or --global)` is the live command.
+    assertIncludes(
+      engineResult.stdout,
+      'run vibe install (--local or --global) / setup.apply',
+    );
   } finally {
     sandbox.cleanup();
   }
