@@ -1195,3 +1195,9 @@ Tags make entries retrievable — scan for tags matching the work in hand.
 **Rule:** Check duplicate commands within each event. Sharing a command across different events does not prove duplicate delivery.
 **Tags:** hooks, tests, verification
 **Date:** 2026-12-01
+
+### Brace shell variables before refspec colons
+**Pattern:** A fetch refspec using `$branch:...` failed in zsh before Git ran; `${branch}:...` succeeded.
+**Rule:** Brace interpolated variable names before a refspec colon, and quote the complete refspec.
+**Tags:** git, shell, verification
+**Date:** 2026-12-02
