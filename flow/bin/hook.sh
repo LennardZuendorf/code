@@ -3,13 +3,16 @@
 set -u
 case ${BASH:-} in */bash) shell=$BASH ;; *) shell=bash ;; esac
 event=${1:-}
-case $event in
-  pre-tool-use-guard|stop-gate) ;;
-  *) exit 0 ;;
-esac
+case $event in pre-tool-use-guard|stop-gate|delegate-returned) ;; *) exit 0 ;; esac
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || exit 0
 bin=${VIBE_FLOW_BIN:-}
 engine=${VIBE_ENGINE:-${CLAUDE_PROJECT_DIR:-$PWD}/.agents/skills/vibe/engine}
+# delegate-returned (conductor-role D5) is node-only: vibe-flow's hook.rs knows just GUARD and STOP, so a binary
+# tier would swallow it. It prints its JSON on stdout and always exits 0; no node means a note, not a failure.
+if [ "$event" = delegate-returned ]; then
+  { [ -f "$engine/cli.mjs" ] && command -v node >/dev/null 2>&1 && node "$engine/cli.mjs" hook "$event" 2>/dev/null; } || echo "vibe: no node engine for '$event' — event line not delivered" >&2
+  exit 0
+fi
 fb=$here/fallback/$event.sh
 [ -f "$fb" ] || fb=
 bundled=${CLAUDE_PLUGIN_ROOT:-$here/..}/bin/$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')-$(uname -m 2>/dev/null)/vibe-flow

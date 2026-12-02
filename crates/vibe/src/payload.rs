@@ -112,7 +112,11 @@ fn matchers(host: &str) -> (&'static str, &'static str) {
     } else {
         (
             "Edit|Write|MultiEdit|NotebookEdit|Bash",
-            "Edit|Write|MultiEdit",
+            if host == "claude" {
+                "Edit|Write|MultiEdit|Agent|Task"
+            } else {
+                "Edit|Write|MultiEdit"
+            },
         )
     }
 }

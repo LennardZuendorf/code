@@ -1,0 +1,4 @@
+orders:
+skill=vibe · delegate superpowers:verification-before-completion + superpowers:requesting-code-review + code-reviewer (opus) · evidence per task → .vibe/run/flow/evidence/feature-widget.md (verdict: passed|gaps_found|human_needed) · accept: receipt verdict is set · human gate · ship → vibe-flow state set feature.compound --confirm | fix → feature.impl | drift → feature.plan
+model: opus
+write surface: .vibe/run/flow/evidence/feature-widget.md, evidence: review notes

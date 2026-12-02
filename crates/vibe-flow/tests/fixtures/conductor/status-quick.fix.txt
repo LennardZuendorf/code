@@ -1,0 +1,7 @@
+state: quick.fix
+feature: none
+next: quick.verify,idle
+delegate: superpowers:test-driven-development
+tier: sonnet
+artifact: absent
+evidence: none

@@ -1,0 +1,7 @@
+state: feature.impl
+feature: widget
+next: feature.verify,idle
+delegate: superpowers:executing-plans
+tier: sonnet
+artifact: absent
+evidence: none

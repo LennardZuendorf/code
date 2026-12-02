@@ -30,7 +30,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { resolveRoot, resolveVibeDir, resolveSkillsDir, flowRuntimeDir, cursorEntryAbsent } from '../root.mjs';
-import { readCursor } from '../cursor.mjs';
+import { readCursor, validFeature } from '../cursor.mjs';
+import { loadMachine, stateOf } from '../machine.mjs';
 import { loadPolicy, decide } from '../policy.mjs';
 import { runDoctrine } from './doctrine.mjs';
 import { runOrders } from './orders.mjs';
@@ -512,13 +513,13 @@ function stripLeadingRoot(p, root) {
 // construction, whatever the cwd or the ambient environment. The state comes
 // from that directory's cursor for the same reason: two resolvers would be two
 // chances to disagree about where we are.
-function inProcessVerdict(root, relPath) {
+function inProcessVerdict(root, relPath, actor) {
   try {
     const dir = vibeLogDir(root);
     const { rules, errors } = loadPolicy(dir);
     if (errors.length > 0 || rules.length === 0) return undefined;
     const { state } = cursorStateFeature(dir);
-    const { verdict, reason } = decide({ rules }, relPath, state);
+    const { verdict, reason } = decide({ rules }, relPath, state, actor);
     if (verdict === 'allow') return 'allow';
     if (!reason) return undefined;
     return `${verdict}:${reason}`;
@@ -568,7 +569,14 @@ export function runGuardHook(root, stdinText, opts = {}) {
   // refuses to let a shipped module hold one it cannot resolve.
   pathIn = pathIn.replace(/^\.\//, '');
 
-  let verdict = inProcessVerdict(root, pathIn);
+  // The host sets `agent_id` only on a subagent's tool calls (spike S1); the
+  // model cannot name one. Absent or null is the root. The bash fallback below
+  // never sees the actor and so never answers an `actor` arm: it degrades to no
+  // warn, never to a block.
+  const aid = parsed && typeof parsed === 'object' ? parsed.agent_id : undefined;
+  const actor = aid === undefined || aid === null ? 'root' : 'delegate';
+
+  let verdict = inProcessVerdict(root, pathIn, actor);
   if (verdict === undefined) {
     const spawnDecide =
       opts.spawnDecide || ((args) => spawnSync('bash', args, { encoding: 'utf8' }));
@@ -983,6 +991,63 @@ export function runGateHook(root, vibeDir, stdinText, opts = {}) {
 // stderr, returns the exit code. An unrecognized name degrades to a silent
 // no-op (exit 0) rather than failing — never breaks the session.
 // ---------------------------------------------------------------------------
+// delegate-returned — conductor-role D5 (Task 4.1). Host-neutral: reads a
+// "a delegate returned" payload on stdin and prints the host's additionalContext
+// JSON, so the event line reaches the root in the same turn (carrier decision:
+// .superpowers/conductor-role/d5-carrier.md). Nothing is queued and there is no
+// counter — a return is not a gap and the hook cannot see a gap (G8). Every
+// failure path (malformed payload, other tool, background launch, a delegate's
+// own nested call, idle or invalid cursor, unreadable machine) prints nothing.
+// ---------------------------------------------------------------------------
+
+const DELEGATE_TOOLS = new Set(['Agent', 'Task']);
+const DELEGATE_RULE =
+  'accept met → run the transition · gap → re-dispatch with the finding · 3 gaps in one state → ask the human';
+
+const FEATURE_MAX = 64;
+
+// The cursor is a file a hand can edit, and this text lands in the model's
+// context: a feature with a control byte (a newline) or a huge length is
+// treated as absent, so `<feature>` stays literal instead of echoing it.
+function safeFeature(value) {
+  return validFeature(value) && value.length <= FEATURE_MAX ? value : null;
+}
+
+export function runDelegateReturnedHook(vibeDir, stdinText) {
+  const none = { code: 0, stdout: '', stderr: '' };
+  try {
+    let payload;
+    try {
+      payload = JSON.parse(stdinText);
+    } catch {
+      return none;
+    }
+    if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return none;
+    if (!DELEGATE_TOOLS.has(payload.tool_name)) return none;
+    if (payload.agent_id !== undefined && payload.agent_id !== null) return none;
+    const response = payload.tool_response;
+    if (response && typeof response === 'object' && response.status === 'async_launched') return none;
+
+    const cursor = readCursor(vibeDir);
+    if (cursor.state === 'idle') return none;
+    const feature = safeFeature(cursor.feature);
+    const entry = stateOf(loadMachine(vibeDir), cursor.state);
+    const writes = entry && Array.isArray(entry.writes) ? entry.writes : [];
+    const artifact = writes.length > 0
+      ? `artifact ${writes.map((w) => (feature ? w.split('<feature>').join(feature) : w)).join(', ')}`
+      : 'no artifact';
+    const text = `[vibe · delegate returned] ${cursor.state} · ${artifact}\n${DELEGATE_RULE}`;
+    return {
+      code: 0,
+      stdout: `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: text } })}\n`,
+      stderr: '',
+    };
+  } catch {
+    return none;
+  }
+}
+
+// ---------------------------------------------------------------------------
 
 function readStdinSync() {
   try {
@@ -1013,6 +1078,9 @@ export default async function run(argv, opts = {}) {
       break;
     case 'stop-gate':
       result = runGateHook(root, vibeDir, readStdinSync(), opts);
+      break;
+    case 'delegate-returned':
+      result = runDelegateReturnedHook(vibeDir, readStdinSync());
       break;
     default:
       // Deliberately does NOT read stdin: an unknown hook name is a typo or a

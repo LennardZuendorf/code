@@ -1,0 +1,7 @@
+state: idle
+feature: none
+next: setup.detect,strategy.brainstorm,feature.design,quick.triage
+delegate: none
+tier: none
+artifact: n/a
+evidence: none

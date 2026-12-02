@@ -1,0 +1,4 @@
+orders:
+skill=vibe · delegate superpowers:writing-plans (sonnet) · write docs/superpowers/plans/*-widget.md (Spec: → design doc) · accept: plan exists, Spec: links the design, each task has a check · human gate · approval → vibe-flow state set feature.impl --confirm
+model: sonnet
+write surface: docs/superpowers/plans/*-widget.md

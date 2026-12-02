@@ -433,7 +433,34 @@ function checkAdapter(root) {
     lines += warn('adapter.activation', '.claude/settings.json absent and hook scripts missing — re-run install.sh');
   }
 
+  lines += checkDelegateReturned(root, settingsPresent, settingsText);
+
   return { lines, allPresent, settingsPresent, settingsText };
+}
+
+// Task 4.3: the delegate-returned hook is wired as PostToolUse (Agent|Task) on
+// Claude only. The other install.sh hosts have no equivalent hook, which is an
+// informational line, never a failure. Deliberately NOT in HOOK_SCRIPTS (that
+// list feeds the "all four" activation message).
+const DELEGATE_HOOK = 'delegate-returned.sh';
+const HOSTS_WITHOUT_DELEGATE_HOOK = ['opencode', 'codex', 'droid'];
+
+function checkDelegateReturned(root, settingsPresent, settingsText) {
+  let lines = '';
+  if (!isRegularFile(joinMaybe(root, '.claude', 'hooks', DELEGATE_HOOK))) {
+    lines += warn('adapter.delegate-returned', `.claude/hooks/${DELEGATE_HOOK} missing — re-run install.sh`);
+  } else if (settingsPresent && settingsText.includes(DELEGATE_HOOK)) {
+    lines += ok('adapter.delegate-returned', 'PostToolUse Agent|Task wired in .claude/settings.json');
+  } else {
+    lines += warn(
+      'adapter.delegate-returned',
+      'hook present but NOT wired in .claude/settings.json (PostToolUse Agent|Task) — re-run install.sh',
+    );
+  }
+  for (const host of HOSTS_WITHOUT_DELEGATE_HOOK) {
+    lines += `info adapter.delegate-returned.${host} skipped (no equivalent hook)\n`;
+  }
+  return lines;
 }
 
 // ---------------------------------------------------------------------------

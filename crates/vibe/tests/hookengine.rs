@@ -798,6 +798,280 @@ fn additional_context(out: &[u8]) -> String {
         .to_string()
 }
 
+// Reconciliation Task 2 / steps 4–5: the shipped binary, without Node or source adapters.
+#[test]
+fn cli_post_tool_still_validates_spec_edits() {
+    let (home, proj) = project("engine-cli-post-validate");
+    with_spec_root(&proj);
+    fs::write(proj.join("docs/spec/broken.md"), "# Missing frontmatter\n").unwrap();
+    for tool in ["Edit", "Write", "MultiEdit"] {
+        let payload = serde_json::json!({"hook_event_name":"PostToolUse", "cwd":proj,
+            "tool_name":tool, "tool_input":{"file_path":proj.join("docs/spec/broken.md")}});
+        let (code, out, err) = vibe_hook(
+            &["hook", "post-tool", "--host", "claude"],
+            payload.to_string().as_bytes(),
+            &proj,
+            &home.dir,
+        );
+        assert_eq!(code, 0, "{err}");
+        let context = additional_context(&out);
+        assert!(context.contains("broken.md"), "{context}\n{err}");
+        assert!(!context.contains("delegate returned"), "{context}");
+    }
+}
+
+#[test]
+fn cli_claude_foreground_delegate_return_carries_only_the_acceptance_context() {
+    let home = Home::new("engine-cli-return");
+    let proj = home.path("repo");
+    fs::create_dir_all(proj.join(".vibe/run/flow")).unwrap();
+    fs::write(
+        proj.join(".vibe/run/flow/state.json"),
+        r#"{"flow":"feature","phase":"impl","feature":"demo"}"#,
+    )
+    .unwrap();
+    for tool in ["Agent", "Task"] {
+        let payload = serde_json::json!({
+            "hook_event_name":"PostToolUse", "cwd":proj, "tool_name":tool,
+            "tool_input":{"prompt":"PRIVATE PROMPT"},
+            "tool_response":{"status":"completed","content":"PRIVATE RESPONSE"}
+        });
+        let (code, out, err) = vibe_hook(
+            &["hook", "post-tool", "--host", "claude"],
+            payload.to_string().as_bytes(),
+            &proj,
+            &home.dir,
+        );
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(
+            json(&out),
+            serde_json::json!({"hookSpecificOutput":{
+                "hookEventName":"PostToolUse",
+                "additionalContext":"[vibe · delegate returned] feature.impl · artifact src/**, tests/**\naccept met → run the transition · gap → re-dispatch with the finding · 3 gaps in one state → ask the human"
+            }})
+        );
+        assert!(err.is_empty(), "{err}");
+        for extra in [
+            serde_json::json!({"agent_id":"nested"}),
+            serde_json::json!({"agent_id":""}),
+            serde_json::json!({"tool_response":{"status":"async_launched"}}),
+            serde_json::json!({"tool_response":{"status":"unknown"}}),
+            serde_json::json!({"tool_response":"completed"}),
+            serde_json::json!({"tool_response":null}),
+            serde_json::json!({"tool_response":{}}),
+            serde_json::json!({"tool_response":[]}),
+            serde_json::json!({"tool_input":{"run_in_background":true}}),
+        ] {
+            let mut bad = payload.clone();
+            for (key, value) in extra.as_object().unwrap() {
+                bad[key] = value.clone();
+            }
+            let (code, out, err) = vibe_hook(
+                &["hook", "post-tool", "--host", "claude"],
+                bad.to_string().as_bytes(),
+                &proj,
+                &home.dir,
+            );
+            assert_eq!(
+                (code, out.as_slice(), err.as_str()),
+                (0, b"".as_slice(), ""),
+                "{bad}"
+            );
+        }
+        // A null agent id is the root, not a nested delegate.
+        let mut null_actor = payload.clone();
+        null_actor["agent_id"] = Value::Null;
+        let (_, out, _) = vibe_hook(
+            &["hook", "post-tool", "--host", "claude"],
+            null_actor.to_string().as_bytes(),
+            &proj,
+            &home.dir,
+        );
+        assert!(additional_context(&out).contains("delegate returned"));
+        for host in ["codex", "droid", "opencode", "omp"] {
+            let (code, out, _) = vibe_hook(
+                &["hook", "post-tool", "--host", host],
+                payload.to_string().as_bytes(),
+                &proj,
+                &home.dir,
+            );
+            assert_eq!((code, out), (0, Vec::new()), "{host}");
+        }
+    }
+    let payload = serde_json::json!({"hook_event_name":"PostToolUse","cwd":proj,
+        "tool_name":"Agent","tool_response":{"status":"completed"}});
+    for cursor in [
+        r#"{"flow":"idle","phase":"idle","feature":null}"#,
+        r#"{"flow":"feature","phase":"unknown","feature":"demo"}"#,
+        "not json",
+    ] {
+        fs::write(proj.join(".vibe/run/flow/state.json"), cursor).unwrap();
+        let (code, out, _) = vibe_hook(
+            &["hook", "post-tool", "--host", "claude"],
+            payload.to_string().as_bytes(),
+            &proj,
+            &home.dir,
+        );
+        assert_eq!((code, out), (0, Vec::new()), "{cursor}");
+    }
+    fs::remove_file(proj.join(".vibe/run/flow/state.json")).unwrap();
+    let (code, out, _) = vibe_hook(
+        &["hook", "post-tool", "--host", "claude"],
+        payload.to_string().as_bytes(),
+        &proj,
+        &home.dir,
+    );
+    assert_eq!((code, out), (0, Vec::new()));
+}
+
+#[test]
+fn cli_delegate_return_sanitizes_the_cursor_feature() {
+    let home = Home::new("engine-cli-return-feature");
+    let proj = home.path("repo");
+    fs::create_dir_all(proj.join(".vibe/run/flow")).unwrap();
+    for feature in [
+        "demo",
+        "injected\nline",
+        "a\"b",
+        "a\\b",
+        &"x".repeat(65),
+        &"💡".repeat(33),
+    ] {
+        fs::write(
+            proj.join(".vibe/run/flow/state.json"),
+            serde_json::json!({"flow":"feature","phase":"design","feature":feature}).to_string(),
+        )
+        .unwrap();
+        let payload = serde_json::json!({"hook_event_name":"PostToolUse","cwd":proj,
+            "tool_name":"Task","tool_response":{"status":"completed","text":"NEVER ECHO"}});
+        let (code, out, err) = vibe_hook(
+            &["hook", "post-tool", "--host", "claude"],
+            payload.to_string().as_bytes(),
+            &proj,
+            &home.dir,
+        );
+        assert_eq!(code, 0, "{err}");
+        let text = additional_context(&out);
+        let expected = if feature == "demo" {
+            "-demo-design.md"
+        } else {
+            "-<feature>-design.md"
+        };
+        assert!(text.contains(expected), "{text}");
+        assert!(!text.contains("NEVER ECHO"), "{text}");
+    }
+}
+
+#[test]
+fn cli_actor_metadata_reaches_the_flow_guard_only_on_claude() {
+    let home = Home::new("engine-cli-actor");
+    let proj = home.path("repo");
+    fs::create_dir_all(proj.join(".vibe/run/flow")).unwrap();
+    fs::write(
+        proj.join(".vibe/run/flow/state.json"),
+        r#"{"flow":"feature","phase":"impl","feature":"demo"}"#,
+    )
+    .unwrap();
+    for (actor, warned) in [
+        (None, true),
+        (Some(Value::Null), true),
+        (Some(serde_json::json!("delegate")), false),
+        (Some(serde_json::json!("")), false),
+    ] {
+        let mut payload = serde_json::json!({"hook_event_name":"PreToolUse","cwd":proj,
+            "tool_name":"Write","tool_input":{"file_path":"src/a.rs"}});
+        if let Some(actor) = actor {
+            payload["agent_id"] = actor;
+        }
+        let (code, out, err) = vibe_hook(
+            &["hook", "pre-tool", "--host", "claude"],
+            payload.to_string().as_bytes(),
+            &proj,
+            &home.dir,
+        );
+        assert_eq!((code, out), (0, Vec::new()));
+        assert_eq!(
+            err.contains("if you are the root"),
+            warned,
+            "{payload}\n{err}"
+        );
+    }
+    for host in ["codex", "droid", "opencode", "omp", "hermes"] {
+        let payload = if host == "hermes" {
+            serde_json::json!({"hook_event_name":"pre_tool_call","cwd":proj,
+                "tool_name":"write_file","tool_input":{"path":"src/a.rs"}})
+        } else {
+            serde_json::json!({"hook_event_name":"PreToolUse","cwd":proj,
+                "tool_name":if host == "droid" {"Create"} else {"Write"},
+                "tool_input":{"file_path":"src/a.rs"}})
+        };
+        let (code, out, err) = vibe_hook(
+            &["hook", "pre-tool", "--host", host],
+            payload.to_string().as_bytes(),
+            &proj,
+            &home.dir,
+        );
+        assert_eq!((code, out), (0, Vec::new()));
+        assert!(!err.contains("if you are the root"), "{host}: {err}");
+    }
+}
+
+#[test]
+fn cli_bundled_conduct_summary_rides_only_dispatch_edges_and_preserves_level_bytes() {
+    let home = Home::new("engine-cli-conduct");
+    let proj = home.path("repo");
+    fs::create_dir_all(proj.join(".vibe/run/flow")).unwrap();
+    let canonical = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/content/blocks/flow/conduct.md"),
+    )
+    .unwrap();
+    let summary = canonical
+        .split("<!-- vibe:summary -->\n")
+        .nth(1)
+        .unwrap()
+        .split("\n<!-- /vibe:summary -->")
+        .next()
+        .unwrap();
+    for (flow, phase, want) in [
+        ("feature", "impl", true),
+        ("quick", "fix", false),
+        ("idle", "idle", false),
+        ("setup", "apply", false),
+        ("setup", "detect", false),
+        ("strategy", "spec", true),
+    ] {
+        fs::write(
+            proj.join(".vibe/run/flow/state.json"),
+            serde_json::json!({"flow":flow,"phase":phase,"feature":"demo"}).to_string(),
+        )
+        .unwrap();
+        let payload = context_payload(&proj, "UserPromptSubmit", None);
+        let (_, out, _) = vibe_hook(
+            &["hook", "prompt", "--host", "claude"],
+            &payload,
+            &proj,
+            &home.dir,
+        );
+        let first = additional_context(&out);
+        assert_eq!(first.matches(summary).count(), usize::from(want), "{first}");
+        let (_, out, _) = vibe_hook(
+            &["hook", "prompt", "--host", "claude"],
+            &payload,
+            &proj,
+            &home.dir,
+        );
+        let second = additional_context(&out);
+        assert!(!second.contains(summary), "{second}");
+        assert_eq!(first.lines().next(), second.lines().next());
+        if flow == "feature" {
+            assert_eq!(
+                first.lines().next().unwrap(),
+                "state=feature.impl · transition: vibe flow state set feature.verify | vibe flow state set idle"
+            );
+        }
+    }
+}
+
 #[test]
 fn cli_prompt_injects_the_level_line_then_the_orders_once() {
     let (home, proj) = flow_project("engine-cli-prompt", ("feature", "design", "auth"));

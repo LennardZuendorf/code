@@ -1,8 +1,10 @@
 // engine/commands/policy.mjs — `vibe policy`, the CLI surface for the write
 // invariants (policy.mjs).
 //
-//   vibe policy decide <path> [state]   allow|warn|block for writing <path>
-//                                        now (state defaults to the cursor)
+//   vibe policy decide [--actor root|delegate] <path> [state]
+//                                       allow|warn|block for writing <path>
+//                                        now (state defaults to the cursor);
+//                                        --actor picks the arms an `actor` rule admits
 //   vibe policy list                    the loaded rules, one per line
 //   vibe policy render                  {{invariants}} prose (renderInvariants)
 //
@@ -44,7 +46,7 @@ import { readCursor } from '../cursor.mjs';
 import { loadPolicy, decide, renderInvariants } from '../policy.mjs';
 
 const USAGE = [
-  'usage: vibe policy [--vibe-dir <dir>] decide <path> [state] | list | render',
+  'usage: vibe policy [--vibe-dir <dir>] decide [--actor root|delegate] <path> [state] | list | render',
   '',
   '  decide <path> [state]   print allow | warn:<reason> | block:<reason> for',
   '                           writing <path> now (state defaults to the cursor)',
@@ -108,7 +110,44 @@ function verdictLine(result) {
 
 export const DECIDE_REFUSED = 2;
 
-export function runDecide(vibeDir, args) {
+const ACTOR_FLAG = '--actor';
+const ACTOR_VALUES = new Set(['root', 'delegate']);
+
+// `--actor <root|delegate>` / `--actor=<...>` anywhere among decide's operands
+// (the Rust CLI's clap parser reads the flag wherever it sits); `--` ends the
+// flags. An unknown or missing value is a usage error: silently dropping it would
+// answer as if no caller were named, and a typo would then read as "delegate:
+// allow".
+function parseActor(args) {
+  const rest = [];
+  let actor;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === '--') {
+      rest.push(...args.slice(i + 1));
+      break;
+    }
+    let value;
+    if (arg === ACTOR_FLAG) {
+      i += 1;
+      value = args[i];
+    } else if (typeof arg === 'string' && arg.startsWith(`${ACTOR_FLAG}=`)) {
+      value = arg.slice(ACTOR_FLAG.length + 1);
+    } else {
+      rest.push(arg);
+      continue;
+    }
+    if (!ACTOR_VALUES.has(value)) return { rest, bad: true };
+    actor = value;
+  }
+  return { rest, actor, bad: false };
+}
+
+export function runDecide(vibeDir, rawArgs) {
+  const { rest: args, actor, bad } = parseActor(rawArgs);
+  if (bad) {
+    return { code: 1, stdout: '', stderr: line('vibe policy decide: --actor takes root or delegate') };
+  }
   const [target, stateArg] = args;
   if (!target) {
     // A usage error, not a verdict — nothing to print on stdout.
@@ -129,7 +168,7 @@ export function runDecide(vibeDir, args) {
   }
 
   const state = typeof stateArg === 'string' && stateArg ? stateArg : currentState(vibeDir);
-  const result = decide({ rules }, target, state);
+  const result = decide({ rules }, target, state, actor);
   return { code: 0, stdout: line(verdictLine(result)), stderr };
 }
 

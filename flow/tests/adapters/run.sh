@@ -238,5 +238,54 @@ rm -rf "$d"
 
 
 echo ""
+echo "=== conductor reconciliation/6 — repository-local Claude adapter ==="
+# Source compatibility only: install.sh is a release bootstrapper, not a fixture
+# builder. The installed plugin route is covered by crates/vibe/tests.
+SETTINGS="$REPO_ROOT/.claude/settings.json"
+for pair in "SessionStart:session-start-doctrine.sh" "UserPromptSubmit:user-prompt-submit-inject.sh" "PreToolUse:pre-tool-use-guard.sh" "Stop:stop-gate.sh" "PostToolUse:delegate-returned.sh"; do
+  ev="${pair%%:*}"; script="${pair#*:}"
+  # shellcheck disable=SC2016
+  expected="bash \"\$CLAUDE_PROJECT_DIR/.claude/hooks/$script\""
+  assert_eq "reconciliation/6" "$ev reaches its repo-local adapter exactly once" \
+    "$(jq --arg e "$ev" --arg c "$expected" '[.hooks[$e][]?.hooks[]? | select(.command == $c)] | length' "$SETTINGS")" "1"
+  [[ -x "$REPO_ROOT/.claude/hooks/$script" ]] \
+    && pass "reconciliation/6" "$script exists and is executable" \
+    || fail "reconciliation/6" "$script exists and is executable"
+done
+assert_eq "reconciliation/6" "delegate return matches Agent and Task" \
+  "$(jq -r '.hooks.PostToolUse[] | select(any(.hooks[]?; .command | contains("delegate-returned.sh"))) | .matcher' "$SETTINGS")" "Agent|Task"
+assert_eq "reconciliation/6" "repo-local spec edit validation remains reachable" \
+  "$(jq '[.hooks.PostToolUse[] | select(.matcher == "Edit|Write|MultiEdit") | .hooks[] | select(.command | contains("spec/hooks/run-hook.sh"))] | length' "$SETTINGS")" "1"
+assert_eq "reconciliation/6" "repo-local settings contain no duplicate commands per event" \
+  "$(jq '[.hooks[] | [.[]?.hooks[]?.command] | length == (unique | length)] | all' "$SETTINGS")" "true"
+for retired in plugin plugins/vibe factory-plugin flow/hooks/hooks.json; do
+  [[ ! -e "$REPO_ROOT/$retired" && ! -L "$REPO_ROOT/$retired" ]] \
+    && pass "reconciliation/6" "retired $retired stays absent" \
+    || fail "reconciliation/6" "retired $retired stays absent"
+done
+
+echo "=== conductor reconciliation/6 — legacy settings merge compatibility ==="
+d="$(mktmp)"; mkdir -p "$d/.claude"
+printf '%s\n' '{"hooks":{"PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo user-post"}]}]},"permissions":{"allow":["Bash(ls:*)"]}}' > "$d/.claude/settings.json"
+MERGE_SETTINGS="$REPO_ROOT/flow/scripts/merge-settings.sh"
+rc=0
+bash "$MERGE_SETTINGS" merge "$d" || rc=$?
+bash "$MERGE_SETTINGS" merge "$d" || rc=$?
+assert_eq "reconciliation/6" "direct legacy merge succeeds twice" "$rc" "0"
+assert_eq "reconciliation/6" "merge preserves the user's PostToolUse group once" \
+  "$(jq '[.hooks.PostToolUse[]?.hooks[]? | select(.command == "echo user-post")] | length' "$d/.claude/settings.json")" "1"
+assert_eq "reconciliation/6" "merge adds one reachable Agent|Task return group" \
+  "$(jq '[.hooks.PostToolUse[]? | select(.matcher == "Agent|Task") | .hooks[]? | select(.command | contains("delegate-returned.sh"))] | length' "$d/.claude/settings.json")" "1"
+assert_eq "reconciliation/6" "merge adds no duplicate hook commands" \
+  "$(jq '[.hooks[][]?.hooks[]?.command] | length == (unique | length)' "$d/.claude/settings.json")" "true"
+rc=0; bash "$MERGE_SETTINGS" unmerge "$d" || rc=$?
+assert_eq "reconciliation/6" "direct legacy unmerge succeeds" "$rc" "0"
+assert_eq "reconciliation/6" "unmerge keeps only the user's PostToolUse hook" \
+  "$(jq -r '[.hooks[][]?.hooks[]?.command] | join(",")' "$d/.claude/settings.json")" "echo user-post"
+assert_eq "reconciliation/6" "unmerge keeps unrelated settings" \
+  "$(jq -r '.permissions.allow[0]' "$d/.claude/settings.json")" "Bash(ls:*)"
+rm -f "$d/.claude/settings.json"
+rmdir "$d/.claude" "$d"
+
 echo "=== results: $PASS passed, $FAIL failed ==="
 [[ $FAIL -eq 0 ]]

@@ -373,7 +373,11 @@ assert_contains "skills-v2" "doctrine names vibe-flow policy decide" "$doctrine"
 doctrine_without_gates="$(printf '%s\n' "$doctrine" | sed '/^At non-gated edges/d')"
 doctrine_states="$(printf '%s\n' "$doctrine_without_gates" | grep -oE '(feature|strategy|setup|quick)\.[a-z]+' | sort -u)"
 assert_eq "skills-v2" "doctrine has no state-key write enumeration" "$doctrine_states" ""
-assert_eq "skills-v2" "doctrine stays within 700 bytes" "$([[ "$doctrine_bytes" -le 700 ]] && echo ok)" "ok"
+assert_eq "skills-v2" "doctrine stays within 1120 bytes" "$([[ "$doctrine_bytes" -le 1120 ]] && echo ok)" "ok"
+doctrine_lines="$(printf '%s\n' "$doctrine" | wc -l | tr -d ' ')"
+assert_eq "skills-v2" "doctrine delta is at most 4 lines" "$([[ "$doctrine_lines" -le 11 ]] && echo ok)" "ok"
+assert_contains "conductor/1.1" "doctrine states the conductor role" "$doctrine" "You conduct this flow"
+assert_contains "conductor/1.1" "doctrine names the quick fix exception in prose" "$doctrine" "quick fix"
 
 # Orders stay under the per-block cap; only gated sources carry confirmation.
 rm -f "$STATE"
@@ -393,8 +397,18 @@ while IFS= read -r st; do
 done < <(jq -r '.states | keys[]' "$MACHINE")
 avg_bytes=$((total_bytes / order_count))
 assert_eq "skills-v2" "all orders blocks stay within 400 bytes" "$over_budget" ""
-assert_eq "skills-v2" "average orders block stays within 250 bytes" "$([[ "$avg_bytes" -le 250 ]] && echo ok)" "ok"
+assert_eq "skills-v2" "average orders block stays within 275 bytes" "$([[ "$avg_bytes" -le 275 ]] && echo ok)" "ok"
 assert_eq "skills-v2" "confirm appears only in gate orders" "$bad_gate" ""
+
+missing_accept=""; has_rubric=""
+while IFS= read -r st; do
+  [[ -z "$st" || "$st" == "idle" ]] && continue
+  blk="$(bash "$SCRIPTS/orders.sh" "$st")"
+  [[ "$blk" == *"accept:"* ]] || missing_accept="$missing_accept $st"
+  [[ "$blk" != *"Never write"* ]] || has_rubric="$has_rubric $st"
+done < <(jq -r '.states | keys[]' "$MACHINE")
+assert_eq "conductor/2.1" "every non-idle order carries an accept clause" "$missing_accept" ""
+assert_eq "conductor/2.1" "no order block carries the conduct rubric" "$has_rubric" ""
 
 # Every imperative target is a legal successor in the state machine.
 bad_target=""
@@ -412,6 +426,10 @@ assert_eq "skills-v2" "every vibe-flow state set target is a legal next" "$bad_t
 protocol="$(sed -n '/^## Delegation protocol$/,/^## Flows$/p' "$FLOW/SKILL.md")"
 assert_contains "skills-v2" "delegation protocol pins sonnet" "$protocol" "sonnet"
 assert_contains "skills-v2" "delegation protocol pins opus" "$protocol" "opus"
+assert_not_contains "conductor/1.1" "delegation protocol drops the self-execute escape hatch" "$protocol" "self-execute it if"
+assert_contains "conductor/1.1" "delegation protocol requires the user's explicit word" "$protocol" "explicit word"
+assert_contains "conductor/2.5" "delegation protocol names the dispatch verb" "$protocol" "vibe-flow dispatch"
+assert_not_contains "conductor/2.4" "delegation protocol drops the manual orders copy" "$protocol" "Copy the state's orders"
 assert_contains "skills-v2" "orders pin sonnet" "$skill_body" "sonnet"
 assert_contains "skills-v2" "orders pin opus" "$skill_body" "opus"
 
@@ -760,6 +778,16 @@ out="$(bash "$DETECT" decide src/app.js feature.impl)"
 assert_eq "flow-mvp/3" "decide src still allows under feature.impl" "$out" "allow"
 out="$(bash "$DETECT" decide src/app.js quick.fix)"
 assert_eq "flow-mvp/3" "decide src still allows under quick.fix" "$out" "allow"
+# Task 3.2 (G7): the bash guard is actor-blind. It answers the actor-less verdict for
+# src in feature.impl (allow), through the engine and with node and jq both stripped,
+# so a node-less target loses the root-write warn (graceful degrade) and never blocks.
+bash_only="$(mktemp -d)"
+for t in dirname sed head; do ln -sf "$(command -v "$t")" "$bash_only/$t"; done
+out="$(PATH="$bash_only" "$BASH_BIN" "$DETECT" decide src/app.js feature.impl)"
+assert_eq "conductor-role/3.2" "bash fallback decide src feature.impl stays allow (actor-blind, no root warn)" "$out" "allow"
+out="$(PATH="$bash_only" "$BASH_BIN" "$DETECT" decide tests/app_test.js feature.impl)"
+assert_eq "conductor-role/3.2" "bash fallback decide tests feature.impl stays allow (actor-blind, no root warn)" "$out" "allow"
+rm -rf "$bash_only"
 
 # Feature specs are frozen once impl/fix begins: decide warns instead of silently
 # allowing (the flow skill freezes spec edits during impl). Design/plan (and setup) still author.

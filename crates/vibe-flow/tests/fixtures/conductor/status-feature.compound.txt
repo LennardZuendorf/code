@@ -1,0 +1,7 @@
+state: feature.compound
+feature: widget
+next: idle
+delegate: superpowers:finishing-a-development-branch
+tier: opus
+artifact: absent
+evidence: none

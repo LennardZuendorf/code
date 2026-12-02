@@ -93,6 +93,80 @@ fn write_tool(repo: &Path, file: &str) -> Value {
     serde_json::json!({"tool_name": "Write", "tool_input": {"file_path": repo.join(file), "content": "x"}})
 }
 
+// Reconciliation Task 2 / step 3: embedded machine facts and actor-aware policy.
+#[test]
+fn embedded_conductor_status_dispatch_and_actor_policy_use_the_runtime_cursor() {
+    let (home, _kit, repo) = bare("local-flow-conductor");
+    fs::create_dir_all(repo.join(".vibe/run/flow")).unwrap();
+    fs::write(
+        repo.join(".vibe/run/flow/state.json"),
+        r#"{"flow":"feature","phase":"impl","feature":"demo"}"#,
+    )
+    .unwrap();
+    let (code, out, err) = vibe(&["flow", "status"], b"", &repo, &home.dir);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("next: feature.verify"), "{out}");
+    assert!(
+        out.contains("delegate: superpowers:executing-plans"),
+        "{out}"
+    );
+    let (_, out, err) = vibe(&["flow", "dispatch"], b"", &repo, &home.dir);
+    assert!(out.starts_with("orders:\n"), "{out}\n{err}");
+    assert!(out.contains("write surface: src/**, tests/**"), "{out}");
+    for (actor, state, expected) in [
+        ("root", "feature.impl", "warn:"),
+        ("delegate", "feature.impl", "allow\n"),
+        ("root", "quick.fix", "allow\n"),
+    ] {
+        let (code, out, err) = vibe(
+            &[
+                "flow", "policy", "decide", "src/a.rs", state, "--actor", actor,
+            ],
+            b"",
+            &repo,
+            &home.dir,
+        );
+        assert_eq!(code, 0, "{err}");
+        assert!(out.starts_with(expected), "{out}");
+    }
+    // A conflicting legacy cursor does not override the authoritative runtime cursor.
+    fs::create_dir_all(repo.join(".agents/skills/vibe")).unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow");
+    fs::create_dir_all(repo.join(".agents/skills/vibe/content")).unwrap();
+    for file in ["state-machine.json", "content/policy.json", "SKILL.md"] {
+        fs::copy(
+            source.join(file),
+            repo.join(".agents/skills/vibe").join(file),
+        )
+        .unwrap();
+    }
+    fs::write(
+        repo.join(".agents/skills/vibe/state.json"),
+        r#"{"flow":"quick","phase":"fix","feature":null}"#,
+    )
+    .unwrap();
+    let (code, out, err) = vibe(
+        &["flow", "policy", "decide", "src/a.rs", "--actor", "root"],
+        b"",
+        &repo,
+        &home.dir,
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(out.starts_with("warn:"), "{out}\n{err}");
+    let (_, out, _) = vibe(&["flow", "state", "get"], b"", &repo, &home.dir);
+    assert!(out.contains("feature") && out.contains("impl"), "{out}");
+}
+
+#[test]
+fn embedded_flow_doctor_names_the_bundled_claude_return_route() {
+    let (home, _kit, repo) = bare("local-flow-return-doctor");
+    let (code, out, err) = vibe(&["flow", "doctor"], b"", &repo, &home.dir);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("adapter.delegate-returned"), "{out}");
+    assert!(out.contains("vibe hook post-tool --host claude"), "{out}");
+    assert!(!out.contains("delegate-returned.sh"), "{out}");
+}
+
 #[test]
 fn a_bare_repo_has_a_working_flow_after_local_install() {
     let (home, kit, repo) = bare("local-flow-bare");

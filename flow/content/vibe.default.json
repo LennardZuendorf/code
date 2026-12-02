@@ -17,7 +17,7 @@
       "render": "summary",
       "trigger": "edge",
       "budget": 15,
-      "blocks": ["flow.edge"]
+      "blocks": ["flow.edge", "flow.conduct"]
     },
     "user-prompt.event": {
       "$comment": "EVENT cadence — only on a turn that carried an event (a drift nudge or queued warnings). Empty by default: add blocks here that are worth saying WHEN something happened and worth nothing when nothing did.",

@@ -1,0 +1,7 @@
+state: strategy.brainstorm
+feature: none
+next: strategy.spec,idle
+delegate: superpowers:brainstorming
+tier: sonnet
+artifact: n/a
+evidence: none

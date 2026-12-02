@@ -1,0 +1,7 @@
+state: setup.apply
+feature: none
+next: idle
+delegate: spec
+tier: none
+artifact: present
+evidence: none

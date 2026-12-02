@@ -17,7 +17,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use vibe_flow::machine::Machine;
-use vibe_flow::policy::{Loaded, Verdict, decide, load_policy};
+use vibe_flow::policy::{
+    Actor, Loaded, Verdict, decide, decide_as, load_policy, render_invariants,
+};
 
 const TOKEN: &str = "@LEGACY@";
 const LEGACY: &str = ".spec";
@@ -73,8 +75,9 @@ fn verdict_of(text: Option<&str>) -> Verdict {
     }
 }
 
-/// The verdicts the FILE prescribes for one rule across every state: the first
-/// arm whose `states` admits the state, else allow.
+/// The verdicts the FILE prescribes for one rule across every state for a caller
+/// that names no actor: the first arm whose `states` admits the state and that is
+/// not restricted to an actor, else allow.
 fn expected_verdicts(raw_rule: &Value, states: &[String]) -> Vec<(String, Verdict)> {
     let arms = raw_rule["arms"].as_array().expect("arms array");
     states
@@ -82,7 +85,7 @@ fn expected_verdicts(raw_rule: &Value, states: &[String]) -> Vec<(String, Verdic
         .map(|state| {
             let verdict = arms
                 .iter()
-                .find(|arm| admits(arm, state))
+                .find(|arm| arm.get("actor").is_none() && admits(arm, state))
                 .map(|arm| verdict_of(arm.get("verdict").and_then(Value::as_str)))
                 .unwrap_or(Verdict::Allow);
             (state.clone(), verdict)
@@ -475,4 +478,138 @@ fn the_shipped_rules_answer_the_guarded_paths() {
         decide(policy, "unmatched/x", "idle").verdict,
         Verdict::Allow
     );
+}
+
+const ACTOR_POLICY: &str = r#"{"version":1,"rules":[{"id":"src-actor","match":["src/*"],"arms":[
+    {"states":["feature.impl"],"actor":"root","verdict":"warn","reason":"root writes in {state}"},
+    {"states":"*","verdict":"allow","reason":""}]}]}"#;
+
+#[test]
+fn task_3_2_an_actor_arm_matches_only_a_root_caller() {
+    let loaded = load(ACTOR_POLICY, "actor-root");
+    assert!(loaded.errors.is_empty(), "{:?}", loaded.errors);
+    let hit = decide_as(
+        &loaded.policy,
+        "src/a.js",
+        "feature.impl",
+        Some(Actor::Root),
+    );
+    assert_eq!(hit.verdict, Verdict::Warn);
+    assert_eq!(hit.reason, "root writes in feature.impl");
+    assert_eq!(
+        decide_as(
+            &loaded.policy,
+            "src/a.js",
+            "feature.impl",
+            Some(Actor::Delegate)
+        )
+        .verdict,
+        Verdict::Allow
+    );
+}
+
+#[test]
+fn task_3_2_no_actor_given_skips_the_actor_arm_for_existing_callers() {
+    let loaded = load(ACTOR_POLICY, "actor-none");
+    assert_eq!(
+        decide(&loaded.policy, "src/a.js", "feature.impl").verdict,
+        Verdict::Allow
+    );
+    assert_eq!(
+        decide_as(&loaded.policy, "src/a.js", "feature.impl", None).verdict,
+        Verdict::Allow
+    );
+}
+
+#[test]
+fn task_3_2_an_arm_without_actor_applies_to_every_caller() {
+    let text = r#"{"version":1,"rules":[{"id":"r","match":["src/*"],"arms":[
+        {"states":["feature.impl"],"verdict":"warn","reason":"any caller"},
+        {"states":["feature.impl"],"actor":"root","verdict":"block","reason":"never reached"}]}]}"#;
+    let loaded = load(text, "actor-any");
+    for actor in [Some(Actor::Root), Some(Actor::Delegate), None] {
+        assert_eq!(
+            decide_as(&loaded.policy, "src/a.js", "feature.impl", actor).reason,
+            "any caller"
+        );
+    }
+}
+
+#[test]
+fn task_3_2_an_unknown_actor_makes_the_rule_malformed_and_is_reported() {
+    let text = r#"{"version":1,"rules":[
+        {"id":"bad","match":["src/*"],"arms":[{"states":"*","actor":"robot","verdict":"warn","reason":"x"}]},
+        {"id":"ok","match":["a.md"],"arms":[{"states":"*","verdict":"block","reason":"r"}]}]}"#;
+    let loaded = load(text, "actor-bad");
+    assert_eq!(loaded.policy.rules.len(), 1);
+    assert_eq!(loaded.policy.rules[0].id, "ok");
+    assert!(
+        loaded
+            .errors
+            .iter()
+            .any(|err| err.contains("rule 'bad'") && err.contains("actor \"robot\"")),
+        "{:?}",
+        loaded.errors
+    );
+}
+
+#[test]
+fn task_3_2_render_names_the_actor_on_an_actor_arm() {
+    let loaded = load(ACTOR_POLICY, "actor-render");
+    assert_eq!(
+        render_invariants(&loaded.policy),
+        "- `src/*` — `feature.impl` (root): warn — root writes in the current state; otherwise: allow"
+    );
+}
+
+#[test]
+fn task_3_3_the_shipped_root_arm_warns_root_in_impl_and_nobody_else() {
+    let loaded = load(&support::shipped_policy(), "shipped-actor");
+    assert!(loaded.errors.is_empty(), "{:?}", loaded.errors);
+    for path in ["src/x.rs", "tests/x.rs"] {
+        let hit = decide_as(&loaded.policy, path, "feature.impl", Some(Actor::Root));
+        assert_eq!(hit.verdict, Verdict::Warn, "{path}");
+        assert!(
+            hit.reason.starts_with("if you are the root, "),
+            "{}",
+            hit.reason
+        );
+        assert!(hit.reason.contains("dispatch a delegate"), "{}", hit.reason);
+        assert!(hit.reason.contains("vibe-flow dispatch"), "{}", hit.reason);
+        assert!(
+            hit.reason.ends_with("(current: feature.impl)"),
+            "{}",
+            hit.reason
+        );
+        for actor in [Some(Actor::Delegate), None] {
+            assert_eq!(
+                decide_as(&loaded.policy, path, "feature.impl", actor).verdict,
+                Verdict::Allow,
+                "{path}"
+            );
+        }
+        for actor in [Some(Actor::Root), Some(Actor::Delegate), None] {
+            assert_eq!(
+                decide_as(&loaded.policy, path, "quick.fix", actor).verdict,
+                Verdict::Allow,
+                "quick.fix is exempt"
+            );
+        }
+    }
+}
+
+#[test]
+fn task_3_3_no_block_arm_carries_an_actor() {
+    let raw: Value = serde_json::from_str(&support::shipped_policy()).expect("json");
+    let mut actor_arms = 0;
+    for rule in raw["rules"].as_array().expect("rules") {
+        for arm in rule["arms"].as_array().expect("arms") {
+            if arm.get("actor").is_some() {
+                actor_arms += 1;
+                assert_eq!(arm["verdict"], "warn");
+                assert_eq!(arm["actor"], "root");
+            }
+        }
+    }
+    assert_eq!(actor_arms, 1);
 }

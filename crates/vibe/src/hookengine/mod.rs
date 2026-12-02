@@ -11,7 +11,7 @@
 //!   session) carries the store's instructions alone, and the first turn's prompt hook
 //!   carries the spec router and the flow content. Hermes spills one hook's context above
 //!   10000 characters, so the two travel in separate hooks.
-//! - post-tool: spec validation.
+//! - post-tool: spec validation, then acceptance context for a completed Claude delegate.
 //! - prompt: the flow content.
 //!
 //! Hooks fail open: input the engine cannot read, an owner that panics, or an owner answer it
@@ -201,10 +201,17 @@ fn store_instructions() -> Owned {
 }
 
 /// The pre-tool owners for one event.
-fn pre_tool_owners(event: &Event, payload: &[u8]) -> (Verdict, String) {
+fn pre_tool_owners(host: Harness, event: &Event, payload: &[u8]) -> (Verdict, String) {
     chain(vec![
         Box::new(|| spec(event, "guard", payload)),
-        Box::new(|| flow_owned(vibe_flow::hook::guard(&flow_paths(event), payload))),
+        Box::new(|| {
+            let paths = flow_paths(event);
+            flow_owned(if host == Harness::Claude {
+                vibe_flow::hook::guard(&paths, payload)
+            } else {
+                vibe_flow::hook::guard_as(&paths, payload, None)
+            })
+        }),
     ])
 }
 
@@ -221,11 +228,11 @@ fn per_file(
     event: &Event,
     stdin: &[u8],
     payload: &[u8],
-    owners: fn(&Event, &[u8]) -> (Verdict, String),
+    owners: fn(Harness, &Event, &[u8]) -> (Verdict, String),
 ) -> (Verdict, String) {
     let files = event::event_patch_files(host, event);
     if files.is_empty() {
-        return owners(event, payload);
+        return owners(host, event, payload);
     }
     let mut verdicts = Vec::new();
     let mut diag = String::new();
@@ -235,7 +242,7 @@ fn per_file(
         if let Value::Object(map) = &mut one.tool_input {
             map.insert("file_path".into(), Value::String(file));
         }
-        let (verdict, d) = owners(&one, &one.owner_payload(stdin));
+        let (verdict, d) = owners(host, &one, &one.owner_payload(stdin));
         diag.push_str(&d);
         let blocked = matches!(verdict, Verdict::Block(_));
         verdicts.push(verdict);
@@ -246,7 +253,7 @@ fn per_file(
     (merge(verdicts), diag)
 }
 
-fn post_tool_owners(event: &Event, payload: &[u8]) -> (Verdict, String) {
+fn post_tool_owners(_host: Harness, event: &Event, payload: &[u8]) -> (Verdict, String) {
     chain(vec![Box::new(|| spec(event, "validate", payload))])
 }
 
@@ -296,7 +303,19 @@ fn execute(host: Harness, kind: Kind, stdin: &[u8]) -> Rendered {
             Box::new(|| flow_owned(vibe_flow::hook::stop(&flow_paths(&event), &payload))),
             Box::new(|| spec(&event, "validate", &payload)),
         ]),
-        Kind::PostTool => per_file(host, &event, stdin, &payload, post_tool_owners),
+        Kind::PostTool => {
+            let (validation, diag) = per_file(host, &event, stdin, &payload, post_tool_owners);
+            let returned = if host == Harness::Claude {
+                flow_context(vibe_flow::hook::delegate_returned(
+                    &flow_paths(&event),
+                    &payload,
+                ))
+                .verdict
+            } else {
+                Verdict::Pass
+            };
+            (merge([validation, returned]), diag)
+        }
         Kind::Prompt if host == Harness::Hermes && event.first_turn => chain(vec![
             Box::new(|| spec(&event, "session-start", &payload)),
             Box::new(|| flow_session_start(&event, &payload)),

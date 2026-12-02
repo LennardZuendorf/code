@@ -46,10 +46,10 @@ SHIM="$SRC_ROOT/flow/bin/hook.sh"
 OS="$(uname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')"
 ARCH="$(uname -m 2>/dev/null)"
 
-echo "=== f6/shim — shape: POSIX, ≤40 lines, shellcheck-clean, never a download ==="
+echo "=== f6/shim — shape: POSIX, ≤44 lines, shellcheck-clean, never a download ==="
 assert_eq "f6/shim" "the shim is present" "$([[ -f "$SHIM" ]] && echo yes)" "yes"
 lines="$(wc -l < "$SHIM" | tr -d ' ')"
-assert_eq "f6/shim" "the shim stays within 40 lines ($lines)" "$([[ "$lines" -le 40 ]] && echo ok)" "ok"
+assert_eq "f6/shim" "the shim stays within 44 lines ($lines)" "$([[ "$lines" -le 44 ]] && echo ok)" "ok"
 assert_contains "f6/shim" "the shim declares the POSIX shell" "$(head -1 "$SHIM")" "#!/bin/sh"
 assert_not_contains "f6/shim" "the shim never downloads (no curl/wget/git clone)" "$(grep -nE 'curl|wget|git +clone|npm|pip' "$SHIM")" "curl"
 assert_eq "f6/shim" "the shim is executable (the adapters invoke it directly)" \
@@ -217,6 +217,32 @@ for ev in pre-tool-use-guard stop-gate; do
 done
 
 echo ""
+echo "=== conductor/4.2 — delegate-returned routes to the node engine, never the binary (G13) ==="
+# SYNTHETIC payload (hand-written from the public hooks docs; no live capture).
+printf '%s' '{"hook_event_name":"PostToolUse","tool_name":"Agent","tool_input":{},"tool_response":{"status":"completed"}}' > "$WORK/delegate.json"
+printf '{"flow":"feature","phase":"design","feature":"demo","updated":"2026-01-01T00:00:00Z"}\n' > "$SBX/flow/state.json"
+for leg in tier1 tier2 tier3; do rm -f "$WORK/env.$leg"; done
+out="$(run_shim "$P1" "$HOSTPATH" delegate-returned "$WORK/delegate.json" VIBE_FLOW_BIN="$WORK/bin1/vibe-flow")"
+assert_contains "conductor/4.2" "node answers delegate-returned with an explicit binary override" "$out" "[vibe · delegate returned] feature.design"
+assert_contains "conductor/4.2" "the event is hookSpecificOutput JSON on stdout" "$out" '"hookEventName":"PostToolUse"'
+assert_contains "conductor/4.2" "the shim exits 0" "$out" "rc=0"
+assert_eq "conductor/4.2" "the tier-1 fake binary was never run" "$([[ -e "$WORK/env.tier1" ]] && echo ran || echo idle)" "idle"
+out="$(run_shim "$P2" "$HOSTPATH" delegate-returned "$WORK/delegate.json" CLAUDE_PLUGIN_ROOT="$P2")"
+assert_contains "conductor/4.2" "node answers it past a bundled binary (tier 2 skipped)" "$out" "[vibe · delegate returned] feature.design"
+assert_eq "conductor/4.2" "the tier-2 fake binary was never run" "$([[ -e "$WORK/env.tier2" ]] && echo ran || echo idle)" "idle"
+out="$(run_shim "$P3" "$WORK/bin3:$HOSTPATH" delegate-returned "$WORK/delegate.json")"
+assert_contains "conductor/4.2" "node answers it past a vibe-flow on PATH (tier 3 skipped)" "$out" "[vibe · delegate returned] feature.design"
+assert_eq "conductor/4.2" "the tier-3 fake binary was never run" "$([[ -e "$WORK/env.tier3" ]] && echo ran || echo idle)" "idle"
+out="$(run_shim "$P4" "$NOBIN" delegate-returned "$WORK/delegate.json")"
+assert_contains "conductor/4.2" "without node it prints one note and exits 0" "$out" "no node engine"
+assert_contains "conductor/4.2" "without node the shim still exits 0" "$out" "rc=0"
+assert_not_contains "conductor/4.2" "without node nothing is delivered" "$out" "additionalContext"
+out="$(run_shim "$P4" "$HOSTPATH" delegate-returned "$WORK/empty")"
+assert_contains "conductor/4.2" "an empty payload exits 0" "$out" "rc=0"
+assert_not_contains "conductor/4.2" "an empty payload delivers nothing" "$out" "additionalContext"
+rm -f "$SBX/flow/state.json"
+
+echo ""
 echo "=== f6/shim — a block by output, never by exit code or by crash ==="
 P6="$WORK/p6"; mk_plugin "$P6"
 # (a) a crash: garbage on both streams, non-zero status -> allow, and the stack is
@@ -339,6 +365,13 @@ for hook in pre-tool-use-guard stop-gate; do
   assert_contains "f6/wiring" ".claude/hooks/$hook.sh routes through flow/bin/hook.sh" "$body" 'flow/bin/hook.sh'
   assert_not_contains "f6/wiring" ".claude/hooks/$hook.sh no longer execs the JS engine" "$body" "_engine-hook.sh"
 done
+# Source-only delegate-returned wiring. The retired hooks.json is not a
+# shipping route; crates/vibe/tests covers the embedded plugin manifest.
+body="$(cat "$SRC_ROOT/.claude/hooks/delegate-returned.sh" 2>/dev/null)"
+assert_contains "conductor/4.2" ".claude/hooks/delegate-returned.sh routes through flow/bin/hook.sh" "$body" 'flow/bin/hook.sh'
+assert_contains "conductor/4.2" ".claude/hooks/delegate-returned.sh passes the event name" "$body" 'delegate-returned'
+assert_contains "conductor/4.2" "repo .claude/settings.json wires the script on PostToolUse Agent|Task" \
+  "$(jq -r '[.hooks.PostToolUse[]? | select(.matcher == "Agent|Task") | .hooks[]?.command] | join(" | ")' "$SRC_ROOT/.claude/settings.json")" 'delegate-returned.sh'
 # ...and the two events nothing else owns are still node-first: the flip is the
 # flow half only (FV-R9 keeps the instruct flip at F12).
 for hook in session-start-doctrine user-prompt-submit-inject; do

@@ -152,7 +152,7 @@ fn hooks_json_commands_use_absolute_vibe_path() {
     );
     assert_eq!(
         claude["hooks"]["PostToolUse"][0]["matcher"],
-        "Edit|Write|MultiEdit"
+        "Edit|Write|MultiEdit|Agent|Task"
     );
     // Droid reports `Execute`/`Create` and does not alias `ApplyPatch`: its own names.
     let droid = json(&dir.join("droid/hooks/hooks.json"));
@@ -169,6 +169,10 @@ fn hooks_json_commands_use_absolute_vibe_path() {
     assert_eq!(
         codex["hooks"]["hooks"]["PreToolUse"][0]["matcher"],
         "Edit|Write|MultiEdit|NotebookEdit|Bash"
+    );
+    assert_eq!(
+        codex["hooks"]["hooks"]["PostToolUse"][0]["matcher"],
+        "Edit|Write|MultiEdit"
     );
     assert!(claude["hooks"]["Stop"][0].get("matcher").is_none());
     assert!(claude["hooks"]["SessionStart"][0].get("matcher").is_none());

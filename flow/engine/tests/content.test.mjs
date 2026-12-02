@@ -892,6 +892,7 @@ test('shipped: the three prompt cadences are configured, classed, and budgeted',
   }
   assert(content.channels['user-prompt.level'].blocks.includes('flow.level'), 'the cursor line');
   assert(content.channels['user-prompt.edge'].blocks.includes('flow.edge'), 'the full orders payload');
+  assert(content.channels['user-prompt.edge'].blocks.includes('flow.conduct'), 'the conduct rubric (conductor-role Task 2.2)');
   // The legacy channel is untouched: adopting the cadences must not have moved
   // anyone's standing rules onto a different surface.
   assertEqual(content.channels['user-prompt'].trigger, 'level');

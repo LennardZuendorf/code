@@ -1508,3 +1508,182 @@ test('shipped block flow.invariants states the same writable-state set the enfor
   });
   assert(checked >= 3, `only ${checked} rule(s) carried a state-gated allow arm — the parity check examined almost nothing`);
 });
+
+// ---------------------------------------------------------------------------
+// Task 3.2 — actor-aware decision (D4, G6): an arm may carry `actor: "root"`.
+// ---------------------------------------------------------------------------
+
+const ACTOR_RULE = () =>
+  ARMS_RULE('src-actor', ['src/*'], [
+    { states: ['feature.impl'], actor: 'root', verdict: 'warn', reason: 'root writes in {state}' },
+    { states: '*', verdict: 'allow', reason: '' },
+  ]);
+
+test('Task 3.2 actor: an arm with actor "root" matches only a root caller', () => {
+  const policy = { rules: [ACTOR_RULE()] };
+  const hit = decide(policy, 'src/a.js', 'feature.impl', 'root');
+  assertEqual(hit.verdict, 'warn');
+  assertEqual(hit.reason, 'root writes in feature.impl');
+  assertEqual(decide(policy, 'src/a.js', 'feature.impl', 'delegate').verdict, 'allow');
+});
+
+test('Task 3.2 actor: with no actor given the actor arm is skipped (existing callers unchanged)', () => {
+  const policy = { rules: [ACTOR_RULE()] };
+  assertEqual(decide(policy, 'src/a.js', 'feature.impl').verdict, 'allow');
+  assertEqual(decide(policy, 'src/a.js', 'feature.impl', undefined).verdict, 'allow');
+});
+
+test('Task 3.2 actor: an arm without actor still applies to every caller, first matching arm wins', () => {
+  const policy = {
+    rules: [
+      ARMS_RULE('r', ['src/*'], [
+        { states: ['feature.impl'], verdict: 'warn', reason: 'any caller' },
+        { states: ['feature.impl'], actor: 'root', verdict: 'block', reason: 'never reached' },
+      ]),
+    ],
+  };
+  for (const actor of ['root', 'delegate', undefined]) {
+    assertEqual(decide(policy, 'src/a.js', 'feature.impl', actor).reason, 'any caller');
+  }
+});
+
+test('Task 3.2 actor: an unknown actor value makes the rule malformed and is reported, not ignored', () => {
+  const sb = makePolicySandbox({
+    version: 1,
+    rules: [
+      ARMS_RULE('bad', ['src/*'], [{ states: '*', actor: 'robot', verdict: 'warn', reason: 'x' }]),
+      ALWAYS_RULE('ok', 'a.md', 'block'),
+    ],
+  });
+  try {
+    const { rules, errors } = loadPolicy(sb.vibeDir);
+    assertEqual(rules.length, 1);
+    assertEqual(rules[0].id, 'ok');
+    assert(
+      errors.some((e) => e.includes("rule 'bad'") && e.includes('actor "robot"')),
+      `expected an actor error, got ${JSON.stringify(errors)}`,
+    );
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('Task 3.2 actor: a valid actor survives loadPolicy', () => {
+  const sb = makePolicySandbox({ version: 1, rules: [ACTOR_RULE()] });
+  try {
+    const { rules, errors } = loadPolicy(sb.vibeDir);
+    assertEqual(errors.length, 0);
+    assertEqual(rules[0].arms[0].actor, 'root');
+    assertEqual(rules[0].arms[1].actor, undefined);
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('Task 3.2 actor: renderInvariants names the actor on an actor arm', () => {
+  const text = renderInvariants({ rules: [ACTOR_RULE()] });
+  assertEqual(text, '- `src/*` — `feature.impl` (root): warn — root writes in the current state; otherwise: allow');
+});
+
+test('Task 3.2 actor: `vibe policy decide --actor root` passes the actor; a bad value is a usage error', () => {
+  const sb = makePolicySandbox({ version: 1, rules: [ACTOR_RULE()] });
+  try {
+    const root = runDecide(sb.vibeDir, ['--actor', 'root', 'src/a.js', 'feature.impl']);
+    assertEqual(root.code, 0);
+    assertEqual(root.stdout, 'warn:root writes in feature.impl\n');
+    const delegate = runDecide(sb.vibeDir, ['--actor=delegate', 'src/a.js', 'feature.impl']);
+    assertEqual(delegate.stdout, 'allow\n');
+    const none = runDecide(sb.vibeDir, ['src/a.js', 'feature.impl']);
+    assertEqual(none.stdout, 'allow\n');
+    const bad = runDecide(sb.vibeDir, ['--actor', 'robot', 'src/a.js', 'feature.impl']);
+    assertEqual(bad.code, 1);
+    assertEqual(bad.stdout, '');
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('receipt nit 1: `--actor` is read wherever it sits among decide operands, as the Rust CLI does', () => {
+  const sb = makePolicySandbox({ version: 1, rules: [ACTOR_RULE()] });
+  try {
+    const trailing = runDecide(sb.vibeDir, ['src/a.js', 'feature.impl', '--actor', 'root']);
+    assertEqual(trailing.stdout, 'warn:root writes in feature.impl\n');
+    const between = runDecide(sb.vibeDir, ['src/a.js', '--actor=root', 'feature.impl']);
+    assertEqual(between.stdout, 'warn:root writes in feature.impl\n');
+    const afterDelegate = runDecide(sb.vibeDir, ['src/a.js', 'feature.impl', '--actor', 'delegate']);
+    assertEqual(afterDelegate.stdout, 'allow\n');
+    const noValue = runDecide(sb.vibeDir, ['src/a.js', 'feature.impl', '--actor']);
+    assertEqual(noValue.code, 1);
+    assertEqual(noValue.stdout, '');
+    const bad = runDecide(sb.vibeDir, ['src/a.js', 'feature.impl', '--actor', 'robot']);
+    assertEqual(bad.code, 1);
+    assertEqual(bad.stdout, '');
+    const afterTerminator = runDecide(sb.vibeDir, ['--', 'src/a.js', 'feature.impl']);
+    assertEqual(afterTerminator.stdout, 'allow\n');
+  } finally {
+    sb.cleanup();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Task 3.3 — the shipped `root-write` arm on `src-tests` (D4, Decision 1/2).
+// ---------------------------------------------------------------------------
+
+test('Task 3.3 shipped: root writing src or tests in feature.impl warns with a dispatch reason', () => {
+  const { rules } = loadPolicy(REPO_VIBE_DIR);
+  const policy = { rules };
+  for (const file of ['src/x.rs', 'tests/x.rs']) {
+    const hit = decide(policy, file, 'feature.impl', 'root');
+    assertEqual(hit.verdict, 'warn');
+    assertIncludes(hit.reason, 'dispatch a delegate');
+    assertIncludes(hit.reason, 'vibe-flow dispatch');
+    assertIncludes(hit.reason, '(current: feature.impl)');
+    assertEqual(decide(policy, file, 'feature.impl', 'delegate').verdict, 'allow');
+    assertEqual(decide(policy, file, 'feature.impl', undefined).verdict, 'allow');
+  }
+});
+
+test('Task 3.3 shipped: the reason does not assert certainty about who is writing', () => {
+  const { rules } = loadPolicy(REPO_VIBE_DIR);
+  const hit = decide({ rules }, 'src/x.rs', 'feature.impl', 'root');
+  assertMatch(hit.reason, /^if you are the root, /);
+});
+
+test('Task 3.3 shipped: quick.fix is exempt — root may self-fix within its bound (Decision 2)', () => {
+  const { rules } = loadPolicy(REPO_VIBE_DIR);
+  for (const actor of ['root', 'delegate', undefined]) {
+    assertEqual(decide({ rules }, 'src/x.rs', 'quick.fix', actor).verdict, 'allow');
+  }
+});
+
+test('Task 3.3 shipped: other states keep their verdicts for a root caller', () => {
+  const { rules } = loadPolicy(REPO_VIBE_DIR);
+  assertEqual(decide({ rules }, 'src/x.rs', 'feature.verify', 'root').verdict, 'warn');
+  assertEqual(decide({ rules }, 'src/x.rs', 'setup.apply', 'root').verdict, 'allow');
+  assertEqual(decide({ rules }, 'src/x.rs', 'idle', 'root').reason, 'source/test edits outside an impl/fix state (current: idle)');
+});
+
+test('Task 3.3 severity pin: no block arm carries an actor (warn for one release)', () => {
+  const raw = JSON.parse(readFileSync(path.join(REPO_VIBE_DIR, 'content', 'policy.json'), 'utf8'));
+  let actorArms = 0;
+  for (const rule of raw.rules) {
+    for (const arm of rule.arms) {
+      if (arm.actor === undefined) continue;
+      actorArms += 1;
+      assertEqual(arm.verdict, 'warn', `rule ${rule.id} has a non-warn actor arm`);
+      assertEqual(arm.actor, 'root');
+      assertEqual(JSON.stringify(arm.states), '["feature.impl"]');
+    }
+  }
+  assertEqual(actorArms, 1);
+});
+
+test('Task 3.3 render: the shipped invariants name the root arm, and AGENTS.md carries the rendered line', () => {
+  const { rules } = loadPolicy(REPO_VIBE_DIR);
+  const line = renderInvariants({ rules })
+    .split('\n')
+    .find((l) => l.startsWith('- `src/*`'));
+  assertIncludes(line, '`feature.impl` (root): warn');
+  const agents = readFileSync(path.join(REPO_ROOT, 'AGENTS.md'), 'utf8');
+  assertIncludes(agents, line, 'AGENTS.md invariants are stale: run render agents-md --write');
+});
