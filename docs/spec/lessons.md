@@ -1201,3 +1201,15 @@ Tags make entries retrievable — scan for tags matching the work in hand.
 **Rule:** Brace interpolated variable names before a refspec colon, and quote the complete refspec.
 **Tags:** git, shell, verification
 **Date:** 2026-12-02
+
+### A scope guard is not cleanup when the fleet kills runs
+**Pattern:** A leaked scope left 809 `vibe-test-*` directories (5.8 GiB) in fifteen minutes on a box where test runs are killed by card timeouts and OOM, and `/` reached 100%. Two causes: `Drop` never runs for a killed process, and one fixture home had no `Drop` at all — 195 per suite run, each carrying its own 108.5 MB copy of the debug binary.
+**Rule:** This narrows the 2026-11-02 rule for aborted data. A scope reserves its container, then writes a record of what it owns (`<root>/.live/<pid>-<started>-<n>.json`: container name, marker, pid, device, inode) *before* it puts anything in it, and retires that record on drop. A later reservation in the same root reclaims a container only when all of the record still proves it: the OS says the pid is gone, the name is one plain component inside that root, device and inode match, the marker matches byte for byte, and the record was claimed by rename first. Age and a `vibe-*` name still prove nothing. Never hardlink an executable into a fixture that changes its mode or contents — the fixture takes its own copy — because a link shares the inode with the build output.
+**Tags:** tests, scratch, tmpdir, disk, ownership
+**Date:** 2026-12-01
+
+### Isolate baseline and candidate Cargo targets
+**Pattern:** A baseline build reused the candidate's Cargo target directory; the next candidate test failed with missing `guard_as` and `delegate_returned` APIs. Rebuilding in a candidate-only target passed.
+**Rule:** Give baseline and candidate source trees distinct `CARGO_TARGET_DIR` paths. Run candidate verification again in its own target after a baseline comparison.
+**Tags:** cargo, verification, baseline, tests
+**Date:** 2026-12-02

@@ -52,7 +52,7 @@ fn user_home(fx: &Fx) -> Home {
     let fixed = fx.base.join("home");
     let _ = fs::remove_dir_all(&fixed);
     fs::rename(&fresh.dir, &fixed).unwrap();
-    let home = Home { dir: fixed };
+    let home = Home::at(fixed);
     for dir in [".claude", ".codex", ".factory", ".config/opencode"] {
         fs::create_dir_all(home.path(dir)).unwrap();
     }

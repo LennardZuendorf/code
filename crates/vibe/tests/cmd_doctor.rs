@@ -392,6 +392,8 @@ fn strict_fixtures() -> Vec<Strict> {
             "hook binary not executable",
             |fx| {
                 use std::os::unix::fs::PermissionsExt;
+                // Own copy: a mode change through the shared link would unexec the build.
+                common::own_exec(Path::new(env!("CARGO_BIN_EXE_vibe")), &fx.bin);
                 fs::set_permissions(&fx.bin, fs::Permissions::from_mode(0o644)).unwrap();
             },
             &["hook-binary-unrunnable"],
