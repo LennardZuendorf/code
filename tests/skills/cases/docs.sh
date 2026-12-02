@@ -95,7 +95,8 @@ _has "$_README" 'cargo install --locked' && _r=0 || _r=1
 assert_eq "skill-revision/27" "README installs vibe-spec with cargo install --locked" "0" "$_r"
 assert_contains "skill-revision/27" "README tells how to check the binary" "$(_flat "$_README")" 'vibe-spec --version'
 assert_contains "skill-revision/27" "README says the bootstrapper links vibe-spec" "$(_flat "$_README")" 'links `vibe-spec` and `vibe-flow` beside it'
-assert_contains "skill-revision/27" "README shipped heading names the release" "$(cat "$_README")" 'Shipped today (0.4.0, pre-release)'
+assert_contains "skill-revision/27" "README shipped section names what works today" "$(cat "$_README")" '## Shipped and working today'
+assert_contains "skill-revision/27" "README names the first release" "$(_flat "$_README")" 'The first release is `v0.4.0`'
 _has "$_README" '^#+ Install' && _r=0 || _r=1
 assert_eq "skill-revision/27" "README has an Install section" "0" "$_r"
 

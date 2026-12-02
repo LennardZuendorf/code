@@ -56,7 +56,7 @@ vibe install                   # global scope: every detected agent
 ```
 
 `install.sh` is a POSIX `sh` bootstrapper. With `--from-source` it builds the
-workspace and installs `vibe`, linking `vibe-spec` and `vibe-flow` beside it as
+workspace and installs `vibe`, and links `vibe-spec` and `vibe-flow` beside it as
 compat symlinks to the same binary. Without it, it expects a release tarball for
 your platform (macOS or Linux, x86_64 or aarch64), checks it against
 `SHA256SUMS`, and installs the same way — that path starts working the day
