@@ -232,11 +232,14 @@ jobs:
     # banned crates, licenses, sources, duplicate versions, advisories.
     name: rust — fmt, clippy, deny
     runs-on: ubuntu-latest
-    env:
-      # The pin is the contract (#135): a contributor's `cargo clippy` obeys
-      # rust-toolchain.toml, so CI lints on the same toolchain. Linting on
-      # stable here hid a pinned-toolchain failure that only appeared locally.
-      RUSTUP_TOOLCHAIN: '1.88'
+    # The pin is the contract (#135): a contributor's `cargo clippy` obeys
+    # rust-toolchain.toml, so CI lints on the same toolchain. Linting on
+    # stable here hid a pinned-toolchain failure that only appeared locally.
+    #
+    # Scoped to the steps that run rustup's cargo, NOT the job: the cargo-deny
+    # action executes inside its own container, where this override resolved to
+    # `1.88-x86_64-unknown-linux-musl` — a toolchain that does not exist — and
+    # failed the step before it ever read deny.toml.
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -247,9 +250,13 @@ jobs:
         run: rustup toolchain install 1.88 --profile minimal --component clippy,rustfmt
 
       - name: Format
+        env:
+          RUSTUP_TOOLCHAIN: '1.88'
         run: cargo fmt --all --check
 
       - name: Clippy
+        env:
+          RUSTUP_TOOLCHAIN: '1.88'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: cargo-deny
