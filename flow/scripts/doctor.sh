@@ -223,7 +223,7 @@ if [[ "$_doctrine_block" -eq 1 || "$_sessionstart_wired" -eq 1 || "$_plugin_inst
   [[ "$_plugin_installed" -eq 1 ]]  && _carriers+="per-user plugin, "
   ok instruction.coverage "doctrine reaches the agent via: ${_carriers%, }"
 else
-  warn instruction.coverage "no doctrine coverage — no <!-- vibe:doctrine --> block, no wired SessionStart hook, no per-user plugin; run install.sh (--local or --global) / setup.apply"
+  warn instruction.coverage "no doctrine coverage — no <!-- vibe:doctrine --> block, no wired SessionStart hook, no per-user plugin; run vibe install (--local or --global) / setup.apply"
 fi
 
 # external dependency manifest + per-dep presence.
