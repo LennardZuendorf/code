@@ -1,0 +1,10 @@
+{
+  "hook_event_name": "PreToolUse",
+  "session_id": "omp-1",
+  "cwd": "/work/proj",
+  "tool_name": "write",
+  "tool_input": {
+    "path": "/work/proj/src/a.rs",
+    "content": "x"
+  }
+}

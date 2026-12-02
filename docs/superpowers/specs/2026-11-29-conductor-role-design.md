@@ -1,6 +1,7 @@
 # conductor-role — design
 
 Status: draft for review · Flow state: `feature.design`
+Updated: 2026-12-01
 
 ## Problem
 
@@ -171,30 +172,68 @@ None blocking. Spike S1 outcome decides whether D4 ships.
 ## Amendments (post-implementation)
 
 Recorded from the feature.verify receipt (`.vibe/run/flow/evidence/feature-conductor-role.md`,
-"Design drift"). Where this section conflicts with D4 or D5 above, this section wins.
+"Design drift") and the main-reconciliation Task 2 report
+(`.superpowers/sdd/2026-12-01-conductor-main-reconciliation/task-2-report.md`).
+Where this section conflicts with the original design above, this section wins.
 
-1. **D5 carrier.** A `PostToolUse` hook with matcher `Agent|Task` returns
-   `additionalContext` into the same turn. The design's `SubagentStop` queue
-   drained at the next prompt was dropped: a prompt-time line arrives after the
-   root's turn has ended. The hook is host-neutral engine data
-   (`delegate-returned`); it is wired for Claude only. Same-turn delivery is
-   unverified against a live session. If the host ignores it, the hook costs
-   nothing and the `accept:` clauses still carry the rule.
+1. **D5 installed carrier.** The installed Claude plugin's `PostToolUse` matcher
+   is `Edit|Write|MultiEdit|Agent|Task`. Its existing
+   `vibe hook post-tool --host claude` route runs the embedded Rust runtime:
+   per-file spec validation still runs for edits, and completed foreground
+   delegate returns add acceptance context through the existing renderer.
+   The installed path needs no Node and does not use a retired plugin mirror
+   or source `flow/hooks/hooks.json`. The checkout's legacy
+   `.claude/hooks/delegate-returned.sh` and `flow/bin/hook.sh delegate-returned`
+   remain Node-based source compatibility only. They are not installed wiring.
+   Context is intended for the same turn, not a `SubagentStop` queue drained
+   at the next prompt. Actual live host delivery remains unverified.
 2. **D5 text.** No `n of 3` counter. The hook text states
-   "3 gaps in one state → ask the human". The root tracks its gaps.
+    "3 gaps in one state → ask the human". The root tracks its gaps.
 3. **Doctor check.** The id is `adapter.delegate-returned`, not
-   `adapter.subagent-stop`. Non-Claude hosts (opencode, codex, droid) report
-   `skipped`.
+   `adapter.subagent-stop`. Embedded flow doctor describes the bundled
+   PostToolUse route and does not demand legacy shell files or Node.
+   Use `vibe doctor --claude` to check install activation. Source-layout
+   compatibility checks remain separate. Non-Claude hosts skip D5.
 4. **D4 ships warn-only.** The `root-write` arm applies to `feature.impl`
-   only; `quick.fix` is exempt. Promotion to `block` needs live captures of:
-   (a) delegate `Bash`, `MultiEdit` and `NotebookEdit` payloads carrying
-   `agent_id`; (b) the root under `claude --agent`. Shell-level writes
-   (`>`, `tee`, `cp`, `sed -i`, `git apply`, `node -e`) bypass the guard by
-   design.
+   only; `quick.fix` is exempt. In the unified hook path, only documented Claude
+   `agent_id` semantics identify the actor: absent/null means root; a present
+   value, including an empty string, means delegate. Other hosts supply no
+   verified actor and gain no root-only warning; actor-blind blocks still run.
+   Promotion to `block` needs live captures of:
+    (a) delegate `Bash`, `MultiEdit` and `NotebookEdit` payloads carrying
+    `agent_id`; (b) the root under `claude --agent`. Shell-level writes
+    (`>`, `tee`, `cp`, `sed -i`, `git apply`, `node -e`) bypass the guard by
+    design.
 5. **Caps.** Doctrine cap is 1120 bytes (was 700), with a check of at most 11
-   lines. Average order cap is 280 bytes (was 250), the value in
-   `flow/tests/run.sh`; the measured mean is 274.5. Per-block cap stays 400.
+   lines. Average order cap is 275 bytes (was 250), as checked in
+   `flow/tests/run.sh`. Per-block cap stays 400.
 6. **Bash fallback is actor-blind.** The Rust, JS and bash guards are
-   consistent for `--actor`. `detect-context.sh decide` without an actor
-   allows writes in `feature.impl`; the root-write rule is enforced only by
-   the hook path that receives `agent_id`.
+    consistent for `--actor`. `detect-context.sh decide` without an actor
+   allows writes in `feature.impl`; the root-write hook warning requires a
+   verified Claude actor, not an inferred identity on another host.
+7. **D5 eligibility.** The unified Claude return path requires normalized tool
+   `Agent` or `Task`, absent/null `agent_id`, exactly
+   `tool_response.status == "completed"`, `tool_input.run_in_background` not
+   true, and a valid non-idle cursor whose machine entry can be loaded.
+   Malformed payloads, absent/unknown status, `async_launched`, nested calls,
+   background launches, absent/invalid/idle cursors and other hosts emit no
+   return context. Only state, sanitized artifact surface and the decision
+   rule are returned; prompt and response content are not echoed. Source-only
+   JS compatibility accepts some older response shapes without explicit
+   completion status; it is not proof of installed support.
+8. **D6 embedded metadata.** Status and dispatch use the path-aware machine
+   loader through `FlowPaths`, so a cursor-only checkout can use embedded
+   metadata. The authoritative `.vibe/run/flow/state.json` cursor wins over a
+   stale legacy cursor. Unified `vibe flow status` and `vibe flow dispatch`
+   retain the standalone command contracts.
+9. **D2 embedded conduct.** Rust reads the canonical `vibe:summary` from
+   `content/blocks/flow/conduct.md` through `FlowPaths`. It emits the summary
+   once per moved dispatch edge, after the orders, excluding `quick.fix`.
+   Quiet prompts and non-dispatch edges omit it; level bytes stay unchanged.
+   A project `vibe.json` replacement of `user-prompt.edge.blocks` opts out
+   only in JS. Rust does not implement that channel override.
+
+The CLI and payload tests cover these routes and eligibility rules. No live
+Claude session verified actual context delivery or every actor payload variant.
+Keep that delivery/identity gap explicit; `accept:` clauses still carry the
+decision rule if the host does not deliver the event context.

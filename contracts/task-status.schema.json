@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Task status v1",
+  "description": "The answer of `vibe task list --json` and `vibe task status [<id>] --json`: one row per task workspace. A row that cannot be read fully still appears, with its problems listed; the exit code is 1 when any row has a problem.",
+  "x-vibe-compat": "additive-within-major; readers-ignore-unknown-fields",
+  "$defs": {
+    "status": {
+      "type": "object",
+      "required": ["v", "workspaces"],
+      "properties": {
+        "v": { "const": 1 },
+        "workspaces": { "type": "array", "items": { "$ref": "#/$defs/workspace" } }
+      }
+    },
+    "workspace": {
+      "type": "object",
+      "required": ["id", "state", "flow", "phase", "feature", "repos", "uncommitted", "age_days", "stale", "problems", "transitions"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "state": { "enum": ["ready", "incomplete"], "description": "incomplete: creation was interrupted; re-run `vibe task start`." },
+        "flow": { "type": "string", "minLength": 1, "description": "The root cursor's flow; idle when the cursor is absent, unknown when it is unreadable." },
+        "phase": { "type": "string", "minLength": 1, "description": "The root cursor's phase, with the same fallbacks." },
+        "feature": { "type": ["string", "null"] },
+        "repos": { "type": "array", "items": { "$ref": "#/$defs/repo" } },
+        "uncommitted": { "type": "integer", "minimum": 0, "description": "Uncommitted files across every repository." },
+        "age_days": { "type": ["integer", "null"], "minimum": 0, "description": "Whole days since the last ledger event; null when no age can be found." },
+        "stale": { "type": "boolean", "description": "True when age_days exceeds 14." },
+        "problems": { "type": "array", "items": { "type": "string" }, "description": "One line per unreadable or broken part; non-empty means exit code 1." },
+        "transitions": { "type": "array", "items": { "type": "string" }, "description": "The last five ledger transitions, oldest first, as \"<ts> <from> -> <to>\"." }
+      }
+    },
+    "repo": {
+      "type": "object",
+      "required": ["name", "branch", "ahead", "behind", "uncommitted"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "branch": { "type": "string", "minLength": 1 },
+        "ahead": { "type": ["integer", "null"], "minimum": 0, "description": "Commits on the branch that the base lacks; null when not comparable." },
+        "behind": { "type": ["integer", "null"], "minimum": 0, "description": "Commits on the base that the branch lacks; null when not comparable." },
+        "uncommitted": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

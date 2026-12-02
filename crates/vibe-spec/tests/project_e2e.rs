@@ -130,7 +130,7 @@ impl CodeState {
         let path = if let Some(path) = logical.strip_prefix("spec/") {
             format!("docs/spec/{path}")
         } else {
-            format!("docs/{}", logical)
+            format!("docs/{logical}")
         };
         self.files.insert(path, bytes.into());
     }

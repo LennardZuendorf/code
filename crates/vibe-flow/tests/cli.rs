@@ -402,14 +402,21 @@ mod conductor {
         let root = support::root(name);
         let skill = root.join(".agents").join("skills").join("vibe");
         fs::create_dir_all(&skill).expect("skill dir");
-        fs::copy(support::manifest().join("../../flow/SKILL.md"), skill.join("SKILL.md"))
-            .expect("copy SKILL.md");
+        fs::copy(
+            support::manifest().join("../../flow/SKILL.md"),
+            skill.join("SKILL.md"),
+        )
+        .expect("copy SKILL.md");
         root
     }
 
     fn at(root: &Path, state: &str) {
         let (flow, phase) = state.split_once('.').unwrap_or(("idle", "idle"));
-        let feature = if flow == "feature" { "\"widget\"" } else { "null" };
+        let feature = if flow == "feature" {
+            "\"widget\""
+        } else {
+            "null"
+        };
         write_cursor(
             root,
             &format!(
@@ -465,7 +472,10 @@ mod conductor {
         assert!(!stdout.contains("state: idle"), "{stdout}");
         let (code, stdout, _) = run(&root, &["dispatch"]);
         assert_eq!(code, 0);
-        assert!(stdout.starts_with("cannot dispatch: invalid cursor: "), "{stdout}");
+        assert!(
+            stdout.starts_with("cannot dispatch: invalid cursor: "),
+            "{stdout}"
+        );
     }
 
     #[test]

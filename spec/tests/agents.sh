@@ -57,15 +57,14 @@ ok agents/spec-health "names no CRITICAL level" test -z "$(grep -F 'CRITICAL' "$
 
 ok agents "no old SKILL.md-format agent dirs" test -z "$(find "$AGENTS" -mindepth 1 -type d)"
 
-hits="$(grep -rIl -e spec-interviewer -e spec-tracer "$ROOT/spec" "$ROOT/.claude" "$ROOT/plugin" "$ROOT/flow" 2>/dev/null \
+hits="$(grep -rIl -e spec-interviewer -e spec-tracer "$ROOT/spec" "$ROOT/.claude" "$ROOT/flow" 2>/dev/null \
   | grep -v '/spec/tests/agents.sh$' || true)"
-ok agents "no spec-interviewer or spec-tracer under spec/, .claude/, plugin/, flow/" test -z "$hits"
+ok agents "no spec-interviewer or spec-tracer under spec/, .claude/, flow/" test -z "$hits"
 [[ -z "$hits" ]] || echo "$hits"
 
 for n in spec-promoter spec-health; do
   ok agents ".claude/agents/$n.md is a symlink to the spec agent" \
     test "$(readlink "$ROOT/.claude/agents/$n.md")" = "../../spec/agents/$n.md"
-  ok agents "plugin/agents resolves $n.md" test -f "$ROOT/plugin/agents/$n.md"
 done
 
 ok fixture "agent-spec-health.json has agent_type spec-health" \

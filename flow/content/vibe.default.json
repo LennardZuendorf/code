@@ -39,14 +39,14 @@
       "blocks": []
     },
     "agents-md": {
-      "$comment": "Rendered into the AGENTS.md managed rules block by `node .agents/skills/vibe/engine/cli.mjs render agents-md --write`. Prose the model must DECIDE with, that no hook can enforce — plus `flow.invariants`, the ONE surface where the write rules are stated for a reader: it renders {{invariants}} straight from content/policy.json, the same data detect-context.sh decides against, so the shipped text cannot drift from the enforcer. The AGENTS.md instructions template deliberately no longer restates them.",
+      "$comment": "Rendered into the AGENTS.md managed rules block by `vibe flow render agents-md --write`. Prose the model must DECIDE with, that no hook can enforce — plus `flow.invariants`, the ONE surface where the write rules are stated for a reader: it renders {{invariants}} straight from content/policy.json, the same data detect-context.sh decides against, so the shipped text cannot drift from the enforcer. The AGENTS.md instructions template deliberately no longer restates them.",
       "render": "body",
       "budget": 80,
       "blocks": ["flow.invariants", "delegation.subagents", "delegation.workflows"],
       "write": {
         "file": "AGENTS.md",
         "block": "vibe:rules",
-        "note": "_Managed by vibe — rendered from the `agents-md` channel by `node .agents/skills/vibe/engine/cli.mjs render agents-md --write`. Edit the blocks or `vibe.json`, not this region._"
+        "note": "_Managed by vibe — rendered from the `agents-md` channel by `vibe flow render agents-md --write`. Edit the blocks or `vibe.json`, not this region._"
       }
     }
   },

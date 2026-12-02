@@ -123,26 +123,10 @@ pub fn file_exempt(text: &[u8]) -> bool {
 /// the oracle printed. JSON cannot carry a line tag or a file marker, so the
 /// path is the only handle — and it names the file exactly, never its
 /// neighbourhood.
-pub const EXEMPT_PATHS: [(&str, &str); 12] = [
+pub const EXEMPT_PATHS: [(&str, &str); 8] = [
     (
         "oracles/",
         "frozen oracles of the bash and JS originals; never rewritten",
-    ),
-    (
-        "plugins/vibe/skills/vibe/content/policy.json",
-        "generated copy of the exempted flow/content/policy.json shipped to Codex/Droid, which drop symlinks; byte-identity is proven by build-plugin.sh --check",
-    ),
-    (
-        "plugins/vibe/skills/vibe/reference/templates/AGENTS.md",
-        "generated copy of the exempted flow/reference/templates/AGENTS.md shipped to Codex/Droid; same proof as flow/",
-    ),
-    (
-        "factory-plugin/skills/vibe/content/policy.json",
-        "generated copy of the exempted flow/content/policy.json shipped to Factory Droid; same proof as flow/",
-    ),
-    (
-        "factory-plugin/skills/vibe/reference/templates/AGENTS.md",
-        "generated copy of the exempted flow/reference/templates/AGENTS.md shipped to Factory Droid; same proof as flow/",
     ),
     (
         "contracts/fixtures/",
@@ -240,15 +224,6 @@ mod tests {
         assert!(path_exempt("tests/parity/spec.json"));
         assert!(path_exempt("tests/parity/flow.json"));
         assert!(!path_exempt("tests/parity/flow.json.bak"));
-        assert!(path_exempt("plugins/vibe/skills/vibe/content/policy.json"));
-        assert!(path_exempt(
-            "factory-plugin/skills/vibe/reference/templates/AGENTS.md"
-        ));
-        assert!(!path_exempt(
-            "plugins/vibe/skills/vibe/content/policy.json.bak"
-        ));
-        assert!(!path_exempt("plugins/vibe/skills/vibe/verify.md"));
-        assert!(!path_exempt("factory-plugin/skills/anything-else"));
         assert!(!path_exempt("tests/parity/spec.json.bak"));
         assert!(!path_exempt("tests/parity/run.sh"));
     }

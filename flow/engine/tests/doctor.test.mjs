@@ -40,6 +40,7 @@ import {
   readdirSync,
   copyFileSync,
   symlinkSync,
+  realpathSync,
   rmSync,
   chmodSync,
   cpSync,
@@ -138,6 +139,16 @@ function noJqPath() {
         // mirrors normal PATH lookup precedence.
       }
     }
+  }
+  // Version managers (mise, asdf) put a `node` SHIM on PATH that only works
+  // when it can re-find its manager; symlinked into this farm it prints no
+  // version, so the bash oracle reports `node present ()`. Point `node` at the
+  // real binary running this suite instead.
+  try {
+    rmSync(path.join(shimDir, 'node'), { force: true });
+    symlinkSync(realpathSync(process.execPath), path.join(shimDir, 'node'));
+  } catch {
+    // best effort: fall back to the PATH-derived link
   }
   for (const name of exclude) {
     assert(

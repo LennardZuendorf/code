@@ -43,6 +43,7 @@
       "properties": {
         "mcp": { "type": "object", "description": "claude: server name to the canonical JSON vibe added; every other harness id: array of owned server names." },
         "hooks": { "type": "object", "description": "Harness id to the hook command vibe wrote." },
+        "plugin_actions": { "type": "object", "description": "Plugin install vibe ran through a host's own plugin CLI, keyed by the host id (a project scope appends @<repository>). Present only when one is recorded. Each value holds the strings marketplace_dir, marketplace, plugin, version, vibe_bin and scope (user, or project:<repository>), plus the boolean installed (false while only the marketplace is registered)." },
         "plugins": { "type": "object", "description": "Harness id to the plugin path vibe wrote." },
         "links": { "type": "array", "items": { "$ref": "#/$defs/owned-link" } },
         "created": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Paths vibe created, sorted." }

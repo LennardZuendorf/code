@@ -3,7 +3,7 @@
 
 This machine has the **vibe** skills installed at user scope: `spec` (the durable
 spec layer) and `vibe` (the flow that routes each phase). They are available in
-every repository. A repository opts in fully with `./install.sh <repo> --local`,
+every repository. A repository opts in fully with `vibe install --local`,
 which adds the stateful flow: the cursor, `/flow`, and the write/stop hooks.
 
 Working model, every session:

@@ -47,6 +47,13 @@ const REQUIRED_STORE = {
   state: ['owned', 'store_hash', 'targets', 'v'],
   sync: ['changes', 'dry_run', 'failed', 'notes', 'v'],
 };
+const TASK_DEFS = ['status'];
+// Required sets of task-status.schema.json. `workspace` and `repo` are nested rows, pinned without goldens of their own.
+const REQUIRED_TASK = {
+  status: ['v', 'workspaces'],
+  workspace: ['age_days', 'feature', 'flow', 'id', 'phase', 'problems', 'repos', 'stale', 'state', 'transitions', 'uncommitted'],
+  repo: ['ahead', 'behind', 'branch', 'name', 'uncommitted'],
+};
 const EXIT_CODES = { cli: ['0', '1', '2'], 'vibe-spec-query': ['3'], hook: ['0', '2'] };
 const FLOOR = { schemas: 3, validPerQuery: 2, invalidPerQuery: 2 };
 
@@ -142,6 +149,43 @@ for (const q of store ? STORE_DEFS : []) {
     if (v === undefined) continue;
     invalid += 1;
     if (validate(store, def, v).length === 0) errors.push(`vibe-store ${q}/invalid/${f}: validates, but must fail`);
+  }
+}
+
+const task = schemas['task-status.schema.json'];
+if (!task) errors.push('task-status.schema.json missing');
+for (const [name, want] of Object.entries(REQUIRED_TASK)) {
+  if (!task) break;
+  const def = task.$defs?.[name];
+  if (!def) { errors.push(`task-status: $defs.${name} missing`); continue; }
+  const got = [...(def.required ?? [])].sort();
+  if (JSON.stringify(got) !== JSON.stringify(want)) errors.push(`task-status: ${name} requires ${JSON.stringify(got)}, contract pins ${JSON.stringify(want)}`);
+}
+for (const q of task ? TASK_DEFS : []) {
+  const def = task.$defs?.[q];
+  if (!def) continue;
+  if (def.properties?.v?.const !== 1 || !def.required?.includes('v')) errors.push(`task-status: ${q} must require "v" with const 1`);
+  const base = join(dir, 'fixtures', 'task-status', q);
+  const goods = jsonFiles(join(base, 'valid'));
+  const bads = jsonFiles(join(base, 'invalid'));
+  if (goods.length < FLOOR.validPerQuery) errors.push(`task-status ${q}: ${goods.length} valid golden(s) (floor ${FLOOR.validPerQuery})`);
+  if (bads.length < FLOOR.invalidPerQuery) errors.push(`task-status ${q}: ${bads.length} invalid golden(s) (floor ${FLOOR.invalidPerQuery})`);
+  if (!goods.includes('unknown-field.json')) errors.push(`task-status ${q}: valid/unknown-field.json missing`);
+  for (const f of goods) {
+    const v = readJson(join(base, 'valid', f));
+    if (v === undefined) continue;
+    valid += 1;
+    const e = validate(task, def, v);
+    if (e.length) errors.push(`task-status ${q}/valid/${f}: ${e.join('; ')}`);
+    if (f === 'unknown-field.json' && !Object.keys(v ?? {}).some((k) => !(k in (def.properties ?? {})))) {
+      errors.push(`task-status ${q}/valid/unknown-field.json: holds no field outside the schema`);
+    }
+  }
+  for (const f of bads) {
+    const v = readJson(join(base, 'invalid', f));
+    if (v === undefined) continue;
+    invalid += 1;
+    if (validate(task, def, v).length === 0) errors.push(`task-status ${q}/invalid/${f}: validates, but must fail`);
   }
 }
 

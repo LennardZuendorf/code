@@ -1,5 +1,5 @@
 {
   "worktree": {
-    "setup": "curl -fsSL https://raw.githubusercontent.com/LennardZuendorf/vibe/main/install.sh | bash"
+    "setup": "curl -fsSL https://raw.githubusercontent.com/LennardZuendorf/vibe/main/install.sh | sh && \"$HOME/.local/bin/vibe\" install --local"
   }
 }

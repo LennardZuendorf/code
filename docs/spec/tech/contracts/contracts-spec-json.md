@@ -3,7 +3,7 @@ type: tech
 applies:
   - "contracts/spec-json.schema.json"
   - "crates/vibe-spec/**"
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 
 # Spec JSON v1
@@ -16,7 +16,7 @@ Nine queries, each `--json`, each exit 0 with a JSON object on success.
 | `root` | absolute spec root + how it was found (`source`) |
 | `lessons-for --tag <state>` | lessons tagged for the given flow state |
 | `plan --feature <f>` | that feature's plan rows |
-| `feature <f>` | that feature's product/tech/plan summary |
+| `feature status <f>` | that feature's layer, docs, task rows, source revisions and digest (replaces the positional `feature <f>`). `docs[].path` is a logical, anchor-relative path (`spec/...`, `superpowers/...`; schema def `logical-doc`), not a repo path; `plan --feature` keeps its project-relative `source.path` (schema def `doc`) |
 | `validate` | layout, strictness, examined count, error and warning counts, `checks` (`{id, level}`) and `findings` (`{check, severity, file?, message}`) |
 | `trace` | unit and citation counts, `history` (`all\|since\|none`), `uncited` units, `orphans` |
 | `check-drift` | drift findings and counts |
@@ -25,7 +25,7 @@ Nine queries, each `--json`, each exit 0 with a JSON object on success.
 
 Exit 3 = no spec tree found at any point in the discovery order — the one
 query-specific exit code (see [the exit-code contract](contracts-exit-codes.md)). Degrade path:
-if `vibe-spec` is absent from PATH, a peer checks only that
+if `vibe-spec` is absent from PATH, a consumer checks only that
 `<specroot>/features/<f>/` exists, using its own copy of the discovery
 order, and falls back to a bare path pointer instead of the summarized
 answer — never a hard failure.

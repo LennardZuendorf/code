@@ -1,0 +1,17 @@
+{
+  "hook_event_name": "post_tool_call",
+  "tool_name": "terminal",
+  "tool_input": {
+    "command": "ls"
+  },
+  "session_id": "h-1",
+  "cwd": "/work/proj",
+  "profile": "default",
+  "extra": {
+    "task_id": "t-1",
+    "tool_call_id": "c-1",
+    "result": "{\"output\": \"a.rs\"}",
+    "duration_ms": 42,
+    "kanban_task_id": ""
+  }
+}

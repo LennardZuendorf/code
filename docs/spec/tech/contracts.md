@@ -2,17 +2,18 @@
 type: hub
 applies:
   - "contracts/**"
-updated: 2026-10-19
+updated: 2026-11-29
 ---
 
-# Cross-Tool Contracts — Tech
+# Contracts — Tech
 
 [tech.md](../tech.md)
 
-Branch doc for the only coupling between the three tools: versioned files
-under `.vibe/`, tested byte-exact by `contracts/run.sh` in every tool's CI.
-A tool never imports a peer; it reads these files or execs one soft peer
-call, probed, absence-is-degrade.
+Branch doc for the versioned contracts that bind persisted formats and the
+host boundary: versioned files under `.vibe/`, tested byte-exact by
+`contracts/run.sh`. Inside the product, concerns call each other through narrow
+interfaces ([D52](../decisions/d52-one-product-four-concerns.md)); a file or a
+host on the other side is where a contract applies.
 
 ## Notes
 

@@ -5,7 +5,7 @@ applies:
   - "spec/**"
   - ".vibe/spec.json"
   - "docs/spec/**"
-updated: 2026-11-21
+updated: 2026-11-29
 ---
 
 # Spec Framework — Tech
@@ -32,4 +32,5 @@ See [Shipped today](spec/spec-shipped.md) for delivered F-row history.
 - [Hooks](spec/spec-hooks.md) — shim, wiring, validate hooks, router, tooth
 - [Setup and commands](spec/spec-setup-commands.md) — setup flags, git hook, OpenCode files, command list
 - [Shipped today](spec/spec-shipped.md) — what each delivered row added
+- [Strategy and feature tools](spec/spec-feature-tools.md) — `spec_strategy` and `spec_feature` ops, store resolution, revisions, close and change events
 - [Projects and MCP](spec/spec-projects-mcp.md) — context, repo-first/global-first storage, reconciliation and local stdio; release distribution remains separate

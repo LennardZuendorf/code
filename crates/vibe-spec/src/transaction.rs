@@ -1445,7 +1445,7 @@ fn write_tree(api: &SpecApi, locked: &Locked, files: &Files) -> Result<String, S
     }
     emit(api, locked, tree)
 }
-fn features(files: &Files) -> BTreeSet<String> {
+pub(crate) fn features(files: &Files) -> BTreeSet<String> {
     files
         .keys()
         .filter_map(|path| {

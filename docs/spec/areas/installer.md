@@ -2,11 +2,11 @@
 type: area
 code:
   - "install.sh"
-  - "flow/tests/adapters/plugin-install.sh"
-  - "flow/tests/adapters/plugin-isolation.sh"
-  - "flow/tests/adapters/global-install.sh"
-  - "flow/tests/adapters/opencode-discovery.mjs"
-updated: 2026-11-04
+  - "scripts/package-release.sh"
+  - "crates/vibe/src/cmd/install.rs"
+  - "crates/vibe/src/payload.rs"
+  - "crates/vibe/build.rs"
+updated: 2026-11-29
 ---
 
 # Installer
@@ -15,46 +15,38 @@ updated: 2026-11-04
 
 | Piece | What It Owns | Lives In |
 |---|---|---|
-| installer | One POSIX `install.sh`: subsets, platforms, dry-run, uninstall | `install.sh` |
+| bootstrapper | Installs the prebuilt `vibe` binary only | `install.sh` |
+| `vibe install`, `uninstall`, `doctor` | Wires, reverses, checks six hosts | `crates/vibe/src/cmd/` |
+| release | One tag, four tarballs, `SHA256SUMS` | [CI](../tech/rust/rust-distribution-ci.md) |
 
-## Host plugin acceptance
+## Bootstrapper
 
-Host-install tests clone the committed payload and run each host from a temporary
-home with an explicit environment allowlist. Safe CLI doubles check inherited
-config paths, credentials, failure branches, and cache corruption before live
-probes run. Live probes compare both cached skill files with the clone's canonical
-source. Claude and Codex caches pin the manifest version; Droid local caches pin
-the clone's source revision. The local marketplace source directory is named
-`vibe` so Droid registers the name used by the install command.
+`curl -fsSL …/install.sh | sh -s -- [--version V] [--bin-dir D] [--from-source]`.
+POSIX `sh`; macOS and Linux (`x86_64`, `aarch64`; Linux is musl). It fetches
+`vibe-<ver>-<triple>.tar.gz` and `SHA256SUMS`, refuses on a checksum mismatch and
+installs `vibe` into `~/.local/bin`. It never runs the binary or configures an agent.
+Re-running it upgrades the binary. `--from-source` builds with cargo.
 
-## Global installation
+## `vibe install`
 
-`install.sh --global` installs `spec`, `using-spec` and `vibe` into each selected host’s
-user skill directory: Claude `~/.claude/skills`, Codex `~/.codex/skills`,
-Droid `~/.factory/skills`, OpenCode `~/.config/opencode/skills`.
-Host config environment overrides apply. `--host` selects hosts; otherwise
-a host CLI or existing config directory enables detection. No host CLI is
-required for copying skills. `--plugin` optionally installs the Claude plugin.
-One marker-delimited block in `~/.agents/AGENTS.md` preserves surrounding
-user content; each host still reads its own instruction file.
+`vibe install [--claude --codex --droid --opencode --hermes --omp | --all]
+[--global | --local [DIR]] [--dry-run]`. No host flag selects detected hosts. A
+detected host without its CLI is skipped with a note; a flagged one is an error.
+Re-install is idempotent and refreshes payloads (the upgrade step).
 
-## Spec binary availability
+| Host | Plugin path | Hooks |
+|---|---|---|
+| Claude, Droid | `plugin marketplace add` + `plugin install`, user or project scope | plugin `hooks.json` |
+| Codex | user-scope plugin; `--local` adds a marked block in `.codex/config.toml` | plugin manifest, `/hooks` trust once |
+| OpenCode | file write: `~/.config/opencode/plugins/vibe.ts` or `<repo>/.opencode/plugins/vibe.ts` | TS shim |
+| OMP | `omp plugin` marketplace + install, user or project scope | TS shim |
+| Hermes | no plugin: marked blocks in `~/.hermes/config.yaml`; `--local` falls back to it | shell hooks |
 
-Global install reports whether `vibe-spec` is available. `--build-spec-bin`
-builds it and copies it to `~/.local/bin`; `--bin-dir` overrides that directory.
-The installer leaves shell profiles untouched and reports a missing PATH entry.
-Build failures warn and preserve the installed skills. Without the binary,
-commands such as `root`, `validate`, `promote` and `init` are unavailable;
-bundled scripts validate flat legacy roots only. Doctor reports this condition.
+Plugins come from a local marketplace under `<data>/plugins/<version>/`, rendered from
+payloads embedded in the binary (`build.rs` allowlist; no checkout needed). Hook
+commands are the absolute `vibe` path plus `hook <event> --host <id>`.
+`--local` also ensures the global store, then inits the repo: `AGENTS.md` block, flow
+cursor, `.gitignore` lines; `vibe spec init` is only a printed Note. `vibe-spec` and
+`vibe-flow` multicall links are created beside the binary.
 
-## Skill discovery
-
-Project and global installs expose `spec`, `using-spec` and `vibe` as sibling
-skill directories. Materialized host plugin packages use the same flat shape
-and omit the nested `spec/using-spec` copy. In project installs, `--only flow`
-excludes both spec skills; `--only spec` includes the router.
-
-Native acceptance isolates every CLI call, including help, in a fresh home.
-Legacy uses `debug skill --pure`; v2 retains one private localhost server and
-awaits `model.list` before `skill.list`. Both assert all three exact installed paths.
-Node doubles cover isolation, failures and cleanup even when OpenCode is absent.
+Lifecycle (records, uninstall, migration, embedded data, doctor): [installer-lifecycle.md](installer-lifecycle.md).

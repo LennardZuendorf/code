@@ -19,4 +19,6 @@ It rides only edges whose orders dispatch a delegate (`when: dispatch`), so
 idle, setup and the root-run states never see it, and not `quick.fix`, where the
 root may fix up to 3 files itself (`except`).
 
-A project `vibe.json` that replaces `user-prompt.edge.blocks` opts out of it.
+In the JS renderer, a project `vibe.json` that replaces
+`user-prompt.edge.blocks` opts out of it. The Rust prompt composer does not
+implement that channel override; it reads this canonical summary directly.

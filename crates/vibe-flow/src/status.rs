@@ -252,8 +252,10 @@ pub fn facts(paths: &FlowPaths) -> Result<Facts, String> {
         .as_str()
         .filter(|text| !text.is_empty())
         .map(str::to_string);
-    let machine = Machine::load(paths.data_dir()).ok();
-    let entry = machine.as_ref().and_then(|machine| machine.state_of(&state));
+    let machine = Machine::load_paths(paths).ok();
+    let entry = machine
+        .as_ref()
+        .and_then(|machine| machine.state_of(&state));
     let orders = orders_text(paths, &state, &cursor.feature);
     let delegates = strings(entry, "delegates");
     let writes = strings(entry, "writes");
@@ -302,7 +304,12 @@ pub fn run(paths: &FlowPaths) -> Outcome {
             };
             format!(
                 "state: {}\nfeature: {}\nnext: {next}\ndelegate: {}\ntier: {}\nartifact: {}\nevidence: {}\n",
-                facts.state, facts.feature, facts.delegate, facts.tier, facts.artifact, facts.evidence
+                facts.state,
+                facts.feature,
+                facts.delegate,
+                facts.tier,
+                facts.artifact,
+                facts.evidence
             )
         }
     };
@@ -324,8 +331,14 @@ mod tests {
 
     #[test]
     fn glob_star_stays_in_a_segment_and_double_star_crosses() {
-        assert!(glob_matches("docs/s/*-w-design.md", "docs/s/2026-w-design.md"));
-        assert!(!glob_matches("docs/s/*-w-design.md", "docs/s/x/2026-w-design.md"));
+        assert!(glob_matches(
+            "docs/s/*-w-design.md",
+            "docs/s/2026-w-design.md"
+        ));
+        assert!(!glob_matches(
+            "docs/s/*-w-design.md",
+            "docs/s/x/2026-w-design.md"
+        ));
         assert!(glob_matches(".agents/**", ".agents/flow"));
         assert!(glob_matches("src/**", "src/a/b.rs"));
         assert!(glob_matches("a/**/b", "a/b"));

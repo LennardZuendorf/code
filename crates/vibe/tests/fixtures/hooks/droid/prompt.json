@@ -1,0 +1,6 @@
+{
+  "hook_event_name": "UserPromptSubmit",
+  "session_id": "droid-1",
+  "cwd": "/work/proj",
+  "prompt": "hello"
+}
