@@ -71,8 +71,9 @@ for f in Formula/vibe-kit.rb README.vibe.md .github/workflows/verify-vibe.yml; d
 done
 F1="$T1/Formula/vibe-kit.rb"
 F1_TXT="$(cat "$F1" 2>/dev/null)"
-has "$F1_TXT" "class VibeKit < Formula" && pass "formula-class" "formula class is Vibe" || fail "formula-class" "no class"
-has "$F1_TXT" "version \"$VER\"" && pass "formula-version" "version stanza is $VER" || fail "formula-version" "version stanza wrong"
+has "$F1_TXT" "class VibeKit < Formula" && pass "formula-class" "formula class is VibeKit" || fail "formula-class" "no class"
+[[ -z "$(printf '%s\n' "$F1_TXT" | grep '^  version "')" ]] && has "$F1_TXT" "/download/v$VER/" &&
+  pass "formula-version" "version $VER comes from the URL, no redundant stanza" || fail "formula-version" "explicit version stanza or no v$VER URL"
 has "$F1_TXT" "https://github.com/$REPO" && pass "formula-homepage" "homepage points at $REPO" || fail "formula-homepage" "homepage wrong"
 [[ "$(printf '%s\n' "$F1_TXT" | grep -c 'url "')" == 4 ]] && pass "formula-urls" "four url stanzas" || fail "formula-urls" "url count != 4"
 [[ "$(printf '%s\n' "$F1_TXT" | grep -c 'sha256 "')" == 4 ]] && pass "formula-shas" "four sha256 stanzas" || fail "formula-shas" "sha256 count != 4"
@@ -274,7 +275,7 @@ run_hb "$DRC" "$TRC"
 run_hb "$DRC" "$TRC" --allow-prerelease
 [[ $RC -eq 0 ]] && pass "rc-allowed" "--allow-prerelease renders it" || fail "rc-allowed" "rc=$RC $OUT"
 FRC="$(cat "$TRC/Formula/vibe-kit.rb" 2>/dev/null)"
-has "$FRC" "version \"$RC_VER\"" && has "$FRC" "/download/v$RC_VER/" && pass "rc-formula" "the formula pins the prerelease tag and version" || fail "rc-formula" "wrong prerelease output"
+has "$FRC" "/download/v$RC_VER/" && pass "rc-formula" "the formula pins the prerelease tag" || fail "rc-formula" "wrong prerelease output"
 
 # ---- 5. unknown placeholders -----------------------------------------------------
 FR="$SCRATCH/fakeroot"
