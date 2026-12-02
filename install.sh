@@ -104,7 +104,7 @@ chmod 755 "$tmpf"; mv -f "$tmpf" "$bindir/vibe" || die "cannot install $bindir/v
 tmpf=
 printf 'installed %s\n' "$bindir/vibe"
 
-for n in vibe-spec vibe-flow; do
+for n in vibe-spec vibe-flow vibekit; do
   p=$bindir/$n
   if [ -L "$p" ]; then
     case $(readlink "$p") in vibe|"$bindir/vibe") continue ;; esac

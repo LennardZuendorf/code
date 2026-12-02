@@ -24,3 +24,4 @@ Node engine and bash scripts, the hook shim, the TUI, and distribution.
 - [Flow runtime](rust/rust-flow-runtime.md) — surface, repo-local layout, skill contracts, pending targets
 - [Machine teeth and ledger](rust/rust-flow-gates.md) — the transition check, ledger events, pending ledger and signals
 - [Distribution and CI matrix](rust/rust-distribution-ci.md) — cargo-dist targets, installer steps, CI jobs
+- [Homebrew tap](rust/rust-homebrew-tap.md) — stable formula, renderer, shared-tap file ownership
