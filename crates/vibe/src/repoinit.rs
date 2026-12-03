@@ -363,10 +363,10 @@ mod tests {
     fn the_template_carries_the_gate_rules() {
         let block = template_block().unwrap();
         for rule in [
-            "## Gate rules (binding)",
-            "at most 3 files, no unknowns, and no interface, schema or contract change",
-            "Pass `--confirm` or the literal `confirm` only after such a reply",
-            "No spec root (`vibe-spec root` exits 3): ask the user before writing",
+            "plan approved: yes|no",
+            "at most 3 files, no unknowns, no interface/schema/contract change",
+            "a literal reply from the user naming the gate",
+            "No spec root (`vibe-spec root` exits 3): ask first, never create one",
         ] {
             assert!(
                 block.contains(rule),
@@ -393,10 +393,10 @@ mod tests {
             "../../../flow/reference/templates/agents-global.md"
         ));
         for rule in [
-            "the current state (as the rules block names it)",
-            "at most 3 files, no unknowns, and no interface,",
+            "plan approved: yes|no",
+            "at most 3 files, no unknowns, no interface/schema/contract change",
             "Pass `--confirm` or the literal `confirm` only after such a reply",
-            "run `vibe flow policy decide <path>` before each write",
+            "vibe flow policy decide <path>",
             "No spec root (`vibe-spec root` exits 3): ask the user before writing",
         ] {
             assert!(

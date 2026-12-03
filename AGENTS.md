@@ -161,20 +161,10 @@ Read the specs before writing code. A flow-only install has no spec tree.
 3. Read `{flow, phase, feature}` from `.vibe/run/flow/state.json` when present, otherwise `.agents/skills/vibe/state.json`. Only absence means `idle`; report a present invalid cursor. Resume the linked `vibe` skill.
 ## Working model
 `design → plan →[gate] impl → verify →[gate] compound`
-Most transitions auto-advance. Two edges are **human gates**: plan → impl and verify → ship. Other edges need no pause.
-`/flow <flow.phase> [feature] [confirm]` carries the feature; literal `confirm`
-crosses a gated edge. Never hand-edit `state.json`. The underlying command is
-`vibe flow state set <flow.phase> [feature]`.
-`vibe flow state set` refuses a gated edge without `--confirm`. No hook checks that the approval was real.
-## Gate rules (binding)
-- Before the first write of a task, state one line: the current state (as the rules block below names it), the spec or plan reference (or `none`), and gate status (`plan approved: yes|no`).
-- No write to source, tests or specs without an approved plan, unless the change is within the small-change boundary: at most 3 files, no unknowns, and no interface, schema or contract change.
-- Past that boundary, stop: announce the escalation and ask for the plan approval first. It is not your call to continue.
-- Approval is a literal reply from the user in this conversation that names the gate, for example `approve plan` or `approve ship`. Silence, approval of another gate, and your own judgement are not approval.
-- Pass `--confirm` or the literal `confirm` only after such a reply. Never pass it otherwise.
-- With a cursor present, run `vibe flow policy decide <path>` before each write.
-- No spec root (`vibe-spec root` exits 3): ask the user before writing. Do not create a spec on your own.
-- Done: show the real output of the checks that cover the change. In a repo with a spec root, include `vibe-spec validate` output. No output, no claim.
+Most transitions auto-advance. Two edges are **human gates**: get explicit approval before crossing: plan → impl, and verify → ship. Other edges need no pause.
+`/flow <flow.phase> [feature] [confirm]` carries the feature; literal `confirm` crosses a gated edge. Never hand-edit `state.json`. The underlying command is `vibe flow state set <flow.phase> [feature]`.
+`vibe flow state set` refuses a gated edge without `--confirm`, and no hook checks the approval was real; honor the two approvals yourself — a literal reply from the user naming the gate (`approve plan`). Silence, another gate, or your own judgement is not approval.
+Before the first write, state the state, the spec or plan reference (or `none`), and `plan approved: yes|no`, then run `vibe flow policy decide <path>`. No write to source, tests or specs without an approved plan, unless the change is at most 3 files, no unknowns, no interface/schema/contract change — past that, stop and ask. No spec root (`vibe-spec root` exits 3): ask first, never create one. Done means the real output of the checks that cover the change, `vibe-spec validate` included where a root exists; no output, no claim.
 ## Precedence and policy
 The cursor owns sequencing and artifact destinations; delegated skills own method. Follow current-state orders from the linked `vibe` skill, resolved by `vibe flow orders`,
 over delegated prose or artifact paths. Scope edits stay in the current state's

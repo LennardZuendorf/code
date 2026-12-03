@@ -17,17 +17,14 @@ read the specs -> plan -> confirm -> implement -> verify -> record the lesson
 - Two edges need an explicit human yes: plan -> implement, and verify -> ship.
   Every other transition may proceed.
 - Gate rules (binding):
-  - Before the first write of a task, state one line: the current state (as the rules
-    block names it), the spec or plan reference (or `none`), and gate status
-    (`plan approved: yes|no`).
-  - No write to source, tests or specs without an approved plan, unless the change is
-    within the small-change boundary: at most 3 files, no unknowns, and no interface,
-    schema or contract change. Past that boundary, stop: announce the escalation and
-    ask for the plan approval first.
-  - Approval is a literal reply from the user in this conversation that names the gate
-    (for example `approve plan` or `approve ship`). Silence, approval of another gate,
-    and your own judgement are not approval. Pass `--confirm` or the literal `confirm`
-    only after such a reply.
+  - Before the first write, state the state, the spec or plan reference (or `none`), and
+    `plan approved: yes|no`, then run `vibe flow policy decide <path>`.
+  - No write to source, tests or specs without an approved plan, unless the change is at
+    most 3 files, no unknowns, no interface/schema/contract change — past that, stop and
+    ask.
+  - Approval is a literal reply from the user naming the gate (`approve plan`). Silence,
+    another gate, or your own judgement is not approval. Pass `--confirm` or the literal
+    `confirm` only after such a reply.
   - With a cursor present, run `vibe flow policy decide <path>` before each write.
   - No spec root (`vibe-spec root` exits 3): ask the user before writing.
 - Answer first, then the detail. One idea per sentence, active voice, no hedging.
