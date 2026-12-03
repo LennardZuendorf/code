@@ -12,6 +12,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 HB="$ROOT/scripts/release/homebrew.sh"
 TPL="$ROOT/packaging/homebrew"
+RUN_BASH="${BASH:-$(command -v bash)}"
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/vibe-homebrew-test.XXXXXX")"
 SCRATCH="$(cd "$SCRATCH" && pwd -P)"
 trap 'rm -rf "$SCRATCH"' EXIT
@@ -112,7 +113,74 @@ V1_TXT="$(cat "$T1/.github/workflows/verify-vibe.yml" 2>/dev/null)"
 has "$V1_TXT" "ruby -c Formula/vibe-kit.rb" && pass "verify-ruby" "verify workflow runs ruby -c" || fail "verify-ruby" "no ruby -c"
 has "$V1_TXT" "brew audit --strict --online" && pass "verify-audit" "verify workflow audits online" || fail "verify-audit" "no audit"
 has "$V1_TXT" "$TAP" && pass "verify-tap" "verify workflow names the tap" || fail "verify-tap" "tap name missing"
-has "$V1_TXT" "skipping brew audit" && pass "verify-network-guard" "audit skips when github.com is unreachable" || fail "verify-network-guard" "no network guard"
+# ---- 1b. the tap check must be able to fail (vibe#168) ---------------------------
+# `style and audit` is the tap's only signal. A step that exits 0 because brew is
+# missing or the release host is unreachable is a SUCCESS check-run that inspected
+# nothing — an instrument that cannot fail. Assert the escape hatches are gone and,
+# stronger, that the extracted step bodies actually go red in both situations.
+step_body() { # <workflow> <step name>: print the run: | body at its original indent
+  awk -v want="$2" '
+    $0 == "      - name: " want { instep = 1; next }
+    instep && $0 == "        run: |" { inrun = 1; next }
+    instep && /^      - / { instep = 0 }
+    inrun {
+      if ($0 == "") { print ""; next }
+      if ($0 ~ /^          /) { print substr($0, 11); next }
+      exit
+    }
+  ' "$1"
+}
+
+if printf '%s\n' "$V1_TXT" | grep -nE '^[[:space:]]*exit 0[[:space:]]*$' >/dev/null; then
+  fail "verify-no-escape" "rendered workflow still exits 0 on a skipped check: $(printf '%s\n' "$V1_TXT" | grep -nE 'exit 0' | tr '\n' ' ')"
+else
+  pass "verify-no-escape" "no 'exit 0' escape hatch remains in the rendered workflow"
+fi
+
+W1="$T1/.github/workflows/verify-vibe.yml"
+STYLE_BODY="$(step_body "$W1" "Tap style")"
+AUDIT_BODY="$(step_body "$W1" "Audit stable metadata (online)")"
+[[ -n "$STYLE_BODY" ]] && pass "verify-extract-style" "extracted the style step body" || fail "verify-extract-style" "could not extract the Tap style body"
+[[ -n "$AUDIT_BODY" ]] && pass "verify-extract-audit" "extracted the audit step body" || fail "verify-extract-audit" "could not extract the audit body"
+
+# A runner with no brew must be red, not green. The step body is run as-is with a
+# PATH that cannot see brew; 127 is bash's 'command not found', so this cannot pass
+# for an unrelated reason like an unset variable.
+NOBREW="$SCRATCH/no-brew-bin"
+mkdir -p "$NOBREW"
+env -i PATH="$NOBREW" HOME="$SCRATCH" GITHUB_WORKSPACE="$SCRATCH" \
+  "$RUN_BASH" -c "$STYLE_BODY" >"$SCRATCH/nobrew.out" 2>&1
+RC=$?
+[[ $RC -eq 127 ]] && pass "verify-style-red-without-brew" "style step exits 127 (brew: command not found), not 0" || fail "verify-style-red-without-brew" "rc=$RC with brew absent: $(tr '\n' ' ' <"$SCRATCH/nobrew.out")"
+
+# The network leg: a fake brew/curl/sleep on PATH. curl always fails, so the retry
+# loop must run out and exit non-zero; sleep is stubbed so the backoff costs nothing.
+FKB="$SCRATCH/fake-bin"
+mkdir -p "$FKB"
+printf '#!/bin/sh\nexit 0\n' >"$FKB/brew"
+printf '#!/bin/sh\nexit 0\n' >"$FKB/sleep"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s"\nexit 22\n' "$SCRATCH/curl.log" >"$FKB/curl"
+chmod +x "$FKB/brew" "$FKB/sleep" "$FKB/curl"
+: >"$SCRATCH/curl.log"
+env -i PATH="$FKB:/usr/bin:/bin" HOME="$SCRATCH" TMPDIR="$SCRATCH" \
+  "$RUN_BASH" -c "$AUDIT_BODY" >"$SCRATCH/nonet.out" 2>&1
+RC=$?
+[[ $RC -ne 0 ]] && pass "verify-audit-red-without-network" "audit step exits $RC when the release host is unreachable" || fail "verify-audit-red-without-network" "audit step exited 0 with no network"
+has "$(cat "$SCRATCH/nonet.out")" "nothing was audited" && pass "verify-audit-says-nothing-ran" "failure names that nothing was audited" || fail "verify-audit-says-nothing-ran" "no diagnostic: $(tr '\n' ' ' <"$SCRATCH/nonet.out")"
+[[ "$(wc -l <"$SCRATCH/curl.log" | tr -d ' ')" == "3" ]] && pass "verify-audit-retries-3" "probe is attempted three times before failing" || fail "verify-audit-retries-3" "curl ran $(wc -l <"$SCRATCH/curl.log" | tr -d ' ') times"
+
+# Happy path: reachable host and a healthy brew must be green, and the audit must
+# actually be invoked — otherwise the red above could come from a step that never
+# reaches brew at all.
+printf '#!/bin/sh\nexit 0\n' >"$FKB/curl"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s"\nexit 0\n' "$SCRATCH/brew.log" >"$FKB/brew"
+chmod +x "$FKB/curl" "$FKB/brew"
+: >"$SCRATCH/brew.log"
+env -i PATH="$FKB:/usr/bin:/bin" HOME="$SCRATCH" TMPDIR="$SCRATCH" \
+  "$RUN_BASH" -c "$AUDIT_BODY" >"$SCRATCH/happy.out" 2>&1
+RC=$?
+[[ $RC -eq 0 ]] && pass "verify-audit-green-when-reachable" "audit step exits 0 with a reachable host and healthy brew" || fail "verify-audit-green-when-reachable" "rc=$RC: $(tr '\n' ' ' <"$SCRATCH/happy.out")"
+has "$(cat "$SCRATCH/brew.log")" "audit --strict --online" && pass "verify-audit-invoked" "brew audit --strict --online is actually run" || fail "verify-audit-invoked" "brew audit never ran: $(tr '\n' ' ' <"$SCRATCH/brew.log")"
 
 # Re-running is idempotent: same bytes, still exit 0.
 before="$(digest "$F1")"
