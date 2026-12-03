@@ -36,7 +36,9 @@ pub const PATH_POINTER: &str = "spec: docs/spec/ — read lessons.md and plan.md
 /// discovery: `docs/spec/`, `.spec/` or a config `root` wins, and an unrecorded absence is // literal
 /// still spec-less (the engine already runs without a spec).
 pub(crate) fn spec_less(root: &Path) -> bool {
-    if root.join("docs").join("spec").is_dir() || root.join(".spec").is_dir() { // literal
+    // A root found by discovery always wins over the recorded marker.
+    let legacy = root.join(".spec"); // literal
+    if root.join("docs").join("spec").is_dir() || legacy.is_dir() {
         return false;
     }
     std::fs::read_to_string(root.join(".vibe").join("spec.json"))
