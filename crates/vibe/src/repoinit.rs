@@ -364,7 +364,7 @@ mod tests {
         let block = template_block().unwrap();
         for rule in [
             "## Gate rules (binding)",
-            "Quick limits: at most 3 files, with no unknowns",
+            "at most 3 files, no unknowns, and no interface, schema or contract change",
             "Pass `--confirm` or the literal `confirm` only after such a reply",
             "No spec root (`vibe-spec root` exits 3): ask the user before writing",
         ] {
@@ -393,8 +393,8 @@ mod tests {
             "../../../flow/reference/templates/agents-global.md"
         ));
         for rule in [
-            "task class (Big, Medium or Quick), spec or plan reference (or `none`)",
-            "at most 3 files, with no unknowns",
+            "the current state (as the rules block names it)",
+            "at most 3 files, no unknowns, and no interface,",
             "Pass `--confirm` or the literal `confirm` only after such a reply",
             "run `vibe flow policy decide <path>` before each write",
             "No spec root (`vibe-spec root` exits 3): ask the user before writing",

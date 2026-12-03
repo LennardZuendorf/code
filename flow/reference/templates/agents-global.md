@@ -17,12 +17,13 @@ read the specs -> plan -> confirm -> implement -> verify -> record the lesson
 - Two edges need an explicit human yes: plan -> implement, and verify -> ship.
   Every other transition may proceed.
 - Gate rules (binding):
-  - Before the first write of a task, state one line: task class (Big, Medium or
-    Quick), spec or plan reference (or `none`), and gate status (`plan approved: yes|no`).
-  - No write to source, tests or specs without an approved plan. The only exception
-    is a Quick task within its limits: at most 3 files, with no unknowns, and no
-    interface, schema or contract change. Exceeding a limit stops the work; reclassify
-    as Medium and write a plan.
+  - Before the first write of a task, state one line: the current state (as the rules
+    block names it), the spec or plan reference (or `none`), and gate status
+    (`plan approved: yes|no`).
+  - No write to source, tests or specs without an approved plan, unless the change is
+    within the small-change boundary: at most 3 files, no unknowns, and no interface,
+    schema or contract change. Past that boundary, stop: announce the escalation and
+    ask for the plan approval first.
   - Approval is a literal reply from the user in this conversation that names the gate
     (for example `approve plan` or `approve ship`). Silence, approval of another gate,
     and your own judgement are not approval. Pass `--confirm` or the literal `confirm`
