@@ -1,4 +1,4 @@
 orders:
-skill=vibe · delegate spec (sonnet, root specs only) · write docs/spec/{product,tech,design,plan}.md · accept: vibe-spec validate passes · durable lesson? append tagged lessons.md + regen rules · done → vibe-flow state set idle | iterate: strategy.brainstorm
+skill=vibe · needs spec root · delegate spec (sonnet, root specs only) · write docs/spec/{product,tech,design,plan}.md · accept: vibe-spec validate passes · durable lesson? append tagged lessons.md + regen rules · done → vibe-flow state set idle | iterate: strategy.brainstorm
 model: sonnet
 write surface: docs/spec/product.md, docs/spec/tech.md, docs/spec/design.md, docs/spec/plan.md, docs/spec/lessons.md

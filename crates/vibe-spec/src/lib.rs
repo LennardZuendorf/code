@@ -45,6 +45,9 @@ pub mod refresh;
 mod registry;
 mod report;
 mod root;
+pub use root::{
+    Miss as RootMiss, SPEC_LESS, SPEC_MODE_KEY, discover as discover_root, is_spec_less,
+};
 mod scan_merges;
 mod setup;
 mod storage;

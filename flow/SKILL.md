@@ -33,19 +33,19 @@ Delegate each state procedure. If the delegate is unavailable, announce the degr
 
 ## setup
 
-Audit repo files, harness data, the managed instructions block, and adapters; report missing and present items and preflight plugins. Apply only requested setup, use spec for the baseline root, merge without clobbering, and regenerate active rules.
+Audit repo files, harness data, the managed instructions block, and adapters; report missing and present items and preflight plugins. Apply only requested setup, merge without clobbering, and regenerate active rules. Create a spec root only when the user asked. Otherwise record spec-less mode in `.vibe/spec.json` (`"specMode": "spec-less"`) and continue; never create a spec root unasked.
 
 ## strategy
 
-Read `lessons.md` first and use brainstorming to shape direction. In `strategy.spec`, update root `docs/spec/{product,tech,design,plan}.md`, validate, and record a durable lesson when one surfaced.
+This track needs a spec root (`vibe-spec root`); in a spec-less repo it is unavailable until `vibe spec init`. Read `lessons.md` first and use brainstorming to shape direction. In `strategy.spec`, update root `docs/spec/{product,tech,design,plan}.md`, validate, and record a durable lesson when one surfaced.
 
 ## feature
 
-For a named feature, read lessons and root product/tech, then create the design through `superpowers:brainstorming`; use `code-explorer` for trace and `code-architect` for needed sketches. Create the plan through `superpowers:writing-plans`. Plans link with `Spec:` to the design and define verification for each task. Executors are `superpowers:executing-plans` or `superpowers:subagent-driven-development`; implement with TDD and use `superpowers:receiving-code-review` on review re-entry. Verify each plan task, use `superpowers:systematic-debugging` for failed checks, record evidence, and route findings to implementation or planning. On completion, promote durable facts with `vibe-spec promote <feature> --done`, regenerate active rules, and finish the branch last.
+Needs a spec root for its reads. For a named feature, read lessons and root product/tech, then create the design through `superpowers:brainstorming`; use `code-explorer` for trace and `code-architect` for needed sketches. Create the plan through `superpowers:writing-plans`. Plans link with `Spec:` to the design and define verification for each task. Executors are `superpowers:executing-plans` or `superpowers:subagent-driven-development`; implement with TDD and use `superpowers:receiving-code-review` on review re-entry. Verify each plan task, use `superpowers:systematic-debugging` for failed checks, record evidence, and route findings to implementation or planning. On completion, promote durable facts with `vibe-spec promote <feature> --done`, regenerate active rules, and finish the branch last.
 
 ## quick
 
-Read lessons and classify the request. For defects, use systematic debugging to diagnose before the fix; otherwise scope the bounded change and its verification. Keep quick work to three files with no unknowns. If scope grows, announce and confirm escalation to `feature.design`. Apply TDD with one reproducing test for bug-shaped changes; on review re-entry, use `receiving-code-review`. Verify and review the change, record evidence, and add a tagged durable lesson only when one surfaced.
+Quick works without a spec root. Read `lessons.md` when a spec root exists. Classify the request: for defects, use systematic debugging to diagnose before the fix; otherwise scope the bounded change and its verification. Keep quick work to three files with no unknowns. If scope grows, announce and confirm escalation to `feature.design` (only with a spec root; otherwise offer `vibe spec init`). Apply TDD with one reproducing test for bug-shaped changes; on review re-entry, use `receiving-code-review`. Verify and review the change, record evidence in `.vibe/run/flow/evidence/quick.md`, and add a tagged durable lesson only when one surfaced. Without a spec root, keep that lesson in the receipt: evidence and lessons stay repo-local and nothing under `docs/spec/` is created. `vibe spec init` ends spec-less mode.
 
 ## verify
 
@@ -68,23 +68,23 @@ You conduct this flow; delegates build. Each state: dispatch its delegate with t
 <!-- /vibe:doctrine -->
 
 <!-- vibe:orders:setup.detect -->
-skill=vibe · read-only repo+harness audit (.agents/flow machine+policy+skill, AGENTS.md block, adapters) · report missing/present · preflight plugins · write nothing · accept: report lists missing and present items · done → vibe-flow state set setup.apply
+skill=vibe · read-only repo+harness audit (.agents/flow machine+policy+skill, AGENTS.md block, adapters) · report missing/present · report spec root or spec-less · preflight plugins · write nothing · accept: report lists missing and present items · done → vibe-flow state set setup.apply
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:setup.apply -->
-skill=vibe · apply requested setup: merge instructions, .agents/flow data, baseline spec root, opt-in adapter symlinks · never clobber (diff+ask) · regen active rules · accept: requested items present, no clobbered file · done → vibe-flow state set idle
+skill=vibe · apply requested setup: merge instructions, .agents/flow data, opt-in adapter symlinks · spec root only when the user asked, else record spec-less in .vibe/spec.json · never clobber (diff+ask) · regen active rules · accept: requested items present, no clobbered file · done → vibe-flow state set idle
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:strategy.brainstorm -->
-skill=vibe · delegate superpowers:brainstorming (sonnet) · read spec-root lessons.md first · scratch only, no writes · accept: direction stated in scratch · done → vibe-flow state set strategy.spec
+skill=vibe · needs spec root (`vibe spec init` first; else stop and offer quick) · delegate superpowers:brainstorming (sonnet) · read spec-root lessons.md first · scratch only, no writes · accept: direction stated in scratch · done → vibe-flow state set strategy.spec
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:strategy.spec -->
-skill=vibe · delegate spec (sonnet, root specs only) · write docs/spec/{product,tech,design,plan}.md · accept: vibe-spec validate passes · durable lesson? append tagged lessons.md + regen rules · done → vibe-flow state set idle | iterate: strategy.brainstorm
+skill=vibe · needs spec root · delegate spec (sonnet, root specs only) · write docs/spec/{product,tech,design,plan}.md · accept: vibe-spec validate passes · durable lesson? append tagged lessons.md + regen rules · done → vibe-flow state set idle | iterate: strategy.brainstorm
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:feature.design -->
-skill=vibe · delegate superpowers:brainstorming (opus, topic=<feature>) · read lessons.md + root product/tech · write docs/superpowers/specs/*-<feature>-design.md only · accept: that design doc exists · done → vibe-flow state set feature.plan
+skill=vibe · needs spec root · delegate superpowers:brainstorming (opus, topic=<feature>) · read lessons.md + root product/tech · write docs/superpowers/specs/*-<feature>-design.md only · accept: that design doc exists · done → vibe-flow state set feature.plan
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:feature.plan -->
@@ -104,13 +104,13 @@ skill=vibe · append tagged docs/spec/lessons.md · vibe-spec promote <feature> 
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:quick.triage -->
-skill=vibe · read lessons.md · defect → superpowers:systematic-debugging (opus, diagnose only) | other → self-scope · ≤3 files, no unknowns → fast path; escalate to feature.design: announce + ask first · accept: scope and check named · done → vibe-flow state set quick.fix
+skill=vibe · read lessons.md when a root exists · defect → superpowers:systematic-debugging (opus, diagnose only) | other → self-scope · ≤3 files, no unknowns → fast path; escalate to feature.design only with a spec root, else offer `vibe spec init`: announce + ask first · accept: scope and check named · done → vibe-flow state set quick.fix
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:quick.fix -->
-skill=vibe · delegate superpowers:test-driven-development (sonnet; bug: reproducing test first) · write src/** (+ optional docs/spec/quick/<slug>.md) · no root spec writes · accept: tests pass in <=3 files · review re-entry: superpowers:receiving-code-review · done → vibe-flow state set quick.verify
+skill=vibe · delegate superpowers:test-driven-development (sonnet; bug: reproducing test first) · write src/** (+ docs/spec/quick/<slug>.md only with a spec root) · no root spec writes · accept: tests pass in <=3 files · review re-entry: superpowers:receiving-code-review · done → vibe-flow state set quick.verify
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:quick.verify -->
-skill=vibe · delegate superpowers:verification-before-completion + code-reviewer (opus) · evidence → .vibe/run/flow/evidence/quick.md (frontmatter verdict) · accept: receipt verdict is set · durable lesson? append tagged lessons.md + regen rules · findings → vibe-flow state set quick.fix | else → vibe-flow state set idle
+skill=vibe · delegate superpowers:verification-before-completion + code-reviewer (opus) · evidence → .vibe/run/flow/evidence/quick.md (frontmatter verdict) · accept: receipt verdict is set · durable lesson? with a root append tagged lessons.md + regen rules; spec-less → record it in the receipt · findings → vibe-flow state set quick.fix | else → vibe-flow state set idle
 <!-- /vibe:orders -->

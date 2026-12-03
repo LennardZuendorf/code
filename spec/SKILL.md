@@ -44,7 +44,7 @@ work. Routing is not optional. A reply to the user is not routing.
 1. Invoke this skill before you act on any change to behaviour, structure, or docs.
 2. Run `vibe-spec lessons-for <area tags>` for the area you touch, and read that
    area's hub. Read the whole `<root>/lessons.md` only at strategy and wrap-up.
-   No spec root (`vibe-spec root` exits 3) → run `/spec setup` first.
+   No spec root (`vibe-spec root` exits 3) → do not create one unasked.
 3. Route the work by the table below. Announce the route in one line.
 4. Write only where the route says. Nowhere else.
 5. Finish: bump `updated:` on every spec you edited, then run `vibe-spec validate`.

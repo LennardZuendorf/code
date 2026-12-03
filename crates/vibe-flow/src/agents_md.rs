@@ -42,7 +42,15 @@ pub enum Mode {
 pub fn body(paths: &FlowPaths) -> String {
     let loaded = load_policy_paths(paths);
     let invariants = render_invariants(&loaded.policy);
-    let mut text = String::from(
+    let mut text = String::new();
+    if crate::orders::spec_less(paths.root()) {
+        text.push_str(
+            "## Spec mode\n\n\
+             This repository is spec-less (`\"specMode\": \"spec-less\"`). The setup and quick\n\
+             flows work here; strategy and feature need a spec root (`vibe spec init`).\n\n",
+        );
+    }
+    text.push_str(
         "## Write invariants\n\n\
          Every write this harness restricts is one rule in `content/policy.json`. The\n\
          list below is RENDERED from that file — the same data\n\
@@ -223,6 +231,7 @@ mod tests {
 
     fn install(name: &str) -> (PathBuf, FlowPaths) {
         let root = scratch(name);
+        fs::create_dir_all(root.join("docs/spec")).expect("spec root");
         let content = root.join(".agents").join("flow").join("content");
         fs::create_dir_all(&content).expect("content");
         fs::copy(

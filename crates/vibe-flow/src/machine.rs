@@ -103,6 +103,12 @@ impl Machine {
         self.state_of(key).and_then(|state| state.get("inject"))
     }
 
+    /// The state's inline inject for a spec-less repository, when the machine ships one.
+    pub fn inject_spec_less(&self, key: &str) -> Option<&Value> {
+        self.state_of(key)
+            .and_then(|state| state.get("injectSpecLess"))
+    }
+
     /// Whether `from > to` is a gated edge.
     pub fn gate(&self, from: &str, to: &str) -> bool {
         self.gate_text(from, to).is_some()

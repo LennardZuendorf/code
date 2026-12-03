@@ -13,6 +13,65 @@ use support::{
 
 const IDLE_CURSOR: &str = "{\n  \"flow\": \"idle\",\n  \"phase\": \"idle\",\n  \"feature\": null,\n  \"updated\": null,\n  \"state\": \"idle\"\n}\n";
 
+// --- spec-less mode ---------------------------------------------------------------------
+
+const IDLE_FULL: &str = "state=idle · no active flow · pick a flow → vibe-flow state set {setup.detect | strategy.brainstorm | feature.design | quick.triage}\n";
+const IDLE_SPEC_LESS: &str = "state=idle · no active flow · spec-less (no spec root) · pick a flow → vibe-flow state set {setup.detect | quick.triage} · strategy/feature need: vibe spec init\n";
+
+fn record_spec_less(root: &Path) {
+    fs::create_dir_all(root.join(".vibe")).expect("config dir");
+    fs::write(
+        root.join(".vibe/spec.json"),
+        "{\"specMode\": \"spec-less\"}\n",
+    )
+    .expect("config");
+}
+
+#[test]
+fn idle_orders_offer_only_reachable_flows_when_spec_less() {
+    let root = support::root("idle-spec-less");
+    record_spec_less(&root);
+    let (code, stdout, stderr) = run(&root, &["orders"]);
+    assert_eq!(code, 0);
+    assert_eq!(stdout, IDLE_SPEC_LESS);
+    assert!(!stdout.contains("strategy."), "{stdout}");
+    assert!(!stdout.contains("feature."), "{stdout}");
+    assert!(stderr.is_empty(), "{stderr}");
+}
+
+#[test]
+fn a_spec_root_keeps_the_full_idle_routing() {
+    let root = support::root("idle-spec-root");
+    record_spec_less(&root);
+    fs::create_dir_all(root.join("docs/spec")).expect("spec root");
+    let (code, stdout, _) = run(&root, &["orders"]);
+    assert_eq!(code, 0);
+    assert_eq!(stdout, IDLE_FULL);
+}
+
+#[test]
+fn an_unrecorded_absence_is_also_spec_less() {
+    let root = support::root("idle-unrecorded");
+    let (code, stdout, _) = run(&root, &["orders"]);
+    assert_eq!(code, 0);
+    assert_eq!(stdout, IDLE_SPEC_LESS);
+}
+
+#[test]
+fn the_rendered_block_names_spec_less_when_no_root() {
+    let root = support::root("render-spec-less");
+    record_spec_less(&root);
+    let (code, stdout, _) = run(&root, &["render", "agents-md"]);
+    assert_eq!(code, 0);
+    assert!(stdout.contains("## Spec mode"), "{stdout}");
+    assert!(stdout.contains("setup and quick"), "{stdout}");
+    assert!(stdout.contains("vibe spec init"), "{stdout}");
+    fs::create_dir_all(root.join("docs/spec")).expect("spec root");
+    let (code, plain, _) = run(&root, &["render", "agents-md"]);
+    assert_eq!(code, 0);
+    assert!(!plain.contains("## Spec mode"), "{plain}");
+}
+
 #[test]
 fn state_get_prints_the_idle_cursor() {
     let root = support::root("get-idle");

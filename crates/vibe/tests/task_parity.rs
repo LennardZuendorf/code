@@ -158,12 +158,18 @@ fn bootstrap_matches_install_sh_on_shared_files() {
     let legacy_agents = fs::read_to_string(legacy.join("AGENTS.md")).unwrap();
     let task_agents = fs::read_to_string(ws.join("AGENTS.md")).unwrap();
 
-    // Item 1: the flow block body, `vibe:flow` in both files.
+    // Item 1: the flow block body, `vibe:flow` in both files. A task workspace is spec-rooted
+    // (`.vibe/spec.json` names `spec`), while the repo-local twin has no root, so the
+    // repo-state `## Spec mode` preamble may differ; the policy half below it must not.
     let body = |text: &str, who: &str| {
         markers::find(text, Style::Html, "flow")
             .unwrap()
             .unwrap_or_else(|| panic!("{who} AGENTS.md has no vibe:flow block"))
             .body
+    };
+    let policy = |text: &str| match text.split_once("## Write invariants") {
+        Some((_, rest)) => format!("## Write invariants{rest}"),
+        None => text.to_string(),
     };
     let task_body = body(&task_agents, "task workspace");
     let legacy_body = body(&legacy_agents, "repo-local install");
@@ -176,8 +182,8 @@ fn bootstrap_matches_install_sh_on_shared_files() {
         );
     }
     assert_eq!(
-        legacy_body.trim_end(),
-        task_body.trim_end(),
+        policy(&legacy_body).trim_end(),
+        policy(&task_body).trim_end(),
         "flow block body diverged between the repo-local install and the task bootstrap"
     );
 

@@ -38,6 +38,18 @@ impl Source {
     }
 }
 
+/// The `.vibe/spec.json` key that records a deliberately spec-less repository.
+pub const SPEC_MODE_KEY: &str = "specMode";
+/// The [`SPEC_MODE_KEY`] value for a repository that runs setup and quick only.
+pub const SPEC_LESS: &str = "spec-less";
+
+/// True when discovery finds no spec root. Setup records the mode, but routing and doctor
+/// follow discovery: a `docs/spec/`, `.spec/`, config `root` or `$VIBE_SPEC_ROOT` always wins.
+pub fn is_spec_less(project: &Path) -> bool {
+    let env = std::env::var_os("VIBE_SPEC_ROOT");
+    discover(project, None, env.as_deref()).is_err()
+}
+
 /// A found spec root.
 #[derive(Debug)]
 pub struct Root {

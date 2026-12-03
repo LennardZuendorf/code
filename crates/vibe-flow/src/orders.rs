@@ -32,6 +32,25 @@ pub const GENERIC_FALLBACK: &str = "state=unknown · read .agents/skills/vibe/st
 /// The degrade line when no spec peer answers: a path pointer and nothing else.
 pub const PATH_POINTER: &str = "spec: docs/spec/ — read lessons.md and plan.md there; vibe-spec is unavailable, so no tagged lessons.";
 
+/// True when `root` has no spec root. Setup records the marker, but routing follows
+/// discovery: `docs/spec/`, `.spec/` or a config `root` wins, and an unrecorded absence is
+/// still spec-less (the engine already runs without a spec).
+pub(crate) fn spec_less(root: &Path) -> bool {
+    if root.join("docs").join("spec").is_dir() || root.join(".spec").is_dir() {
+        return false;
+    }
+    std::fs::read_to_string(root.join(".vibe").join("spec.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|value| {
+            value
+                .get("root")
+                .and_then(Value::as_str)
+                .map(|rel| root.join(rel).is_dir())
+        })
+        != Some(true)
+}
+
 fn line(text: &str) -> String {
     format!("{text}\n")
 }
@@ -47,6 +66,12 @@ pub fn run(paths: &FlowPaths, arg: Option<&str>) -> Outcome {
 pub fn orders_text(paths: &FlowPaths, state: &str, feature: &Value) -> String {
     let machine = Machine::load_paths(paths).ok();
     if let Some(machine) = &machine {
+        if state == "idle"
+            && spec_less(paths.root())
+            && let Some(inline) = machine.inject_spec_less("idle").and_then(Value::as_str)
+        {
+            return interpolate(strip_trailing_newlines(inline), feature);
+        }
         let skill = machine
             .skill(state)
             .and_then(Value::as_str)
@@ -255,6 +280,7 @@ mod tests {
     /// A project whose data home is the legacy skill dir (the oracle layout).
     fn installed(name: &str) -> (PathBuf, FlowPaths) {
         let root = scratch(name);
+        fs::create_dir_all(root.join("docs/spec")).expect("spec root");
         copy(
             "flow/state-machine.json",
             &root.join(".agents/skills/vibe/state-machine.json"),
