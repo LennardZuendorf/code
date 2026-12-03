@@ -10,8 +10,9 @@ use vibe_core::json::{self, Object, Value};
 
 use super::common::{self, Loaded};
 use super::doctor::find_on_path;
+pub use crate::adapters::marketplace::SetChoice;
 use crate::adapters::plugin::{self, PluginTarget};
-use crate::adapters::{self, Ctx, Mode, enabled_harnesses};
+use crate::adapters::{self, Ctx, Mode, enabled_harnesses, marketplace};
 use crate::exec::{self, Outcome};
 use crate::localstate::{self, Kind, LocalState, Record};
 pub use crate::paths::Scope;
@@ -39,6 +40,9 @@ pub struct InstallOpts {
     /// True when host flags named `harnesses`: a missing host CLI is then an error for that
     /// host, not a skip.
     pub explicit: bool,
+    /// The plugins to install from the official marketplace; `Default` defers to `store.json`
+    /// and then the host's own set.
+    pub plugins: SetChoice,
 }
 
 /// The hosts `vibe install` acts on, and whether the user named them.
@@ -423,6 +427,7 @@ fn plan(
             harnesses,
         };
         for h in harnesses {
+            proj.merge(marketplace::plan_install(&ctx, *h, target, &opts.plugins));
             if plugin::has_plugin_cli(*h) {
                 proj.merge(plugin::plan_install(&ctx, *h, target));
             } else if *h == Harness::Hermes {
