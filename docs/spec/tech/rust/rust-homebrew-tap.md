@@ -4,7 +4,7 @@ applies:
   - "packaging/homebrew/**"
   - "scripts/release/homebrew.sh"
   - "tests/release-homebrew.sh"
-updated: 2026-11-30
+updated: 2026-12-03
 ---
 
 # Homebrew Tap
@@ -46,6 +46,8 @@ tarballs. `bin.install "vibe"` plus `bin.install_symlink` for `vibe-spec` and `v
 matching `install.sh`. `test do` asserts `vibe --version` equals `vibe <version>` and that
 both symlinks resolve to `bin/vibe`.
 
-The tap workflow runs `ruby -c` always; `brew style` and `brew audit --strict --online`
-skip when Homebrew or github.com is unreachable, so a tap push cannot fail for lack of
-network. It is rendered from `packaging/homebrew/verify.yml.in`.
+The tap workflow runs `ruby -c` always, then `brew style` and `brew audit --strict
+--online`. Nothing in it reports success for work it did not do: a runner without
+Homebrew fails the style step, and the online probe retries three times before failing,
+because an audit that cannot reach github.com has verified nothing. It is rendered from
+`packaging/homebrew/verify.yml.in`.

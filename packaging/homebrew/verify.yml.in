@@ -37,16 +37,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      # No `if ! command -v brew ...; exit 0` here: this job is the tap's only
+      # signal, and a step that exits 0 while inspecting nothing is a SUCCESS
+      # check-run that proves nothing (vibe#168). Homebrew is part of every
+      # macos-latest image, so its absence means the image changed and the step
+      # should say so loudly by failing.
       - name: Tap style
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
           set -eu
           tap="{{TAP_NAME}}"
-          if ! command -v brew >/dev/null 2>&1; then
-            echo "Homebrew is not installed on this runner; skipping brew style"
-            exit 0
-          fi
           brew tap --custom-remote "$tap" "$GITHUB_WORKSPACE"
           if brew commands --quiet | grep -qx trust; then brew trust --tap "$tap"; fi
           brew style Formula/vibe-kit.rb
@@ -56,8 +57,16 @@ jobs:
         run: |
           set -eu
           tap="{{TAP_NAME}}"
-          if ! curl -fsS -m 15 -o /dev/null "https://github.com/{{RELEASE_REPOSITORY}}"; then
-            echo "no network to github.com; skipping brew audit --online"
-            exit 0
-          fi
+          # A tap check that cannot reach the release host has verified nothing,
+          # so retry briefly and then fail — never exit 0 (#168).
+          attempt=1
+          until curl -fsS -m 15 -o /dev/null "https://github.com/{{RELEASE_REPOSITORY}}"; do
+            if [ "$attempt" -ge 3 ]; then
+              echo "cannot reach github.com/{{RELEASE_REPOSITORY}} after $attempt attempts; nothing was audited" >&2
+              exit 1
+            fi
+            echo "no network to github.com (attempt $attempt/3); retrying in $((attempt * 10))s" >&2
+            sleep $((attempt * 10))
+            attempt=$((attempt + 1))
+          done
           brew audit --strict --online "$tap/vibe"
