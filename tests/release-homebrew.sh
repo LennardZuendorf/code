@@ -72,8 +72,13 @@ done
 F1="$T1/Formula/vibe-kit.rb"
 F1_TXT="$(cat "$F1" 2>/dev/null)"
 has "$F1_TXT" "class VibeKit < Formula" && pass "formula-class" "formula class is VibeKit" || fail "formula-class" "no class"
-[[ -z "$(printf '%s\n' "$F1_TXT" | grep '^  version "')" ]] && has "$F1_TXT" "/download/v$VER/" &&
-  pass "formula-version" "version $VER comes from the URL, no redundant stanza" || fail "formula-version" "explicit version stanza or no v$VER URL"
+if printf '%s\n' "$F1_TXT" | grep -q '^  version "'; then
+  fail "formula-version" "explicit version stanza alongside a versioned URL"
+elif has "$F1_TXT" "/download/v$VER/"; then
+  pass "formula-version" "version $VER comes from the URL, no redundant stanza"
+else
+  fail "formula-version" "no v$VER URL"
+fi
 has "$F1_TXT" "https://github.com/$REPO" && pass "formula-homepage" "homepage points at $REPO" || fail "formula-homepage" "homepage wrong"
 [[ "$(printf '%s\n' "$F1_TXT" | grep -c 'url "')" == 4 ]] && pass "formula-urls" "four url stanzas" || fail "formula-urls" "url count != 4"
 [[ "$(printf '%s\n' "$F1_TXT" | grep -c 'sha256 "')" == 4 ]] && pass "formula-shas" "four sha256 stanzas" || fail "formula-shas" "sha256 count != 4"
