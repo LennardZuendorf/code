@@ -1,4 +1,4 @@
 orders:
-skill=vibe · needs spec root (`vibe spec init` first; else stop and offer quick) · delegate superpowers:brainstorming (sonnet) · read spec-root lessons.md first · scratch only, no writes · accept: direction stated in scratch · done → vibe-flow state set strategy.spec
+skill=vibe · delegate superpowers:brainstorming (sonnet) · read spec-root lessons.md first · scratch only, no writes · accept: direction stated in scratch · done → vibe-flow state set strategy.spec
 model: sonnet
 write surface: none

@@ -39,7 +39,7 @@ with a spec root MUST NOT be marked spec-less.
 
 #### Scenario: a foreign repository is set up
 
-- **Given** a git repository with no `docs/spec/`, `.spec/`, or config `root`
+- **Given** a git repository with no `docs/spec/`, `.spec/`, or config `root` <!-- literal -->
 - **When** `vibe install --local` runs
 - **Then** `.vibe/spec.json` contains `"specMode": "spec-less"`
 - **And** no spec root is created

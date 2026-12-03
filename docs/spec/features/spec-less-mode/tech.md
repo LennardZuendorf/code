@@ -36,7 +36,7 @@ updated: 2026-12-03
 {"specMode": "spec-less"}
 ```
 
-- The key is meaningful only while discovery finds no spec root. `docs/spec/`, `.spec/`, or a
+- The key is meaningful only while discovery finds no spec root. `docs/spec/`, `.spec/`, or a <!-- literal -->
   config `root` wins; a stale marker is inert.
 - Any other value is ignored, like an absent key. Routing, the rendered block and doctor
   follow discovery, so an unrecorded absence is spec-less too; the marker records the choice

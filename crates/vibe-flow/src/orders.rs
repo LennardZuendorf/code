@@ -33,10 +33,10 @@ pub const GENERIC_FALLBACK: &str = "state=unknown · read .agents/skills/vibe/st
 pub const PATH_POINTER: &str = "spec: docs/spec/ — read lessons.md and plan.md there; vibe-spec is unavailable, so no tagged lessons.";
 
 /// True when `root` has no spec root. Setup records the marker, but routing follows
-/// discovery: `docs/spec/`, `.spec/` or a config `root` wins, and an unrecorded absence is
+/// discovery: `docs/spec/`, `.spec/` or a config `root` wins, and an unrecorded absence is // literal
 /// still spec-less (the engine already runs without a spec).
 pub(crate) fn spec_less(root: &Path) -> bool {
-    if root.join("docs").join("spec").is_dir() || root.join(".spec").is_dir() {
+    if root.join("docs").join("spec").is_dir() || root.join(".spec").is_dir() { // literal
         return false;
     }
     std::fs::read_to_string(root.join(".vibe").join("spec.json"))
