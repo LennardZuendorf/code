@@ -169,7 +169,7 @@ crosses a gated edge. Never hand-edit `state.json`. The underlying command is
 ## Gate rules (binding)
 - Before the first write of a task, state one line: task class (Big, Medium or Quick), spec or plan reference (or `none`), and gate status (`plan approved: yes|no`).
 - No write to source, tests or specs without an approved plan. The only exception is a Quick task within its limits.
-- Quick limits: at most 2 files and 20 changed lines, with no interface, schema or contract change. Exceeding a limit stops the work. Reclassify as Medium and write a plan.
+- Quick limits: at most 3 files, with no unknowns, and no interface, schema or contract change. Exceeding a limit stops the work. Reclassify as Medium and write a plan.
 - Approval is a literal reply from the user in this conversation that names the gate, for example `approve plan` or `approve ship`. Silence, approval of another gate, and your own judgement are not approval.
 - Pass `--confirm` or the literal `confirm` only after such a reply. Never pass it otherwise.
 - With a cursor present, run `vibe flow policy decide <path>` before each write.
