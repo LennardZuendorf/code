@@ -69,4 +69,4 @@ jobs:
             sleep $((attempt * 10))
             attempt=$((attempt + 1))
           done
-          brew audit --strict --online "$tap/vibe"
+          brew audit --strict --online "$tap/vibe-kit"

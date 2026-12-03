@@ -71,8 +71,14 @@ for f in Formula/vibe-kit.rb README.vibe.md .github/workflows/verify-vibe.yml; d
 done
 F1="$T1/Formula/vibe-kit.rb"
 F1_TXT="$(cat "$F1" 2>/dev/null)"
-has "$F1_TXT" "class VibeKit < Formula" && pass "formula-class" "formula class is Vibe" || fail "formula-class" "no class"
-has "$F1_TXT" "version \"$VER\"" && pass "formula-version" "version stanza is $VER" || fail "formula-version" "version stanza wrong"
+has "$F1_TXT" "class VibeKit < Formula" && pass "formula-class" "formula class is VibeKit" || fail "formula-class" "no class"
+if printf '%s\n' "$F1_TXT" | grep -q '^  version "'; then
+  fail "formula-version" "explicit version stanza alongside a versioned URL"
+elif has "$F1_TXT" "/download/v$VER/"; then
+  pass "formula-version" "version $VER comes from the URL, no redundant stanza"
+else
+  fail "formula-version" "no v$VER URL"
+fi
 has "$F1_TXT" "https://github.com/$REPO" && pass "formula-homepage" "homepage points at $REPO" || fail "formula-homepage" "homepage wrong"
 [[ "$(printf '%s\n' "$F1_TXT" | grep -c 'url "')" == 4 ]] && pass "formula-urls" "four url stanzas" || fail "formula-urls" "url count != 4"
 [[ "$(printf '%s\n' "$F1_TXT" | grep -c 'sha256 "')" == 4 ]] && pass "formula-shas" "four sha256 stanzas" || fail "formula-shas" "sha256 count != 4"
@@ -102,7 +108,7 @@ has "$PAIRS" "aarch64-unknown-linux-musl.tar.gz" && has "$PAIRS" "x86_64-unknown
   pass "formula-musl" "Linux uses the musl tarballs" || fail "formula-musl" "Linux does not use musl"
 
 R1_TXT="$(cat "$T1/README.vibe.md" 2>/dev/null)"
-has "$R1_TXT" "brew install $TAP/vibe" && pass "readme-install" "README gives the brew install command" || fail "readme-install" "no install command"
+has "$R1_TXT" "brew install $TAP/vibe-kit" && pass "readme-install" "README gives the brew install command" || fail "readme-install" "no install command"
 has "$R1_TXT" "musl" && pass "readme-musl" "README states Linux uses musl builds" || fail "readme-musl" "README does not mention musl"
 has "$R1_TXT" "vibe-spec" && has "$R1_TXT" "vibe-flow" && pass "readme-links" "README explains the compatibility symlinks" || fail "readme-links" "README omits symlinks"
 if grep -q '{{' "$F1" "$T1/README.vibe.md" "$T1/.github/workflows/verify-vibe.yml"; then
@@ -182,6 +188,47 @@ RC=$?
 [[ $RC -eq 0 ]] && pass "verify-audit-green-when-reachable" "audit step exits 0 with a reachable host and healthy brew" || fail "verify-audit-green-when-reachable" "rc=$RC: $(tr '\n' ' ' <"$SCRATCH/happy.out")"
 has "$(cat "$SCRATCH/brew.log")" "audit --strict --online" && pass "verify-audit-invoked" "brew audit --strict --online is actually run" || fail "verify-audit-invoked" "brew audit never ran: $(tr '\n' ' ' <"$SCRATCH/brew.log")"
 
+# ---- one formula, one name -------------------------------------------------------
+# The workflow checks exactly one formula. A rename that reaches the formula file, the
+# path filter and ruby -c but not the audit target passes every other check here and
+# fails only on a macos runner at release time, so tie every brew target back to the
+# single Formula/<name>.rb the workflow is about.
+FNAME="$(basename "$F1" .rb)"
+WF_NAMES="$(printf '%s\n' "$V1_TXT" | grep -oE 'Formula/[A-Za-z0-9_.+-]+\.rb' |
+  sed -e 's|^Formula/||' -e 's|\.rb$||' | LC_ALL=C sort -u)"
+[[ "$WF_NAMES" == "$FNAME" ]] && pass "formula-name-refs" "workflow names only Formula/$FNAME.rb" ||
+  fail "formula-name-refs" "workflow names: $(printf '%s' "$WF_NAMES" | tr '\n' ' ')"
+
+# Formula named by each `brew <subcommand>` call in <text>; $tap/<name> and
+# tap/<name>.rb are reduced to <name>.
+brew_targets() { # <text> <subcommand>
+  printf '%s\n' "$1" | awk -v cmd="$2" '
+    {
+      line = $0
+      pat = "(^|[^[:alnum:]_-])brew[ \t]+" cmd "[ \t]+"
+      while (match(line, pat)) {
+        rest = substr(line, RSTART + RLENGTH)
+        n = split(rest, a, /[ \t]+/)
+        t = ""
+        for (i = 1; i <= n; i++) {
+          if (a[i] != "" && a[i] !~ /^-/) { t = a[i]; break }
+        }
+        gsub(/["`;]/, "", t)
+        if (t != "") print t
+        line = rest
+      }
+    }' | sed -e 's|.*/||' -e 's|\.rb$||'
+}
+AUDIT_TARGETS="$(brew_targets "$V1_TXT" audit)"
+[[ -n "$AUDIT_TARGETS" ]] && pass "audit-target" "workflow has a brew audit target" || fail "audit-target" "no brew audit target"
+TARGETS="$( { brew_targets "$V1_TXT" audit; brew_targets "$V1_TXT" style
+  brew_targets "$V1_TXT" install; brew_targets "$V1_TXT" test
+  brew_targets "$V1_TXT" upgrade; brew_targets "$R1_TXT" install
+  brew_targets "$R1_TXT" upgrade; } | LC_ALL=C sort -u)"
+[[ "$TARGETS" == "$FNAME" ]] && pass "formula-name-targets" "every brew target names $FNAME" ||
+  fail "formula-name-targets" "brew targets: $(printf '%s' "$TARGETS" | tr '\n' ' ')"
+[[ -f "$T1/Formula/$FNAME.rb" ]] && pass "formula-name-file" "Formula/$FNAME.rb exists" || fail "formula-name-file" "no Formula/$FNAME.rb"
+
 # Re-running is idempotent: same bytes, still exit 0.
 before="$(digest "$F1")"
 run_hb "$D1" "$T1"
@@ -233,7 +280,7 @@ run_hb "$DRC" "$TRC"
 run_hb "$DRC" "$TRC" --allow-prerelease
 [[ $RC -eq 0 ]] && pass "rc-allowed" "--allow-prerelease renders it" || fail "rc-allowed" "rc=$RC $OUT"
 FRC="$(cat "$TRC/Formula/vibe-kit.rb" 2>/dev/null)"
-has "$FRC" "version \"$RC_VER\"" && has "$FRC" "/download/v$RC_VER/" && pass "rc-formula" "the formula pins the prerelease tag and version" || fail "rc-formula" "wrong prerelease output"
+has "$FRC" "/download/v$RC_VER/" && pass "rc-formula" "the formula pins the prerelease tag" || fail "rc-formula" "wrong prerelease output"
 
 # ---- 5. unknown placeholders -----------------------------------------------------
 FR="$SCRATCH/fakeroot"
