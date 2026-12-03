@@ -875,7 +875,7 @@
         ]
       },
       {
-        "package": "pin-project-lite@0.2.17",
+        "package": "pin-project-lite@0.2.19",
         "name": "pin_project_lite",
         "kinds": [
           {
@@ -1309,7 +1309,7 @@
   },
   {
     "name": "pin-project-lite",
-    "version": "0.2.17",
+    "version": "0.2.19",
     "source": "registry+https://github.com/rust-lang/crates.io-index",
     "features": [],
     "dependencies": []
@@ -1487,7 +1487,7 @@
         ]
       },
       {
-        "package": "pin-project-lite@0.2.17",
+        "package": "pin-project-lite@0.2.19",
         "name": "pin_project_lite",
         "kinds": [
           {
@@ -2300,7 +2300,7 @@
         ]
       },
       {
-        "package": "pin-project-lite@0.2.17",
+        "package": "pin-project-lite@0.2.19",
         "name": "pin_project_lite",
         "kinds": [
           {
@@ -2430,7 +2430,7 @@
         ]
       },
       {
-        "package": "pin-project-lite@0.2.17",
+        "package": "pin-project-lite@0.2.19",
         "name": "pin_project_lite",
         "kinds": [
           {
@@ -2463,7 +2463,7 @@
     ],
     "dependencies": [
       {
-        "package": "pin-project-lite@0.2.17",
+        "package": "pin-project-lite@0.2.19",
         "name": "pin_project_lite",
         "kinds": [
           {
