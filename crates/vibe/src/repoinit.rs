@@ -360,6 +360,19 @@ mod tests {
     }
 
     #[test]
+    fn the_template_carries_the_gate_rules() {
+        let block = template_block().unwrap();
+        for rule in [
+            "## Gate rules (binding)",
+            "Quick limits: at most 2 files and 20 changed lines",
+            "Pass `--confirm` or the literal `confirm` only after such a reply",
+            "No spec root (`vibe-spec root` exits 3): ask the user before writing",
+        ] {
+            assert!(block.contains(rule), "template is missing the gate rule: {rule}");
+        }
+    }
+
+    #[test]
     fn drop_line_removes_one_exact_line() {
         assert_eq!(drop_line("a\nb\na\n", "a"), "b\na\n");
         assert_eq!(drop_line("ab\n", "a"), "ab\n");
