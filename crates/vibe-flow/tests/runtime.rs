@@ -1,11 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use serde_json::{Value, json};
-use std::{
-    ffi::OsString,
-    fs,
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::{ffi::OsString, fs, path::Path};
 use vibe_flow::{cli, paths::Env};
 struct Empty;
 impl Env for Empty {
@@ -13,13 +8,8 @@ impl Env for Empty {
         None
     }
 }
-static NEXT: AtomicU64 = AtomicU64::new(0);
-fn root() -> PathBuf {
-    let p = std::env::temp_dir().join(format!(
-        "flow-runtime-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
+fn root() -> vibe_core::testscratch::Scratch {
+    let p = vibe_core::testscratch::scratch("vibe-flow", "runtime");
     fs::create_dir_all(p.join(".agents/flow")).unwrap();
     fs::copy(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/state-machine.json"),

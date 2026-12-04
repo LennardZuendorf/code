@@ -319,17 +319,9 @@ mod tests {
     use std::collections::BTreeMap;
     use std::fs;
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicU64, Ordering};
 
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-
-    fn scratch(name: &str) -> PathBuf {
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("vibe-flow-paths-{name}-{}-{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create scratch");
-        dir
+    fn scratch(name: &str) -> vibe_core::testscratch::Scratch {
+        vibe_core::testscratch::scratch("vibe-flow", name)
     }
 
     /// An absolute path as the *host* spells one. `Path::is_absolute` follows the running
@@ -409,7 +401,10 @@ mod tests {
         let cwd = scratch("empty-env");
         fs::create_dir_all(cwd.join(".git")).expect("git marker");
         let env = Map::new(&[("CLAUDE_PROJECT_DIR", ""), ("VIBE_ROOT", "")]);
-        assert_eq!(FlowPaths::resolve(None, None, &cwd, &env).root(), cwd);
+        assert_eq!(
+            FlowPaths::resolve(None, None, &cwd, &env).root(),
+            cwd.to_path_buf()
+        );
     }
 
     #[test]
@@ -419,7 +414,10 @@ mod tests {
         let nested = top.join("a").join("b");
         fs::create_dir_all(&nested).expect("nested");
         let env = Map::new(&[]);
-        assert_eq!(FlowPaths::resolve(None, None, &nested, &env).root(), top);
+        assert_eq!(
+            FlowPaths::resolve(None, None, &nested, &env).root(),
+            top.to_path_buf()
+        );
     }
 
     #[test]
@@ -436,7 +434,10 @@ mod tests {
     fn with_no_marker_the_working_directory_is_the_root() {
         let cwd = scratch("no-marker");
         let env = Map::new(&[]);
-        assert_eq!(FlowPaths::resolve(None, None, &cwd, &env).root(), cwd);
+        assert_eq!(
+            FlowPaths::resolve(None, None, &cwd, &env).root(),
+            cwd.to_path_buf()
+        );
     }
 
     #[test]

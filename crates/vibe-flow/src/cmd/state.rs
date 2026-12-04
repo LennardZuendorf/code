@@ -183,10 +183,7 @@ mod tests {
     use super::{run_get, run_set};
     use crate::paths::{Env, FlowPaths};
     use std::fs;
-    use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    use std::path::Path;
 
     struct NoEnv;
 
@@ -196,17 +193,12 @@ mod tests {
         }
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("vibe-flow-state-{name}-{}-{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create scratch");
-        dir
+    fn scratch(name: &str) -> vibe_core::testscratch::Scratch {
+        vibe_core::testscratch::scratch("vibe-flow", name)
     }
 
     /// A root carrying the shipped machine as its data home.
-    fn root_with_machine(name: &str) -> (PathBuf, FlowPaths) {
+    fn root_with_machine(name: &str) -> (vibe_core::testscratch::Scratch, FlowPaths) {
         let root = scratch(name);
         let data = root.join(".agents").join("flow");
         fs::create_dir_all(&data).expect("data home");
@@ -221,7 +213,7 @@ mod tests {
 
     #[test]
     fn get_prints_the_idle_cursor_when_none_exists() {
-        let (_, paths) = root_with_machine("get-idle");
+        let (_root, paths) = root_with_machine("get-idle");
         let out = run_get(&paths);
         assert_eq!(out.code, 0);
         assert_eq!(
@@ -249,7 +241,7 @@ mod tests {
 
     #[test]
     fn set_requires_a_target() {
-        let (_, paths) = root_with_machine("set-usage");
+        let (_root, paths) = root_with_machine("set-usage");
         let out = run_set(&paths, None, None, false);
         assert_eq!(out.code, 1);
         assert_eq!(
@@ -260,7 +252,7 @@ mod tests {
 
     #[test]
     fn set_refuses_an_unknown_target_listing_the_sorted_states() {
-        let (_, paths) = root_with_machine("set-unknown");
+        let (_root, paths) = root_with_machine("set-unknown");
         let out = run_set(&paths, Some("nope"), None, false);
         assert_eq!(out.code, 1);
         assert!(out.stdout.is_empty());
@@ -310,7 +302,7 @@ mod tests {
     // design -> plan and still asserts the no-feature warning.
     #[test]
     fn set_warns_when_a_feature_state_has_no_feature() {
-        let (_, paths) = root_with_machine("set-warn");
+        let (_root, paths) = root_with_machine("set-warn");
         assert_eq!(run_set(&paths, Some("feature.design"), None, false).code, 0);
         let out = run_set(&paths, Some("feature.plan"), None, false);
         assert_eq!(out.code, 0);
@@ -322,7 +314,7 @@ mod tests {
 
     #[test]
     fn set_carries_the_feature_forward_and_idle_clears_it() {
-        let (_, paths) = root_with_machine("set-carry");
+        let (_root, paths) = root_with_machine("set-carry");
         assert_eq!(
             run_set(&paths, Some("feature.design"), Some("auth"), false).code,
             0
@@ -380,7 +372,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_refused_ledger_leaves_the_cursor_where_it_was() {
-        let (_, paths) = root_with_machine("set-ledger-refused");
+        let (_root, paths) = root_with_machine("set-ledger-refused");
         assert_eq!(
             run_set(&paths, Some("feature.design"), Some("auth"), false).code,
             0
@@ -413,7 +405,7 @@ mod tests {
 
     #[test]
     fn set_refuses_an_unconfirmed_gated_edge_naming_the_requirement() {
-        let (_, paths) = root_with_machine("set-gated");
+        let (_root, paths) = root_with_machine("set-gated");
         assert_eq!(
             run_set(&paths, Some("feature.design"), Some("auth"), false).code,
             0
@@ -447,7 +439,7 @@ mod tests {
 
     #[test]
     fn set_allows_a_gated_edge_with_confirm_and_records_the_approval() {
-        let (_, paths) = root_with_machine("set-confirmed");
+        let (_root, paths) = root_with_machine("set-confirmed");
         assert_eq!(
             run_set(&paths, Some("feature.design"), Some("auth"), false).code,
             0
@@ -468,7 +460,7 @@ mod tests {
 
     #[test]
     fn every_accepted_write_appends_exactly_one_ledger_line_and_a_refusal_appends_none() {
-        let (_, paths) = root_with_machine("set-ledger");
+        let (_root, paths) = root_with_machine("set-ledger");
         assert_eq!(
             run_set(&paths, Some("feature.design"), Some("auth"), false).code,
             0

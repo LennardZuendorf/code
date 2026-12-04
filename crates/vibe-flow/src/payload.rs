@@ -280,10 +280,7 @@ mod tests {
     use crate::paths::{Env, FlowPaths};
     use serde_json::Value;
     use std::fs;
-    use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    use std::path::Path;
 
     struct NoEnv;
 
@@ -293,15 +290,8 @@ mod tests {
         }
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "vibe-flow-payload-{name}-{}-{n}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create scratch");
-        dir
+    fn scratch(name: &str) -> vibe_core::testscratch::Scratch {
+        vibe_core::testscratch::scratch("vibe-flow", name)
     }
 
     fn copy(src: &str, dest: &Path) {
@@ -322,7 +312,7 @@ mod tests {
         fs::set_permissions(dest, permissions).expect("perms");
     }
 
-    fn install(name: &str) -> (PathBuf, FlowPaths) {
+    fn install(name: &str) -> (vibe_core::testscratch::Scratch, FlowPaths) {
         let root = scratch(name);
         copy(
             "flow/state-machine.json",
