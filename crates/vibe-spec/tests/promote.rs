@@ -497,10 +497,7 @@ fn checklist_names_targets_per_layout() {
          \x20 docs/superpowers/plans/2026-01-14-auth.md\n\
          \x20 docs/superpowers/specs/2026-01-02-auth-design.md\n\
          Promote durable facts, then run: vibe-spec promote auth --done\n\
-         \x20 [ ] chosen approach \u{2192} .spec/plan.md\n\
-         \x20 [ ] new nouns \u{2192} .spec/product.md\n\
-         \x20 [ ] built places (+code:) \u{2192} .spec/tech.md\n\
-         \x20 [ ] rules \u{2192} .spec/tech.md\n\
+         \x20 [ ] declared shape changes (description of the code only; never rules, D56) \u{2192} .spec/tech.md\n\
          \x20 [ ] failures \u{2192} .spec/lessons.md\n"
     );
     let l = layered_tree("pr-sp-layered");
@@ -511,10 +508,7 @@ fn checklist_names_targets_per_layout() {
         "superpowers artifacts for 'auth':\n\
          \x20 docs/superpowers/plans/2026-01-14-auth.md\n\
          Promote durable facts, then run: vibe-spec promote auth --done\n\
-         \x20 [ ] chosen approach \u{2192} docs/spec/decisions/\n\
-         \x20 [ ] new nouns \u{2192} docs/spec/concepts/\n\
-         \x20 [ ] built places (+code:) \u{2192} docs/spec/areas/\n\
-         \x20 [ ] rules \u{2192} docs/spec/tech/\n\
+         \x20 [ ] declared shape changes (description of the code only; never rules, D56) \u{2192} docs/spec/areas/\n\
          \x20 [ ] failures \u{2192} docs/spec/lessons.md\n"
     );
 }

@@ -284,10 +284,10 @@ fn checklist(root: &Root) -> Vec<(&'static str, String)> {
         }
     };
     vec![
-        ("chosen approach", to("plan.md", "decisions/")),
-        ("new nouns", to("product.md", "concepts/")),
-        ("built places (+code:)", to("tech.md", "areas/")),
-        ("rules", to("tech.md", "tech/")),
+        (
+            "declared shape changes (description of the code only; never rules, D56)",
+            to("tech.md", "areas/"),
+        ),
         ("failures", to("lessons.md", "lessons.md")),
     ]
 }
@@ -755,7 +755,7 @@ fn managed_plan(
         }
         return Ok((
             Vec::new(),
-            json!({"v":1,"feature":request.feature,"dry_run":request.dry_run,"artifacts":artifacts,"deleted":[],"checklist":[{"what":"chosen approach","target":"spec/decisions/"},{"what":"new nouns","target":"spec/concepts/"},{"what":"built places (+code:)","target":"spec/areas/"},{"what":"rules","target":"spec/tech/"},{"what":"failures","target":"spec/lessons.md"}]}),
+            json!({"v":1,"feature":request.feature,"dry_run":request.dry_run,"artifacts":artifacts,"deleted":[],"checklist":[{"what":"declared shape changes (description of the code only; never rules, D56)","target":"spec/areas/"},{"what":"failures","target":"spec/lessons.md"}]}),
         ));
     };
     let target = request.target.as_deref().unwrap_or("spec/tech.md");

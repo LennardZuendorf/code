@@ -578,7 +578,9 @@ fn reach(
             _ => false,
         };
         let rel = parts.join("/");
-        if reachable_kind && !seen.contains(&rel) {
+        // D56: tension notes are raised by features and owned by
+        // `check-drift --pre-merge`; they are deliberately unlinked.
+        if reachable_kind && !seen.contains(&rel) && !is_tension(parts) {
             r.at(&format!("{}/{rel}", ctx.display));
             r.warn(
                 "SF34",
@@ -589,6 +591,16 @@ fn reach(
             );
         }
     }
+}
+
+/// `questions/tension-*.md`, at the root or under `parts/<part>/`.
+fn is_tension(parts: &[String]) -> bool {
+    let refs: Vec<&str> = parts.iter().map(String::as_str).collect();
+    matches!(
+        refs.as_slice(),
+        ["questions", n] | ["parts", _, "questions", n]
+            if n.starts_with("tension-") && n.ends_with(".md")
+    )
 }
 
 /// `text` without fenced code lines (and fence delimiters).
