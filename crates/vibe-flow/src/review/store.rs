@@ -225,7 +225,8 @@ impl<'a> Store<'a> {
 
     /// The newest run a new request may reuse: same candidate, base (the
     /// resolved branch point SHA), host and feature, and either open or done with a complete verdict. A
-    /// `human_needed`, failed or stalled run is never reused.
+    /// `human_needed`, failed or stalled run is never reused. A done run is
+    /// reused only when it finished after the feature's latest dismissal.
     pub fn existing_run(
         &self,
         candidate: &str,
@@ -234,6 +235,10 @@ impl<'a> Store<'a> {
         feature: Option<&str>,
     ) -> Result<Option<String>, String> {
         let prefix = prefix_of(candidate)?;
+        let dismissed_at = match feature {
+            Some(f) => self.dismissed_at(f)?,
+            None => None,
+        };
         for id in self.list_runs()?.into_iter().rev() {
             if id[4..16] != prefix {
                 continue;
@@ -246,6 +251,7 @@ impl<'a> Store<'a> {
                 && st["host"] == host
                 && st["feature"].as_str() == feature
                 && reusable(&st)
+                && !outdated_by(&st, dismissed_at.as_deref())
             {
                 return Ok(Some(id));
             }
@@ -386,7 +392,22 @@ impl<'a> Store<'a> {
         }
     }
 
-    /// Record that a finding was dismissed; it is not raised again.
+    /// When the latest dismissal for `feature` was recorded, if it was.
+    fn dismissed_at(&self, feature: &str) -> Result<Option<String>, String> {
+        let path = self.dismissed_path(feature)?;
+        match fs::read_to_string(&path) {
+            Ok(text) => {
+                let doc: Value =
+                    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+                Ok(doc["at"].as_str().map(str::to_string))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
+    }
+
+    /// Record that a finding was dismissed; it is not raised again. A done
+    /// run that finished before this moment is no longer reused.
     pub fn dismiss(&self, feature: &str, finding_id: &str) -> Result<(), String> {
         if !id_ok(finding_id) {
             return Err(format!("{finding_id:?} is not a finding id"));
@@ -398,8 +419,8 @@ impl<'a> Store<'a> {
         ids.sort();
         let path = self.dismissed_path(feature)?;
         fs::create_dir_all(path.parent().ok_or("missing parent")?).map_err(|e| e.to_string())?;
-        let text =
-            serde_json::to_vec_pretty(&json!({ "v": 1, "ids": ids })).map_err(|e| e.to_string())?;
+        let text = serde_json::to_vec_pretty(&json!({ "v": 1, "ids": ids, "at": now() }))
+            .map_err(|e| e.to_string())?;
         write_atomic(&path, &text).map_err(|e| e.to_string())
     }
 
@@ -537,6 +558,13 @@ impl RunHandle {
             doc["report"] = report.map_or(Value::Null, |r| json!(r));
         })
     }
+}
+
+/// A done run is outdated once a dismissal was recorded at or after its last
+/// update; the clock has one-second resolution, so a tie counts as outdated.
+fn outdated_by(st: &Value, dismissed_at: Option<&str>) -> bool {
+    st["state"] == "done"
+        && dismissed_at.is_some_and(|at| st["updated"].as_str().unwrap_or_default() <= at)
 }
 
 fn reusable(st: &Value) -> bool {

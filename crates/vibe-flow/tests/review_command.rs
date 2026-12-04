@@ -820,3 +820,37 @@ fn command_dismiss_never_reads_a_positional_as_the_feature() {
     assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
     assert_eq!(out(&o), "dismissed for login: f-a, f-b\n");
 }
+
+#[test]
+fn command_dismiss_then_review_on_an_unchanged_tree_starts_a_new_run() {
+    let fx = Fx::new("dismiss-fresh");
+    blocking(&fx);
+    let first = fx.review(&["--feature", "login", "--json"]);
+    assert_eq!(code(&first), 1, "{} {}", out(&first), err(&first));
+    let first_id = json_of(&first)["run_id"].as_str().unwrap().to_string();
+    let o = fx.flow(&["review", "dismiss", "--feature", "login", "f-block"]);
+    assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
+    let starts = fx.starts();
+    fx.script("s2", &json!({"findings": [finding("f-block", "must_fix")]}));
+    let o = fx.review(&["--feature", "login", "--json"]);
+    assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
+    let doc = json_of(&o);
+    assert_ne!(doc["run_id"].as_str().unwrap(), first_id);
+    assert!(doc["findings"].as_array().unwrap().is_empty());
+    assert!(fx.starts() > starts, "a new run started agents");
+}
+
+#[test]
+fn command_without_a_dismissal_the_unchanged_tree_reuses_the_run_and_says_how_to_refresh() {
+    let fx = Fx::new("reuse-message");
+    blocking(&fx);
+    let first = fx.review(&["--feature", "login", "--json"]);
+    let first_id = json_of(&first)["run_id"].as_str().unwrap().to_string();
+    let starts = fx.starts();
+    let o = fx.review(&["--feature", "login"]);
+    assert_eq!(fx.starts(), starts, "no agent for an unchanged tree");
+    let text = out(&o);
+    assert!(text.contains(&first_id), "{text}");
+    assert!(text.contains("reused run"), "{text}");
+    assert!(text.contains("--continue"), "{text}");
+}

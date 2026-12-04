@@ -247,7 +247,7 @@ fn summary(e: &Executed) -> String {
         .map_or_else(|| e.state.clone(), |v| v.as_str().to_string());
     let mut out = format!("review: {verdict}\n");
     let note = if e.existing {
-        " (existing run for this candidate; no agent started)"
+        " (reused run for this candidate; no agent started; pass --continue to run a fresh review)"
     } else {
         ""
     };

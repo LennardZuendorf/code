@@ -1335,3 +1335,40 @@ fn store_a_create_run_that_cannot_take_the_lock_leaves_no_directory() {
     let run = store.create_run(&new_run(&d, Some("f"), false)).unwrap();
     assert_eq!(run.id(), "rev-000000000032-1");
 }
+
+#[test]
+fn store_a_dismissal_makes_a_finished_run_non_reusable_for_its_feature_only() {
+    let (_root, paths) = flow_paths("store-dismiss-reuse");
+    let store = Store::new(&paths);
+    let d = digest(10);
+    let base = "a1b2c3d";
+    let f = Some("f");
+    let done = store.create_run(&new_run(&d, f, false)).unwrap();
+    let done_id = done.id().to_string();
+    done.finish(RunState::Done, Some(Verdict::GapsFound), None, None)
+        .unwrap();
+    let other = store.create_run(&new_run(&d, Some("g"), false)).unwrap();
+    let other_id = other.id().to_string();
+    other
+        .finish(RunState::Done, Some(Verdict::GapsFound), None, None)
+        .unwrap();
+    assert_eq!(
+        store.existing_run(&d, base, "claude", f).unwrap(),
+        Some(done_id)
+    );
+
+    store.dismiss("f", "f-5e6f7a8b").unwrap();
+    assert_eq!(store.existing_run(&d, base, "claude", f).unwrap(), None);
+    assert_eq!(
+        store.existing_run(&d, base, "claude", Some("g")).unwrap(),
+        Some(other_id),
+        "another feature's dismissal does not matter"
+    );
+
+    let running = store.create_run(&new_run(&d, f, false)).unwrap();
+    assert_eq!(
+        store.existing_run(&d, base, "claude", f).unwrap(),
+        Some(running.id().to_string()),
+        "a run still open is reused"
+    );
+}
