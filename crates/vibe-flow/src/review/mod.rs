@@ -9,10 +9,13 @@ pub mod finding;
 pub mod gate;
 pub mod host;
 pub mod report;
+pub mod run;
 pub mod scratch;
 pub mod settings;
 pub mod spawn;
+pub mod stage;
 pub mod store;
+pub mod verify;
 
 /// Exit status: the review is current, complete and clean.
 pub const EXIT_CLEAN: u8 = 0;

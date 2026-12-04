@@ -279,17 +279,71 @@ fn verdict_line(verdict: Verdict, candidate: &str) -> String {
     )
 }
 
-fn evidence_text(o: &Outcome, report: &str) -> String {
-    let verdict = o.derived.verdict.as_str();
-    let why = o
-        .derived
-        .reason
-        .as_deref()
-        .map_or(String::new(), |r| format!(": {}", one_line(r)));
+fn evidence_doc(
+    verdict: &str,
+    reason: Option<&str>,
+    run: &str,
+    candidate: &str,
+    report: &str,
+) -> String {
+    let why = reason.map_or(String::new(), |r| format!(": {}", one_line(r)));
     format!(
-        "---\nverdict: {verdict}\nrun: {}\ncandidate: {}\n---\n# Review evidence\n{verdict}{why}. Report: {report}\n",
-        o.run_id, o.candidate
+        "---\nverdict: {verdict}\nrun: {run}\ncandidate: {candidate}\n---\n# Review evidence\n{verdict}{why}. Report: {report}\n"
     )
+}
+
+fn evidence_text(o: &Outcome, report: &str) -> String {
+    evidence_doc(
+        o.derived.verdict.as_str(),
+        o.derived.reason.as_deref(),
+        o.run_id,
+        o.candidate,
+        report,
+    )
+}
+
+/// Write the evidence file for a run that already closed, from its stored
+/// `latest.json`. The verdict is the one the engine derived and stored; the
+/// caller supplies none. Used when a request finds an existing run for an
+/// unchanged candidate.
+pub fn record_existing(
+    paths: &FlowPaths,
+    run_dir: &std::path::Path,
+    target: &EvidenceTarget,
+) -> Result<PathBuf, String> {
+    let name = evidence_file(target)?;
+    let path = paths.evidence_dir().join(name);
+    confined(paths, &path)?;
+    let text = fs::read_to_string(run_dir.join("latest.json"))
+        .map_err(|e| format!("{}: {e}", run_dir.join("latest.json").display()))?;
+    let doc: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let field = |k: &str| doc[k].as_str().map(str::to_string);
+    let verdict = field("verdict")
+        .filter(|v| Verdict::parse(v).is_some())
+        .ok_or("latest.json has no verdict")?;
+    let run = field("run_id").ok_or("latest.json has no run_id")?;
+    let candidate = doc["candidate"]["digest"]
+        .as_str()
+        .filter(|c| candidate_ok(c))
+        .ok_or("latest.json has no candidate digest")?
+        .to_string();
+    let report_abs = run_dir.join("report.md");
+    let report = report_abs
+        .strip_prefix(paths.root())
+        .unwrap_or(&report_abs)
+        .to_string_lossy()
+        .into_owned();
+    let dir = path.parent().ok_or("missing evidence parent")?;
+    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let body = evidence_doc(
+        &verdict,
+        field("reason").as_deref(),
+        &run,
+        &candidate,
+        &report,
+    );
+    write_atomic(&path, body.as_bytes()).map_err(|e| e.to_string())?;
+    Ok(path)
 }
 
 fn evidence_file(target: &EvidenceTarget) -> Result<String, String> {

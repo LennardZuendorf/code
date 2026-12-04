@@ -73,6 +73,12 @@ impl Verdict {
             Self::HumanNeeded => "human_needed",
         }
     }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        [Self::Passed, Self::GapsFound, Self::HumanNeeded]
+            .into_iter()
+            .find(|v| v.as_str() == s)
+    }
 }
 
 /// What a run observed. There is no verdict field: callers cannot supply one.
