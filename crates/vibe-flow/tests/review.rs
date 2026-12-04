@@ -1190,3 +1190,72 @@ fn store_immutable_records_accept_a_rewrite_of_the_same_bytes_and_refuse_a_diffe
             .is_err()
     );
 }
+
+fn plant_broken_runs(root: &std::path::Path, prefix: &str) {
+    let reviews = root.join(".vibe/run/flow/reviews");
+    let missing = reviews.join(format!("rev-{prefix}-1"));
+    std::fs::create_dir_all(&missing).unwrap();
+    let garbage = reviews.join(format!("rev-{prefix}-2"));
+    std::fs::create_dir_all(&garbage).unwrap();
+    std::fs::write(garbage.join("status.json"), "{not json").unwrap();
+}
+
+#[test]
+fn store_broken_run_directories_are_skipped_by_every_reader() {
+    let (root, paths) = flow_paths("store-broken");
+    let store = Store::new(&paths);
+    let good = store
+        .create_run(&new_run(&digest(30), Some("f"), false))
+        .unwrap();
+    good.finish(RunState::Done, Some(Verdict::GapsFound), None, None)
+        .unwrap();
+    let d = digest(31);
+    plant_broken_runs(&root, "00000000001f");
+    plant_broken_runs(&root, "00000000001e");
+
+    assert_eq!(store.existing_run(&d, "claude", Some("f")).unwrap(), None);
+    assert_eq!(store.automatic_runs("f").unwrap(), 1);
+    store.check_cap("f", 5, false).unwrap();
+    store.prior("f", &d).unwrap();
+    let run = store.create_run(&new_run(&d, Some("f"), false)).unwrap();
+    assert_eq!(run.id(), "rev-00000000001f-3");
+    assert_eq!(
+        store
+            .existing_run(&d, "claude", Some("f"))
+            .unwrap()
+            .as_deref(),
+        Some("rev-00000000001f-3"),
+        "the live run is still found beside the broken ones"
+    );
+}
+
+#[test]
+fn store_status_of_a_broken_run_still_errors() {
+    let (root, paths) = flow_paths("store-broken-status");
+    let store = Store::new(&paths);
+    plant_broken_runs(&root, "000000000028");
+    assert!(store.status("rev-000000000028-1").is_err());
+    assert!(store.status("rev-000000000028-2").is_err());
+}
+
+#[test]
+fn store_a_create_run_that_cannot_take_the_lock_leaves_no_directory() {
+    let (root, paths) = flow_paths("store-busy-lock");
+    let store = Store::new(&paths);
+    let d = digest(50);
+    let err = store
+        .create_run_with(&new_run(&d, Some("f"), false), &|dir| {
+            std::fs::write(dir.join("run.lock"), "held").unwrap();
+        })
+        .err()
+        .expect("a busy lock refuses the run");
+    assert!(err.contains("already held"), "{err}");
+    let reviews = root.join(".vibe/run/flow/reviews");
+    assert!(
+        !reviews.join("rev-000000000032-1").exists(),
+        "no half-made run directory is left"
+    );
+    assert!(store.list_runs().unwrap().is_empty());
+    let run = store.create_run(&new_run(&d, Some("f"), false)).unwrap();
+    assert_eq!(run.id(), "rev-000000000032-1");
+}

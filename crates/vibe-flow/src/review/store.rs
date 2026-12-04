@@ -192,6 +192,20 @@ impl<'a> Store<'a> {
         Ok(st)
     }
 
+    /// The status of a listed run, or `None` when its `status.json` is missing
+    /// or unparseable (a half-created or damaged run). Confinement failures
+    /// still error.
+    fn readable(&self, id: &str, live: bool) -> Result<Option<Value>, String> {
+        if read_json(&self.run_path(id)?.join("status.json")).is_err() {
+            return Ok(None);
+        }
+        Ok(if live {
+            self.status(id).ok()
+        } else {
+            self.raw_status(id).ok()
+        })
+    }
+
     pub fn fetch(&self, id: &str, wait: Duration) -> Result<Value, String> {
         self.fetch_polling(id, wait, POLL)
     }
@@ -223,7 +237,9 @@ impl<'a> Store<'a> {
             if id[4..16] != prefix {
                 continue;
             }
-            let st = self.status(&id)?;
+            let Some(st) = self.readable(&id, true)? else {
+                continue;
+            };
             if st["candidate"]["digest"] == candidate
                 && st["host"] == host
                 && st["feature"].as_str() == feature
@@ -239,7 +255,9 @@ impl<'a> Store<'a> {
     pub fn automatic_runs(&self, feature: &str) -> Result<u64, String> {
         let mut n = 0;
         for id in self.list_runs()? {
-            let st = self.raw_status(&id)?;
+            let Some(st) = self.readable(&id, false)? else {
+                continue;
+            };
             if st["feature"] == feature && st["explicit"] != true {
                 n += 1;
             }
@@ -261,6 +279,15 @@ impl<'a> Store<'a> {
     }
 
     pub fn create_run(&self, new: &NewRun) -> Result<RunHandle, String> {
+        self.create_run_with(new, &|_| {})
+    }
+
+    #[doc(hidden)]
+    pub fn create_run_with(
+        &self,
+        new: &NewRun,
+        before_lock: &dyn Fn(&Path),
+    ) -> Result<RunHandle, String> {
         let prefix = prefix_of(new.candidate)?;
         if let Some(f) = new.feature.filter(|f| !safe_name(f)) {
             return Err(format!("{f:?} is not a usable feature name"));
@@ -285,10 +312,21 @@ impl<'a> Store<'a> {
                 Err(e) => return Err(format!("{}: {e}", dir.display())),
             }
         };
+        let discard = |dir: &Path| {
+            let _ = fs::remove_dir_all(dir);
+        };
+        before_lock(&dir);
         let lock_path = dir.join("run.lock");
-        let lock = match Lock::acquire(&lock_path, STALE).map_err(|e| e.to_string())? {
-            Acquired::Got(lock) => lock,
-            Acquired::Busy => return Err(format!("{id}: the run lock is already held")),
+        let lock = match Lock::acquire(&lock_path, STALE) {
+            Ok(Acquired::Got(lock)) => lock,
+            Ok(Acquired::Busy) => {
+                discard(&dir);
+                return Err(format!("{id}: the run lock is already held"));
+            }
+            Err(e) => {
+                discard(&dir);
+                return Err(e.to_string());
+            }
         };
         let started = now();
         let doc = json!({
@@ -301,12 +339,16 @@ impl<'a> Store<'a> {
         });
         let handle = RunHandle {
             id,
-            dir,
+            dir: dir.clone(),
             lock_path,
             paths: self.paths.clone(),
             _lock: lock,
         };
-        handle.write_status(&doc)?;
+        if let Err(e) = handle.write_status(&doc) {
+            drop(handle);
+            discard(&dir);
+            return Err(e);
+        }
         Ok(handle)
     }
 
@@ -363,7 +405,9 @@ impl<'a> Store<'a> {
     pub fn prior(&self, feature: &str, current_candidate: &str) -> Result<Vec<Prior>, String> {
         let mut latest: Option<(String, String)> = None;
         for id in self.list_runs()? {
-            let st = self.raw_status(&id)?;
+            let Some(st) = self.readable(&id, false)? else {
+                continue;
+            };
             if st["state"] != "done"
                 || st["feature"] != feature
                 || st["candidate"]["digest"] == current_candidate
