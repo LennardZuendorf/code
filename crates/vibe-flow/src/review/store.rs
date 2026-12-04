@@ -223,12 +223,13 @@ impl<'a> Store<'a> {
         }
     }
 
-    /// The newest run a new request may reuse: same candidate, host and
-    /// feature, and either open or done with a complete verdict. A
+    /// The newest run a new request may reuse: same candidate, base (the
+    /// resolved branch point SHA), host and feature, and either open or done with a complete verdict. A
     /// `human_needed`, failed or stalled run is never reused.
     pub fn existing_run(
         &self,
         candidate: &str,
+        base: &str,
         host: &str,
         feature: Option<&str>,
     ) -> Result<Option<String>, String> {
@@ -241,6 +242,7 @@ impl<'a> Store<'a> {
                 continue;
             };
             if st["candidate"]["digest"] == candidate
+                && st["candidate"]["base"] == base
                 && st["host"] == host
                 && st["feature"].as_str() == feature
                 && reusable(&st)

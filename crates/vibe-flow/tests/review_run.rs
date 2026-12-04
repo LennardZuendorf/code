@@ -194,7 +194,7 @@ impl Fx {
             &cx,
             &Options {
                 host: Some(opts.host),
-                base: Some("main"),
+                base: Some(opts.base),
                 worktrees: &opts.worktrees,
                 feature: opts.feature,
                 record: target.as_ref(),
@@ -234,6 +234,7 @@ impl Fx {
 }
 
 struct Opts {
+    base: &'static str,
     host: &'static str,
     feature: Option<&'static str>,
     worktrees: Vec<PathBuf>,
@@ -244,6 +245,7 @@ struct Opts {
 impl Default for Opts {
     fn default() -> Self {
         Opts {
+            base: "main",
             host: "claude",
             feature: None,
             worktrees: Vec::new(),
@@ -1049,6 +1051,62 @@ fn run_existing_run_with_record_writes_evidence_from_the_stored_verdict() {
     let text = fs::read_to_string(&ev).unwrap();
     assert!(text.contains("verdict: passed"), "{text}");
     assert!(text.contains(&format!("run: {}", first.run_id)), "{text}");
+}
+
+fn rev_parse(root: &Path, rev: &str) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["rev-parse", rev])
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+#[test]
+fn run_a_run_made_against_another_base_is_not_reused_and_record_uses_the_new_run() {
+    let fx = Fx::new("other-base");
+    fx.skip_s1();
+    fs::write(fx.repo.join("src/extra.rs"), "pub fn two() { /* x */ }\n").unwrap();
+    git(&fx.repo, &["add", "-A"]);
+    git(&fx.repo, &["commit", "-q", "-m", "second change"]);
+    let narrow = fx
+        .run_with(&Opts {
+            base: "HEAD~1",
+            ..Opts::default()
+        })
+        .unwrap();
+    assert!(!narrow.existing);
+    let calls = fx.calls("s2");
+    let ev = fx.paths.evidence_dir().join("feature-login.md");
+    let wide = fx
+        .run_with(&Opts {
+            record: Some(EvidenceTarget::Feature("login".into())),
+            ..Opts::default()
+        })
+        .unwrap();
+    assert!(!wide.existing, "a wider base must not reuse the narrow run");
+    assert_ne!(wide.run_id, narrow.run_id);
+    assert!(fx.calls("s2") > calls, "a new agent run started");
+    let text = fs::read_to_string(&ev).unwrap();
+    assert!(text.contains(&format!("run: {}", wide.run_id)), "{text}");
+    assert!(!text.contains(&narrow.run_id), "{text}");
+}
+
+#[test]
+fn run_the_same_base_by_ref_or_by_sha_reuses_the_run() {
+    let fx = Fx::new("same-base");
+    fx.skip_s1();
+    let first = fx.run();
+    let sha = rev_parse(&fx.repo, "main");
+    let again = fx
+        .run_with(&Opts {
+            base: Box::leak(sha.into_boxed_str()),
+            ..Opts::default()
+        })
+        .unwrap();
+    assert!(again.existing);
+    assert_eq!(again.run_id, first.run_id);
 }
 
 #[test]

@@ -14,7 +14,7 @@ Parent: [tech](../tech.md). Related: [trusted verification receipts](flow-truste
 
 ## Run store
 `.vibe/run/flow/reviews/<run>/`: `status.json`, `stages/`, `latest.json`, `report.md`, `verdict.json` (only with `--record`) and `run.lock`; per-feature `dismissed-<feature>.json` sits beside the runs. Run ids are `rev-<12 hex of candidate>-<n>`. `run.lock` is per run, never the runtime lock.
-- Reuse: a new request returns an existing run only when it is running, or done with `passed` or `gaps_found`, on the same candidate, host and feature. A `human_needed`, failed or stalled run is never reused. `--continue` always starts a fresh run and is exempt from the per-feature cap on automatic runs (`runs_per_feature`, default 5).
+- Reuse: a new request returns an existing run only when it is running, or done with `passed` or `gaps_found`, on the same candidate, base, host and feature. A `human_needed`, failed or stalled run is never reused. `--continue` always starts a fresh run and is exempt from the per-feature cap on automatic runs (`runs_per_feature`, default 5).
 
 ## Isolation
 - Each agent works in a scratch copy under the vibe state directory, never in the builder's tree: `git worktree add --detach` at HEAD plus an overlay of modified and untracked, non-ignored files. A mismatch of the tracked-and-untracked digest refuses the run.

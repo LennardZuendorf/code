@@ -917,19 +917,27 @@ fn store_an_unchanged_candidate_returns_the_existing_run_and_a_failed_run_does_n
     let store = Store::new(&paths);
     let d = digest(5);
     let f = Some("f");
-    assert_eq!(store.existing_run(&d, "claude", f).unwrap(), None);
+    assert_eq!(
+        store.existing_run(&d, "a1b2c3d", "claude", f).unwrap(),
+        None
+    );
     let run = store.create_run(&new_run(&d, f, false)).unwrap();
     let id = run.id().to_string();
     assert_eq!(
-        store.existing_run(&d, "claude", f).unwrap(),
+        store.existing_run(&d, "a1b2c3d", "claude", f).unwrap(),
         Some(id.clone()),
         "an open run is reused"
     );
     run.finish(RunState::Done, Some(Verdict::Passed), None, None)
         .unwrap();
-    assert_eq!(store.existing_run(&d, "claude", f).unwrap(), Some(id));
     assert_eq!(
-        store.existing_run(&digest(6), "claude", f).unwrap(),
+        store.existing_run(&d, "a1b2c3d", "claude", f).unwrap(),
+        Some(id)
+    );
+    assert_eq!(
+        store
+            .existing_run(&digest(6), "a1b2c3d", "claude", f)
+            .unwrap(),
         None,
         "another candidate has none"
     );
@@ -939,7 +947,9 @@ fn store_an_unchanged_candidate_returns_the_existing_run_and_a_failed_run_does_n
         .finish(RunState::Failed, None, Some("host exited early"), None)
         .unwrap();
     assert_eq!(
-        store.existing_run(&digest(7), "claude", f).unwrap(),
+        store
+            .existing_run(&digest(7), "a1b2c3d", "claude", f)
+            .unwrap(),
         None,
         "a failed run is retried"
     );
@@ -951,7 +961,12 @@ fn store_a_done_human_needed_run_is_not_reused() {
     let store = Store::new(&paths);
     let d = digest(8);
     done_run(&store, &d, Some("f"), "claude", Some(Verdict::HumanNeeded));
-    assert_eq!(store.existing_run(&d, "claude", Some("f")).unwrap(), None);
+    assert_eq!(
+        store
+            .existing_run(&d, "a1b2c3d", "claude", Some("f"))
+            .unwrap(),
+        None
+    );
 }
 
 #[test]
@@ -961,13 +976,17 @@ fn store_a_done_gaps_found_run_is_reused_and_the_newest_complete_run_wins() {
     let d = digest(9);
     let gaps = done_run(&store, &d, Some("f"), "claude", Some(Verdict::GapsFound));
     assert_eq!(
-        store.existing_run(&d, "claude", Some("f")).unwrap(),
+        store
+            .existing_run(&d, "a1b2c3d", "claude", Some("f"))
+            .unwrap(),
         Some(gaps)
     );
     done_run(&store, &d, Some("f"), "claude", Some(Verdict::HumanNeeded));
     let passed = done_run(&store, &d, Some("f"), "claude", Some(Verdict::Passed));
     assert_eq!(
-        store.existing_run(&d, "claude", Some("f")).unwrap(),
+        store
+            .existing_run(&d, "a1b2c3d", "claude", Some("f"))
+            .unwrap(),
         Some(passed),
         "an incomplete newer run is skipped for the complete one"
     );
@@ -980,35 +999,65 @@ fn store_a_run_for_another_host_or_feature_is_not_reused() {
     let d = digest(10);
     let id = done_run(&store, &d, Some("f"), "claude", Some(Verdict::Passed));
     assert_eq!(
-        store.existing_run(&d, "opencode", Some("f")).unwrap(),
+        store
+            .existing_run(&d, "a1b2c3d", "opencode", Some("f"))
+            .unwrap(),
         None,
         "another host"
     );
     assert_eq!(
-        store.existing_run(&d, "claude", Some("g")).unwrap(),
+        store
+            .existing_run(&d, "a1b2c3d", "claude", Some("g"))
+            .unwrap(),
         None,
         "another feature"
     );
     assert_eq!(
-        store.existing_run(&d, "claude", None).unwrap(),
+        store.existing_run(&d, "a1b2c3d", "claude", None).unwrap(),
         None,
         "no feature is not feature f"
     );
     let bare = done_run(&store, &digest(11), None, "claude", Some(Verdict::Passed));
     assert_eq!(
-        store.existing_run(&digest(11), "claude", None).unwrap(),
+        store
+            .existing_run(&digest(11), "a1b2c3d", "claude", None)
+            .unwrap(),
         Some(bare),
         "both absent match"
     );
     assert_eq!(
         store
-            .existing_run(&digest(11), "claude", Some("f"))
+            .existing_run(&digest(11), "a1b2c3d", "claude", Some("f"))
             .unwrap(),
         None
     );
     assert_eq!(
-        store.existing_run(&d, "claude", Some("f")).unwrap(),
+        store
+            .existing_run(&d, "a1b2c3d", "claude", Some("f"))
+            .unwrap(),
         Some(id)
+    );
+}
+
+#[test]
+fn store_a_run_for_another_base_is_not_reused_and_the_same_base_is() {
+    let (_root, paths) = flow_paths("store-base");
+    let store = Store::new(&paths);
+    let d = digest(12);
+    let id = done_run(&store, &d, Some("f"), "claude", Some(Verdict::Passed));
+    assert_eq!(
+        store
+            .existing_run(&d, "ffffffffffff", "claude", Some("f"))
+            .unwrap(),
+        None,
+        "another base"
+    );
+    assert_eq!(
+        store
+            .existing_run(&d, "a1b2c3d", "claude", Some("f"))
+            .unwrap(),
+        Some(id),
+        "the same base"
     );
 }
 
@@ -1191,7 +1240,7 @@ fn store_ids_and_paths_are_confined_to_the_run_directory() {
     );
     assert!(
         Store::new(&paths2)
-            .existing_run(&digest(99), "claude", None)
+            .existing_run(&digest(99), "a1b2c3d", "claude", None)
             .is_err()
     );
 }
@@ -1235,7 +1284,12 @@ fn store_broken_run_directories_are_skipped_by_every_reader() {
     plant_broken_runs(&root, "00000000001f");
     plant_broken_runs(&root, "00000000001e");
 
-    assert_eq!(store.existing_run(&d, "claude", Some("f")).unwrap(), None);
+    assert_eq!(
+        store
+            .existing_run(&d, "a1b2c3d", "claude", Some("f"))
+            .unwrap(),
+        None
+    );
     assert_eq!(store.automatic_runs("f").unwrap(), 1);
     store.check_cap("f", 5, false).unwrap();
     store.prior("f", &d).unwrap();
@@ -1243,7 +1297,7 @@ fn store_broken_run_directories_are_skipped_by_every_reader() {
     assert_eq!(run.id(), "rev-00000000001f-3");
     assert_eq!(
         store
-            .existing_run(&d, "claude", Some("f"))
+            .existing_run(&d, "a1b2c3d", "claude", Some("f"))
             .unwrap()
             .as_deref(),
         Some("rev-00000000001f-3"),

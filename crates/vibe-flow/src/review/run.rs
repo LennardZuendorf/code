@@ -269,7 +269,7 @@ pub fn execute(
     };
     let store = Store::new(cx.paths);
     if !opts.explicit {
-        match store.existing_run(&candidate, profile.id, opts.feature) {
+        match store.existing_run(&candidate, &loaded.branch_point, profile.id, opts.feature) {
             Ok(Some(id)) => {
                 on_run(&id, true);
                 return existing(cx, &store, &id, opts.record);
