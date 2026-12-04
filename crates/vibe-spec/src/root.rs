@@ -43,11 +43,12 @@ pub const SPEC_MODE_KEY: &str = "specMode";
 /// The [`SPEC_MODE_KEY`] value for a repository that runs setup and quick only.
 pub const SPEC_LESS: &str = "spec-less";
 
-/// True when discovery finds no spec root. Setup records the mode, but routing and doctor
-/// follow discovery: a `docs/spec/`, `.spec/`, config `root` or `$VIBE_SPEC_ROOT` always wins. // literal
+/// True only when discovery finds nothing. A broken `.vibe/spec.json`, a config
+/// `root` that names no directory, or an env root that does not exist is an error,
+/// never a healthy spec-less repository; callers surface that error instead.
 pub fn is_spec_less(project: &Path) -> bool {
     let env = std::env::var_os("VIBE_SPEC_ROOT");
-    discover(project, None, env.as_deref()).is_err()
+    matches!(discover(project, None, env.as_deref()), Err(Miss::NotFound))
 }
 
 /// A found spec root.
@@ -458,4 +459,27 @@ pub fn command(
     }
     v["layout"] = json!(crate::layered::detect(&root.dir).as_str());
     (exit::OK, format!("{v}\n").into_bytes())
+}
+
+#[cfg(test)]
+mod spec_less_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::is_spec_less;
+    use std::fs;
+    use vibe_core::testscratch::scratch;
+
+    #[test]
+    fn a_broken_config_or_missing_root_is_not_spec_less() {
+        // Any set `$VIBE_SPEC_ROOT` also makes discovery miss `NotFound`, so these
+        // assertions hold whatever the ambient environment holds.
+        let root = scratch("vibe-spec", "not-spec-less");
+        fs::create_dir_all(root.join(".vibe")).unwrap();
+        let config = root.join(".vibe").join("spec.json");
+        fs::write(&config, "{ nope\n").unwrap();
+        assert!(!is_spec_less(&root), "a malformed config is an error");
+        fs::write(&config, "{\"root\": \"absent\"}\n").unwrap();
+        assert!(!is_spec_less(&root), "a missing named root is an error");
+        fs::write(&config, "{\"root\": 7}\n").unwrap();
+        assert!(!is_spec_less(&root), "a typed root is an error");
+    }
 }
