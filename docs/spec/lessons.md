@@ -1219,3 +1219,15 @@ Tags make entries retrievable — scan for tags matching the work in hand.
 **Rule:** When a differential must tolerate a designed divergence, state the expected value of each divergent cell on both sides (engine warn, bash allow) and keep every other cell compared. Never skip a cell, and never assert a string the pre-change output already carries.
 **Tags:** tests, parity, differential, policy
 **Date:** 2026-12-04
+
+### Dogfood a reviewer on its own branch before trusting its fakes
+**Pattern:** `vibe-review` passed 400+ fakehost tests and every planted mutant, then six live runs against the real `claude` CLI on its own branch each found a defect the fakes could not: briefs without the diff (real bugs filed as pre-existing), comment stripping that hid code in the diff, prompts over ARG_MAX, nested agent worktrees breaking the candidate digest, cached incomplete runs reused on retry, and dismissals lasting one run.
+**Rule:** A tool that drives real agents ships only after it has reviewed a real change end to end with the real host, including the large-input path and the repo layout its users actually have (nested worktrees). Each live defect gets a fakehost test that would have caught it.
+**Tags:** review, testing, dogfood, agents, headless, fakes
+**Date:** 2026-12-04
+
+### Restoring a mutated file must refresh its mtime
+**Pattern:** A mutation harness restored files with `shutil.move` from a backup copy, which kept the backup's older mtime. Cargo saw the source as older than the mutant's build and kept the mutated binary, so the "real" code appeared to fail its own new test.
+**Rule:** After restoring a mutant, `touch` the file (or write it fresh) so it is newer than the last build; confirm the real tree passes on a forced rebuild before trusting any mutant verdict.
+**Tags:** testing, mutation-testing, cargo, verification
+**Date:** 2026-12-04

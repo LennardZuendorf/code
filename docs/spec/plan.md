@@ -51,4 +51,4 @@ Rust Instruct is active planning again. The trusted Flow runner precedes TUI wor
 | spec-less-mode | [A repository without a spec root is a recorded mode, not a setup failure](features/spec-less-mode/tech.md); setup, quick and doctor stay usable in cloud containers | IN PROGRESS |
 | conductor-role | [Root conductor doctrine, accept clauses, conduct rubric, actor-aware root-write warn, delegate-returned event, status/dispatch verbs](features/conductor-role/product.md); [#147](https://github.com/LennardZuendorf/vibe/pull/147) | IN PROGRESS |
 | plugin-defaults | [Install `superpowers` (all plugin hosts) and `feature-dev` (Claude) from the official marketplace, with CLI and `store.json` overrides](features/plugin-defaults/product.md); doctor and uninstall follow | IN PROGRESS |
-| vibe-review | `vibe review`: unattended headless review for the verify states on every supported host; three stages, per-finding verifiers, derived verdict and evidence; report-only | IN PROGRESS |
+| vibe-review | [`vibe-flow review`: headless review with derived, gate-bound evidence](tech/flow-review.md); merged review findings fixed; claude host only | DONE |
