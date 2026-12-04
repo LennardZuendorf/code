@@ -41,11 +41,11 @@ Strategy owns the spec's rules: principles, requirements, decisions and mileston
 
 ## feature
 
-For a named feature, read lessons and the root hubs when a spec root exists, then create the design through `superpowers:brainstorming`. The design's `## Context` names what it serves and the rules that constrain it, or `none`. A feature conforms to the spec and never edits its rules; a conflict becomes a `questions/tension-<slug>.md` note for strategy; use `code-explorer` for trace and `code-architect` for needed sketches. Create the plan through `superpowers:writing-plans`. Plans link with `Spec:` to the design and define verification for each task. Executors are `superpowers:executing-plans` or `superpowers:subagent-driven-development`; implement with TDD and use `superpowers:receiving-code-review` on review re-entry. Verify each plan task, use `superpowers:systematic-debugging` for failed checks, record evidence, and route findings to implementation or planning. Verify review (`superpowers:requesting-code-review`) checks the change against the rules the Context cites. On completion, promote only the shape changes the design declared, resolve or carry tension notes to the PR, remove the artifacts with `vibe-spec promote <feature> --done`, regenerate active rules, and finish the branch last. Without a spec root, `git rm` the `docs/superpowers/` artifacts and append lessons to the `<!-- vibe:lessons -->` section of `AGENTS.md`.
+For a named feature, read lessons and the root hubs when a spec root exists, then create the design through `superpowers:brainstorming`. The design's `## Context` names what it serves and the rules that constrain it, or `none`. A feature conforms to the spec and never edits its rules; a conflict becomes a `questions/tension-<slug>.md` note (`type: question`) for strategy; use `code-explorer` for trace and `code-architect` for needed sketches. Create the plan through `superpowers:writing-plans`. Plans link with `Spec:` to the design and define verification for each task. Executors are `superpowers:executing-plans` or `superpowers:subagent-driven-development`; implement with TDD and use `superpowers:receiving-code-review` on review re-entry. Verify each plan task, use `superpowers:systematic-debugging` for failed checks, record evidence, and route findings to implementation or planning. Verify review (`superpowers:requesting-code-review`) checks the change against the rules the Context cites. On completion, promote only the shape changes the design declared, resolve or carry tension notes to the PR, remove the artifacts with `vibe-spec promote <feature> --done`, regenerate active rules, and finish the branch last with `superpowers:finishing-a-development-branch`. Without a spec root, `git rm` the `docs/superpowers/` artifacts and append lessons to a `## Lessons` section after the managed block of `AGENTS.md`.
 
 ## quick
 
-Read lessons and classify the request. For defects, use systematic debugging to diagnose before the fix; otherwise scope the bounded change and its verification. Keep quick work to three files with no unknowns. If scope grows, announce and confirm escalation to `feature.design`. Apply TDD with one reproducing test for bug-shaped changes; on review re-entry, use `receiving-code-review`. Verify and review the change, record evidence, and add a tagged durable lesson only when one surfaced; without a spec root it goes to the `<!-- vibe:lessons -->` section of `AGENTS.md`.
+Read lessons and classify the request. For defects, use systematic debugging to diagnose before the fix; otherwise scope the bounded change and its verification. Keep quick work to three files with no unknowns. If scope grows, announce and confirm escalation to `feature.design`. Apply TDD with one reproducing test for bug-shaped changes; on review re-entry, use `receiving-code-review`. Verify and review the change, record evidence, and add a tagged durable lesson only when one surfaced; without a spec root it goes to a `## Lessons` section after the managed block of `AGENTS.md`.
 
 ## verify
 
@@ -76,7 +76,7 @@ skill=vibe · apply requested setup: instructions, .agents/flow data, baseline s
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:strategy.brainstorm -->
-skill=vibe · delegate superpowers:brainstorming (sonnet) · read hubs, decisions index, questions/tension-*, lessons · scratch only · accept: direction stated · human gate · approval → vibe-flow state set strategy.spec --confirm
+skill=vibe · no spec root → /spec setup · delegate superpowers:brainstorming (sonnet) · read hubs, decisions, tensions, lessons · scratch only · accept: direction stated · human gate · approval → vibe-flow state set strategy.spec --confirm
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:strategy.spec -->
@@ -84,7 +84,7 @@ skill=vibe · delegate spec (sonnet) · rules: hubs, decisions, milestones · re
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:feature.design -->
-skill=vibe · delegate superpowers:brainstorming (opus, topic=<feature>) · read lessons + hubs · write docs/superpowers/specs/*-<feature>-design.md with ## Context (Serves, Constrained-by | none) · rule conflict → conform or questions/tension-<slug>.md · accept: design exists · done → vibe-flow state set feature.plan
+skill=vibe · delegate superpowers:brainstorming (opus, topic=<feature>) · read lessons + hubs · write docs/superpowers/specs/*-<feature>-design.md + ## Context (Serves, Constrained-by) · rule conflict → conform or questions/tension-<slug>.md · accept: design exists · done → vibe-flow state set feature.plan
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:feature.plan -->
@@ -92,7 +92,7 @@ skill=vibe · delegate superpowers:writing-plans (sonnet) · write docs/superpow
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:feature.impl -->
-skill=vibe · delegate executing-plans | subagent-driven-development (sonnet) + TDD · write src/**, tests/** · freeze docs/spec/** + docs/superpowers/** · cite plan tasks · accept: each plan task has a passing test · review re-entry: receiving-code-review · done → vibe-flow state set feature.verify
+skill=vibe · delegate executing-plans | subagent-driven-development (sonnet) + TDD · write src/**, tests/** · freeze docs/spec/** + docs/superpowers/** · cite plan tasks · accept: each plan task has a passing test · re-entry: receiving-code-review · done → vibe-flow state set feature.verify
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:feature.verify -->
@@ -100,7 +100,7 @@ skill=vibe · delegate superpowers:verification-before-completion + requesting-c
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:feature.compound -->
-skill=vibe · append tagged lesson · promote declared shape changes only · tension notes resolved or carried to PR · vibe-spec promote <feature> --done · regen rules · superpowers:finishing-a-development-branch (opus) last · accept: lesson, branch done · done → vibe-flow state set idle
+skill=vibe · append tagged lesson · promote declared shape changes only · tension notes resolved or carried to PR · vibe-spec promote <feature> --done (no spec: git rm) · regen rules · finishing-a-development-branch (opus) last · accept: lesson, branch done · done → vibe-flow state set idle
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:quick.triage -->

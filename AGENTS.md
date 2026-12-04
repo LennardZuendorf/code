@@ -16,7 +16,7 @@
 
 1. **ASK** — clarify requirements; no assumptions.
 2. **PLAN** — break down, read `docs/spec/`, present approach.
-3. **CONFIRM** — approval happens at the two human gates (plan→impl, verify→ship), not before every action.
+3. **CONFIRM** — approval happens at the human gates (plan→impl, verify→ship, strategy direction), not before every action.
 4. **EXECUTE** — implement step-by-step; verify before claiming done.
 
 - MUST read `docs/spec/` before writing code.
@@ -154,7 +154,7 @@ Fallback features: `docs/spec/features/<feature>/{product,tech}.md` required;
 <!-- Managed by vibe (merge-agents.sh); replaced on setup.apply / install.
      Content outside these markers, including vibe:active-rules, is user-owned. -->
 This project runs the **vibe flow**, a spec-first workflow harness. The spec root (`docs/spec/`, or legacy `.spec/`) is durable memory; sessions are ephemeral.
-Read the specs before writing code. Features conform to the spec; only strategy changes its rules. A flow-only install has no spec tree; lessons then go to a `<!-- vibe:lessons -->` section in this file.
+Read the specs before writing code. Features conform to the spec; only strategy changes its rules. A flow-only install has no spec tree; lessons then go to a `## Lessons` section after these markers.
 ## Session start
 1. Read the spec root's `lessons.md` and `plan.md` when present.
 2. Load `docs/superpowers/specs/*-<name>-design.md` and `docs/superpowers/plans/*-<name>.md`; fallback: `docs/spec/features/<name>/{product,tech,plan}.md`.

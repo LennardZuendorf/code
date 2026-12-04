@@ -28,12 +28,15 @@ Seven clauses.
   approves the direction before rules change.
 - *No spec root.* A repo without a spec root is a normal mode, not an error. The
   feature and quick flows run with `Context: none`. Strategy needs `/spec setup`
-  first. Lessons go to a managed `vibe:lessons` block in `AGENTS.md`.
+  first. Lessons go to a hand-appended `## Lessons` section after the managed
+  block of `AGENTS.md`.
 - *Not a backlog.* The root plan holds milestones and current focus. Feature status
   comes from the feature layer (`vibe-spec feature status`), not from root rows.
 - *Carried.* The `check-drift` plan-row rule (every live fallback feature folder
   named in the root plan) contradicts the backlog clause. It retires in a follow-up
   together with its frozen oracle pin; until then fallback features keep their row.
+  Policy guards the hubs and `decisions/`; rule notes under `concepts/` rely on
+  the orders and review until a follow-up guards them.
 
 **Why:** a spec that features rewrite drifts towards whatever was built last and
 stops constraining the next change. Keeping rules strategy-owned keeps them a

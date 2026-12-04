@@ -4,7 +4,7 @@
 <!-- Managed by vibe (merge-agents.sh); replaced on setup.apply / install.
      Content outside these markers, including vibe:active-rules, is user-owned. -->
 This project runs the **vibe flow**, a spec-first workflow harness. The spec root (`docs/spec/`, or legacy `.spec/`) is durable memory; sessions are ephemeral.
-Read the specs before writing code. Features conform to the spec; only strategy changes its rules. A flow-only install has no spec tree; lessons then go to a `<!-- vibe:lessons -->` section in this file.
+Read the specs before writing code. Features conform to the spec; only strategy changes its rules. A flow-only install has no spec tree; lessons then go to a `## Lessons` section after these markers.
 ## Session start
 1. Read the spec root's `lessons.md` and `plan.md` when present.
 2. Load `docs/superpowers/specs/*-<name>-design.md` and `docs/superpowers/plans/*-<name>.md`; fallback: `docs/spec/features/<name>/{product,tech,plan}.md`.

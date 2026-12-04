@@ -43,11 +43,11 @@ A strategy session starts from the current direction: read the four hubs, the de
 
 ## Spec tension
 
-A feature never edits a rule. When its design conflicts with one, write `<root>/questions/tension-<slug>.md` (`type: question`): the rule, the conflict, the options. The note is **branch-local**. Before a pull request, strategy resolves it, or its text moves into the PR description or an issue; then delete the note. `vibe-spec check-drift --pre-merge` fails while a tension note remains.
+A feature never edits a rule. When its design conflicts with one, write `<root>/questions/tension-<slug>.md` (`type: question`; `check-drift` tracks it, no hub link needed): the rule, the conflict, the options. The note is **branch-local**. Before a pull request, strategy resolves it, or its text moves into the PR description or an issue; then delete the note. `vibe-spec check-drift --pre-merge` fails while a tension note remains.
 
 ## No spec root
 
-A repo without a spec root is a normal mode. Feature and quick work run with `Context: none` and read whatever context the repo has (README, `AGENTS.md`). Strategy needs `/spec setup` first. Lessons go to the managed `vibe:lessons` block in `AGENTS.md`.
+A repo without a spec root is a normal mode. Feature and quick work run with `Context: none` and read whatever context the repo has (README, `AGENTS.md`). Strategy needs `/spec setup` first. Lessons go to a `## Lessons` section after the managed block of `AGENTS.md`.
 
 ## Writing order
 
