@@ -52,6 +52,147 @@ pub fn changed_files(root: &Path, branch_point: &str) -> Result<Vec<String>, Str
     Ok(set.into_iter().collect())
 }
 
+/// Most diff lines in one brief.
+pub const DIFF_LINE_CAP: usize = 4000;
+/// Largest untracked file rendered as an addition, in bytes.
+const UNTRACKED_BYTE_CAP: u64 = 1_000_000;
+
+/// The engine's own output, not the change: left out of the candidate digest,
+/// the scratch copy, the changed-file list and the diff.
+pub fn engine_output(path: &str) -> bool {
+    path.starts_with(".vibe/run/flow/") || path.starts_with("target/")
+}
+
+/// The unified diff of a worktree against its branch point, capped.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChangeDiff {
+    /// At most [`DIFF_LINE_CAP`] lines.
+    pub text: String,
+    /// Lines before the cap.
+    pub total_lines: usize,
+    pub cut: bool,
+}
+
+impl ChangeDiff {
+    fn capped(text: &str, total_lines: usize, cut: bool) -> ChangeDiff {
+        let kept: Vec<&str> = text.lines().take(DIFF_LINE_CAP).collect();
+        let cut = cut || kept.len() < total_lines;
+        let mut out = kept.join("\n");
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        ChangeDiff {
+            text: out,
+            total_lines,
+            cut,
+        }
+    }
+
+    pub fn kept_lines(&self) -> usize {
+        self.text.lines().count()
+    }
+
+    /// Concatenate several diffs, capping the whole.
+    pub fn merge(parts: &[&ChangeDiff]) -> ChangeDiff {
+        if let [one] = parts {
+            return (*one).clone();
+        }
+        let text: String = parts.iter().map(|p| p.text.as_str()).collect();
+        let total = parts.iter().map(|p| p.total_lines).sum();
+        let cut = parts.iter().any(|p| p.cut);
+        ChangeDiff::capped(&text, total, cut)
+    }
+
+    /// The engine's note about a cut, for the brief and the stage report.
+    pub fn cut_note(&self) -> Option<String> {
+        self.cut.then(|| {
+            format!(
+                "diff cut at {} of {} lines",
+                self.kept_lines(),
+                self.total_lines
+            )
+        })
+    }
+}
+
+fn added_file(path: &str, prefix: &str, bytes: &[u8]) -> String {
+    let name = format!("{prefix}{path}");
+    let mut out = format!("diff --git a/{name} b/{name}\nnew file mode 100644\n");
+    if bytes.contains(&0) {
+        out.push_str(&format!("Binary file {name} added\n"));
+        return out;
+    }
+    let text = String::from_utf8_lossy(bytes);
+    let lines: Vec<&str> = text.lines().collect();
+    out.push_str(&format!(
+        "--- /dev/null\n+++ b/{name}\n@@ -0,0 +1,{} @@\n",
+        lines.len()
+    ));
+    for l in lines {
+        out.push('+');
+        out.push_str(l);
+        out.push('\n');
+    }
+    out
+}
+
+/// The change under review: committed, staged and unstaged edits against
+/// `branch_point`, then untracked files as additions. Engine output is left
+/// out. `prefix` (for example `"api/"`) is put in front of every path.
+pub fn change_diff(root: &Path, branch_point: &str, prefix: &str) -> Result<ChangeDiff, String> {
+    if branch_point.is_empty() || branch_point.starts_with('-') {
+        return Err(format!("{branch_point:?} is not a usable branch point"));
+    }
+    let src = format!("--src-prefix=a/{prefix}");
+    let dst = format!("--dst-prefix=b/{prefix}");
+    let mut text = git(
+        root,
+        &[
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            &src,
+            &dst,
+            branch_point,
+            "--",
+            ".",
+            ":(top,exclude).vibe/run/flow",
+            ":(top,exclude)target",
+        ],
+    )?;
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    let untracked = git(root, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+    let mut names: Vec<&str> = untracked
+        .split('\0')
+        .filter(|p| !p.is_empty() && !engine_output(p))
+        .collect();
+    names.sort_unstable();
+    for name in names {
+        let full = root.join(name);
+        let Ok(meta) = std::fs::symlink_metadata(&full) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        if meta.len() > UNTRACKED_BYTE_CAP {
+            text.push_str(&format!(
+                "diff --git a/{prefix}{name} b/{prefix}{name}\nnew file {prefix}{name} not shown: {} bytes\n",
+                meta.len()
+            ));
+            continue;
+        }
+        if let Ok(bytes) = std::fs::read(&full) {
+            text.push_str(&added_file(name, prefix, &bytes));
+        }
+    }
+    let total = text.lines().count();
+    Ok(ChangeDiff::capped(&text, total, false))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UsedFile {
     pub path: String,
@@ -310,6 +451,7 @@ pub struct BriefContext<'a> {
     pub instructions: &'a Instructions,
     pub changed_files: &'a [String],
     pub sensitive_changes: &'a [String],
+    pub diff: &'a ChangeDiff,
     pub prior: &'a [Prior],
     pub requirement: Option<&'a str>,
     pub under_verification: Option<&'a Finding>,
@@ -417,6 +559,21 @@ pub fn for_role(role: Role, ctx: &BriefContext) -> Brief {
     section(&mut t, "Changed files");
     for f in ctx.changed_files {
         t.push_str(&format!("- {f}\n"));
+    }
+    section(
+        &mut t,
+        "The change under review (diff against the branch point)",
+    );
+    t.push_str("You cannot run git, so the change is given here. Lines starting with + were added by this change and lines starting with - were removed by it. A finding on a + line is never pre_existing; pre_existing applies only to code the diff does not touch.\n");
+    if let Some(note) = ctx.diff.cut_note() {
+        t.push_str(&format!(
+            "Note: the {note}. Read the changed files for the rest.\n"
+        ));
+    }
+    if ctx.diff.text.is_empty() {
+        t.push_str("The diff is empty.\n");
+    } else {
+        t.push_str(&fence("diff against the branch point", &ctx.diff.text));
     }
     if !ctx.sensitive_changes.is_empty() {
         section(&mut t, "Sensitive-path changes");

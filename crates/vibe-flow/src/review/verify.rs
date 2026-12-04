@@ -12,7 +12,7 @@
 //! `must_fix` that falls past the cap fails closed.
 use super::brief::{self, BriefContext, Role};
 use super::finding::{Finding, FindingVerdict, Severity, StageId};
-use super::stage::{Raised, Shared, ask, changed_for, tier, workspace};
+use super::stage::{Raised, Shared, ask, changed_for, diff_for, tier, workspace};
 use serde_json::Value;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -100,6 +100,7 @@ fn verify_one(sh: &Shared, idx: usize, raised: &Raised) -> Result<Answer, String
     let ws = workspace(sh, &raised.wts, &format!("v{idx}"))?;
     let primary = &sh.wts[raised.wts[0]];
     let (changed, sensitive) = changed_for(sh, &raised.wts);
+    let diff = diff_for(sh, &raised.wts);
     let brief = brief::for_role(
         Role::Verifier,
         &BriefContext {
@@ -107,6 +108,7 @@ fn verify_one(sh: &Shared, idx: usize, raised: &Raised) -> Result<Answer, String
             instructions: &primary.instructions,
             changed_files: &changed,
             sensitive_changes: &sensitive,
+            diff: &diff,
             prior: &[],
             requirement: None,
             under_verification: Some(&raised.finding),

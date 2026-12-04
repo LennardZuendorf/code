@@ -1093,3 +1093,55 @@ fn run_refuses_before_any_work_on_an_undetermined_host() {
         "no run for a refusal"
     );
 }
+
+#[test]
+fn every_brief_carries_the_diff_and_the_cut_is_reported() {
+    let fx = Fx::new("diff-brief");
+    fx.skip_s1();
+    fs::write(
+        fx.repo.join("src/lib.rs"),
+        "pub fn one() { /* worktree_marker */ }\n",
+    )
+    .unwrap();
+    fs::write(fx.repo.join("src/new.rs"), "pub fn untracked_marker() {}\n").unwrap();
+    let big: String = (0..4500).map(|i| format!("big_{i}\n")).collect();
+    fs::write(fx.repo.join("src/zz_big.txt"), big).unwrap();
+    fs::create_dir_all(fx.repo.join(".vibe/run/flow")).unwrap();
+    fs::write(fx.repo.join(".vibe/run/flow/noise.txt"), "engine_marker\n").unwrap();
+    fx.script(
+        "s2",
+        &answer(vec![fnd("f-a", "should_fix", "src/lib.rs", 1)]),
+    );
+    fx.script("verify", &verdict("confirmed"));
+    let r = fx.run();
+    for p in [fx.prompt("s2", 1), fx.prompt("verify", 1)] {
+        assert!(
+            p.contains("## The change under review (diff against the branch point)"),
+            "{p}"
+        );
+        assert!(
+            p.contains("+pub fn one() { /* worktree_marker */ }"),
+            "working tree: {p}"
+        );
+        assert!(p.contains("+pub fn two() {}"), "committed new file: {p}");
+        assert!(
+            p.contains("+pub fn untracked_marker() {}"),
+            "untracked: {p}"
+        );
+        assert!(!p.contains("engine_marker"), "engine output: {p}");
+        assert!(p.contains("never pre_existing"), "{p}");
+        assert!(p.contains("diff cut at 4000 of"), "{p}");
+    }
+    let report: Value = serde_json::from_str(
+        &fs::read_to_string(
+            fx.paths
+                .reviews_dir()
+                .join(&r.run_id)
+                .join("stages/S-2.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let note = report["diff_cut"].as_str().unwrap();
+    assert!(note.starts_with("diff cut at 4000 of"), "{note}");
+}

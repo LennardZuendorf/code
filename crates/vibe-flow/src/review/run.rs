@@ -130,12 +130,6 @@ fn load_settings(venv: &VibeEnv, root: &Path, base: &str) -> Result<Loaded, RunE
     })
 }
 
-/// The candidate digest and the scratch copy leave these out: they are the
-/// engine's own output, not the change.
-fn engine_output(path: &str) -> bool {
-    path.starts_with(".vibe/run/flow/") || path.starts_with("target/")
-}
-
 fn prepare(roots: &[PathBuf], base: &str, loaded: &Loaded) -> Result<Vec<Worktree>, RunError> {
     let labels = stage::labels(roots);
     let mut out = Vec::new();
@@ -146,10 +140,16 @@ fn prepare(roots: &[PathBuf], base: &str, loaded: &Loaded) -> Result<Vec<Worktre
             settings::branch_point(root, base).map_err(RunError::Usage)?
         };
         let mut changed = brief::changed_files(root, &bp).map_err(RunError::Failed)?;
-        changed.retain(|p| !engine_output(p));
+        changed.retain(|p| !brief::engine_output(p));
         let instructions = brief::collect_instructions(root, &bp, &changed, &loaded.settings)
             .map_err(RunError::Failed)?;
         let sensitive = brief::sensitive_changes(&changed, &loaded.settings);
+        let prefix = if roots.len() > 1 {
+            format!("{}/", labels[i])
+        } else {
+            String::new()
+        };
+        let diff = brief::change_diff(root, &bp, &prefix).map_err(RunError::Failed)?;
         out.push(Worktree {
             root: root.clone(),
             label: labels[i].clone(),
@@ -158,6 +158,7 @@ fn prepare(roots: &[PathBuf], base: &str, loaded: &Loaded) -> Result<Vec<Worktre
             changed,
             instructions,
             sensitive,
+            diff,
         });
     }
     Ok(out)

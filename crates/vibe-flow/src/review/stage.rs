@@ -5,7 +5,9 @@
 //! agent answers one JSON document; an invalid answer is retried once in a new
 //! process with the errors and the first answer in the prompt. An agent that
 //! fails to answer makes its stage `could_not_run`, never "nothing found".
-use super::brief::{self, Brief, BriefContext, FILE_LINE_CAP, Instructions, Role, TOTAL_LINE_CAP};
+use super::brief::{
+    self, Brief, BriefContext, ChangeDiff, FILE_LINE_CAP, Instructions, Role, TOTAL_LINE_CAP,
+};
 use super::finding::{Finding, Rejection, StageId, id_ok, parse_finding};
 use super::gate::{Outcome, REASON_NO_REQUIREMENTS, REASON_ONE_WORKTREE, Stage};
 use super::host::{self, HostRun, Profile};
@@ -40,6 +42,9 @@ pub struct Worktree {
     pub changed: Vec<String>,
     pub instructions: Instructions,
     pub sensitive: Vec<String>,
+    /// The change against the branch point, paths prefixed with the label when
+    /// several worktrees are reviewed.
+    pub diff: ChangeDiff,
     /// Commit messages since the branch point: untrusted text.
     pub commits: String,
 }
@@ -375,6 +380,11 @@ pub(crate) fn changed_for(sh: &Shared, idxs: &[usize]) -> (Vec<String>, Vec<Stri
     (changed, sensitive)
 }
 
+pub(crate) fn diff_for(sh: &Shared, idxs: &[usize]) -> ChangeDiff {
+    let parts: Vec<&ChangeDiff> = idxs.iter().map(|i| &sh.wts[*i].diff).collect();
+    ChangeDiff::merge(&parts)
+}
+
 fn untrusted_for(sh: &Shared, idxs: &[usize]) -> Vec<(String, String)> {
     idxs.iter()
         .filter(|i| !sh.wts[**i].commits.trim().is_empty())
@@ -479,6 +489,7 @@ struct Review<'a> {
 }
 
 struct Reviewed {
+    diff_cut: Option<String>,
     parsed: Parsed,
     dropped_dismissed: usize,
     retried: bool,
@@ -496,6 +507,7 @@ fn review_once(sh: &Shared, r: &Review) -> Result<Reviewed, String> {
     let ws = workspace(sh, &r.idxs, r.tag)?;
     let primary = &sh.wts[r.idxs[0]];
     let (changed, sensitive) = changed_for(sh, &r.idxs);
+    let diff = diff_for(sh, &r.idxs);
     let mut untrusted = untrusted_for(sh, &r.idxs);
     untrusted.extend(r.reports.iter().cloned());
     let brief: Brief = brief::for_role(
@@ -505,6 +517,7 @@ fn review_once(sh: &Shared, r: &Review) -> Result<Reviewed, String> {
             instructions: &primary.instructions,
             changed_files: &changed,
             sensitive_changes: &sensitive,
+            diff: &diff,
             prior: sh.prior,
             requirement: r.requirement,
             under_verification: None,
@@ -528,6 +541,7 @@ fn review_once(sh: &Shared, r: &Review) -> Result<Reviewed, String> {
     parsed.findings.retain(|f| !skip.contains(f.id.as_str()));
     let dropped_dismissed = before - parsed.findings.len();
     Ok(Reviewed {
+        diff_cut: diff.cut_note(),
         parsed,
         dropped_dismissed,
         retried,
@@ -580,6 +594,7 @@ fn counts(r: &Reviewed) -> Vec<(&'static str, Value)> {
         ),
         ("dropped_dismissed", json!(r.dropped_dismissed)),
         ("retried", json!(r.retried)),
+        ("diff_cut", json!(r.diff_cut)),
     ]
 }
 
@@ -650,6 +665,7 @@ pub fn s2(sh: &Shared) -> StageResult {
     let mut dropped = 0;
     let mut dismissed_n = 0;
     let mut retried = false;
+    let mut cuts: Vec<String> = Vec::new();
     let mut per = Vec::new();
     for (i, wt) in sh.wts.iter().enumerate() {
         let r = Review {
@@ -666,7 +682,16 @@ pub fn s2(sh: &Shared) -> StageResult {
                 dropped += done.parsed.dropped_no_evidence;
                 dismissed_n += done.dropped_dismissed;
                 retried |= done.retried;
-                per.push(json!({ "worktree": wt.label, "outcome": "ran" }));
+                if let Some(c) = &done.diff_cut {
+                    cuts.push(if sh.wts.len() > 1 {
+                        format!("{}: {c}", wt.label)
+                    } else {
+                        c.clone()
+                    });
+                }
+                per.push(
+                    json!({ "worktree": wt.label, "outcome": "ran", "diff_cut": done.diff_cut }),
+                );
                 raised.extend(done.parsed.findings.into_iter().map(|finding| Raised {
                     finding,
                     wts: vec![i],
@@ -692,6 +717,10 @@ pub fn s2(sh: &Shared) -> StageResult {
             ("dropped_without_evidence", json!(dropped)),
             ("dropped_dismissed", json!(dismissed_n)),
             ("retried", json!(retried)),
+            (
+                "diff_cut",
+                json!((!cuts.is_empty()).then(|| cuts.join("; "))),
+            ),
             ("worktrees", Value::Array(per)),
         ],
     )
