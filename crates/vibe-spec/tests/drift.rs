@@ -451,3 +451,45 @@ fn hostile_children_are_never_read() {
     );
     assert!(!out.stderr.contains("panicked"), "{}", out.stderr);
 }
+
+const TENSION_MSG: &str = "spec tension note remains: .spec/questions/tension-auth.md — resolve it in strategy, or move it to the PR description or an issue, then delete it";
+
+#[test]
+fn spec_context_4_tension_note_warns_without_pre_merge() {
+    let p = project("dr-tension-warn");
+    write(&p, ".spec/plan.md", "x\n");
+    write(&p, ".spec/questions/tension-auth.md", "x\n");
+    let got = spec(&p, &["check-drift"], &[]);
+    assert_eq!(got.code, 0, "{}", got.stderr);
+    assert!(
+        got.stderr
+            .contains(&format!("check-drift: WARN: {TENSION_MSG}")),
+        "{}",
+        got.stderr
+    );
+}
+
+#[test]
+fn spec_context_4_tension_note_fails_pre_merge() {
+    let p = project("dr-tension-gate");
+    write(&p, ".spec/plan.md", "x\n");
+    write(&p, ".spec/questions/tension-auth.md", "x\n");
+    let got = spec(&p, &["check-drift", "--pre-merge"], &[]);
+    assert_eq!(got.code, 1, "{}", got.stderr);
+    assert!(
+        got.stderr
+            .contains(&format!("check-drift: ERROR: {TENSION_MSG}")),
+        "{}",
+        got.stderr
+    );
+}
+
+#[test]
+fn spec_context_4_unrelated_question_notes_are_not_tension() {
+    let p = project("dr-tension-none");
+    write(&p, ".spec/plan.md", "x\n");
+    write(&p, ".spec/questions/resolved-questions.md", "x\n");
+    let got = spec(&p, &["check-drift", "--pre-merge"], &[]);
+    assert_eq!(got.code, 0, "{}", got.stderr);
+    assert!(!got.stderr.contains("tension"), "{}", got.stderr);
+}

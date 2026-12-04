@@ -16,7 +16,7 @@
 
 1. **ASK** — clarify requirements; no assumptions.
 2. **PLAN** — break down, read `docs/spec/`, present approach.
-3. **CONFIRM** — approval happens at the two human gates (plan→impl, verify→ship), not before every action.
+3. **CONFIRM** — approval happens at the human gates (plan→impl, verify→ship, strategy direction), not before every action.
 4. **EXECUTE** — implement step-by-step; verify before claiming done.
 
 - MUST read `docs/spec/` before writing code.
@@ -154,16 +154,17 @@ Fallback features: `docs/spec/features/<feature>/{product,tech}.md` required;
 <!-- Managed by vibe (merge-agents.sh); replaced on setup.apply / install.
      Content outside these markers, including vibe:active-rules, is user-owned. -->
 This project runs the **vibe flow**, a spec-first workflow harness. The spec root (`docs/spec/`, or legacy `.spec/`) is durable memory; sessions are ephemeral.
-Read the specs before writing code. A flow-only install has no spec tree.
+Read the specs before writing code. Features conform to the spec; only strategy changes its rules. A flow-only install has no spec tree.
 ## Session start
 1. Read the spec root's `lessons.md` and `plan.md` when present.
 2. Load `docs/superpowers/specs/*-<name>-design.md` and `docs/superpowers/plans/*-<name>.md`; fallback: `docs/spec/features/<name>/{product,tech,plan}.md`.
 3. Read `{flow, phase, feature}` from `.vibe/run/flow/state.json` when present, otherwise `.agents/skills/vibe/state.json`. Only absence means `idle`; report a present invalid cursor. Resume the linked `vibe` skill.
 ## Working model
 `design → plan →[gate] impl → verify →[gate] compound`
-Most transitions auto-advance. Two edges are **human gates**: get explicit approval before crossing: plan → impl, and verify → ship. Other edges need no pause.
+Most transitions auto-advance. These edges are **human gates**: get explicit approval before crossing: plan → impl, and verify → ship. Other edges need no pause.
+Strategy has a third gate: the human approves the direction before brainstorm → spec.
 `/flow <flow.phase> [feature] [confirm]` carries the feature; literal `confirm` crosses a gated edge. Never hand-edit `state.json`. The underlying command is `vibe flow state set <flow.phase> [feature]`.
-`vibe flow state set` refuses a gated edge without `--confirm`, and no hook checks the approval was real; honor the two approvals yourself — a literal reply from the user naming the gate (`approve plan`). Silence, another gate, or your own judgement is not approval.
+`vibe flow state set` refuses a gated edge without `--confirm`, and no hook checks the approval was real; honor the approvals yourself — a literal reply from the user naming the gate (`approve plan`). Silence, another gate, or your own judgement is not approval.
 Before the first write, state the state, the spec or plan reference (or `none`), and `plan approved: yes|no`, then run `vibe flow policy decide <path>`. No write to source, tests or specs without an approved plan, unless the change is at most 3 files, no unknowns, no interface/schema/contract change — past that, stop and ask. No spec root (`vibe-spec root` exits 3): ask first, never create one. Done means the real output of the checks that cover the change, `vibe-spec validate` included where a root exists; no output, no claim.
 ## Precedence and policy
 The cursor owns sequencing and artifact destinations; delegated skills own method. Follow current-state orders from the linked `vibe` skill, resolved by `vibe flow orders`,
@@ -199,9 +200,9 @@ confirmations, code, paths and commands full and byte-exact.
 
 - 📌 **A guard is only as strong as the capability it bans, not the spelling it matches** — When a guard is evaded, do not add a pattern for the evasion — that buys exactly one round. Close the *capability*: state the invariant as "no module may obtain X by any means unless allowlisted", then find the mechanical property that makes it true regardless of syntax. Match against the whole comment-stripped file, never per line. Close the scanned set under whatever relation the attacker can traverse (here, module resolution — which covers static `import`, `import()`, `require`, and `createRequire` without naming any of them). Pin exemptions by exact line *and occurrence count*, never by file. And require the implementer to produce the list of evasions it tried against its **own** fix, including the ones that failed — the round that finally held was the first to produce that artifact.
 - 📌 **Porting a script destroys the oracle that proves the port — freeze it first** — When replacing an implementation, copy its predecessor into the test tree as a frozen oracle **before** the first line of the replacement is written, and make differential comparison part of the suite. Prioritise by blast radius: anything that can block, delete, or halt gets its oracle frozen first. Where an oracle disagrees with *itself* across its own code paths, follow the fail-safe branch and pin the divergence with a control — losing one turn of enforcement is recoverable, wedging a session is not.
+- **Pin a designed divergence per cell, never by skipping it** — When a differential must tolerate a designed divergence, state the expected value of each divergent cell on both sides (engine warn, bash allow) and keep every other cell compared. Never skip a cell, and never assert a string the pre-change output already carries.
 - **Brace shell variables before refspec colons** — Brace interpolated variable names before a refspec colon, and quote the complete refspec.
 - **Isolate baseline and candidate Cargo targets** — Give baseline and candidate source trees distinct `CARGO_TARGET_DIR` paths. Run candidate verification again in its own target after a baseline comparison.
-- **A scope guard is not cleanup when the fleet kills runs** — This narrows the 2026-11-02 rule for aborted data. A scope reserves its container, then writes a record of what it owns (`<root>/.live/<pid>-<started>-<n>.json`: container name, marker, pid, device, inode) *before* it puts anything in it, and retires that record on drop. A later reservation in the same root reclaims a container only when all of the record still proves it: the OS says the pid is gone, the name is one plain component inside that root, device and inode match, the marker matches byte for byte, and the record was claimed by rename first. Age and a `vibe-*` name still prove nothing. Never hardlink an executable into a fixture that changes its mode or contents — the fixture takes its own copy — because a link shares the inode with the build output.
 <!-- vibe:active-rules:end -->
 
 <!-- vibe:rules -->
@@ -217,9 +218,10 @@ disagree. Edit the rules, never this text.
 - `.vibe/run/flow/state.json`, `.agents/skills/vibe/state.json`, `.agents/flow/state.json` — otherwise: block — state.json is written only via set-state.sh, never by direct edit
 - `.spec/lessons.md` — `feature.compound`, `setup.apply`, `strategy.spec`, `quick.verify`: allow; otherwise: block — .spec/lessons.md is writable only during feature.compound, setup.apply, strategy.spec, or quick.verify (current: the current state)
 - `docs/spec/lessons.md` — `feature.compound`, `setup.apply`, `strategy.spec`, `quick.verify`: allow; otherwise: block — docs/spec/lessons.md is writable only during feature.compound, setup.apply, strategy.spec, or quick.verify (current: the current state)
-- `.spec/product.md`, `.spec/tech.md`, `.spec/design.md`, `.spec/plan.md` — `strategy.spec`, `feature.compound`, `setup.apply`: allow; otherwise: block — root .spec specs are writable only during strategy.spec, feature.compound, or setup.apply (current: the current state)
-- `docs/spec/product.md`, `docs/spec/tech.md`, `docs/spec/design.md`, `docs/spec/plan.md` — `strategy.spec`, `feature.compound`, `setup.apply`: allow; otherwise: block — root docs/spec specs are writable only during strategy.spec, feature.compound, or setup.apply (current: the current state)
+- `.spec/product.md`, `.spec/tech.md`, `.spec/design.md`, `.spec/plan.md` — `strategy.spec`, `setup.apply`: allow; `feature.compound`: warn — .spec root specs in feature.compound take only the shape changes the approved design declared; rules are strategy-owned (D56) (current: the current state); otherwise: block — root .spec specs are writable only during strategy.spec or setup.apply; feature.compound warns (current: the current state)
+- `docs/spec/product.md`, `docs/spec/tech.md`, `docs/spec/design.md`, `docs/spec/plan.md` — `strategy.spec`, `setup.apply`: allow; `feature.compound`: warn — docs/spec root specs in feature.compound take only the shape changes the approved design declared; rules are strategy-owned (D56) (current: the current state); otherwise: block — root docs/spec specs are writable only during strategy.spec or setup.apply; feature.compound warns (current: the current state)
 - `.planning/*` — `idle`: allow; otherwise: block — .planning/ is GSD's state store — vibe reads it as context and never writes it; route edits through GSD's own commands
+- `docs/spec/decisions/*`, `.spec/decisions/*` — `strategy.spec`, `setup.apply`: allow; otherwise: warn — decisions are rules; only strategy writes them (D56) — raise docs/spec/questions/tension-<slug>.md instead (current: the current state)
 - `.spec/features/*` — `feature.impl`, `quick.fix`: warn — .spec/features edits are frozen during impl/fix — route back to feature.design/plan to change scope (current: the current state); otherwise: allow
 - `docs/spec/features/*` — `feature.impl`, `quick.fix`: warn — docs/spec/features edits are frozen during impl/fix — route back to feature.design/plan to change scope (current: the current state); otherwise: allow
 - `docs/superpowers/specs/*` — `feature.impl`, `quick.fix`: warn — superpowers design docs are frozen during impl/fix — route back to feature.design to change scope (current: the current state); otherwise: allow

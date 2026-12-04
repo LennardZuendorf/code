@@ -23,7 +23,7 @@ metadata:
 
 ## Contract
 
-The cursor owns sequencing and artifact paths; state orders override delegated skill instructions. Scope edits do not change state. At non-gated edges, run `vibe-flow state set <next>` yourself. The only human gates are `feature.plan>feature.impl` and `feature.verify>feature.compound`; cross them only after explicit approval with the `confirm` token or `--confirm` flag. Never hand-edit `.vibe/run/flow/state.json`; `idle` is always legal and aborts a flow. `/flow` is a thin wrapper over `vibe-flow state set`; the GSD aliases are data, not executable commands yet.
+The cursor owns sequencing and artifact paths; state orders override delegated skill instructions. Scope edits do not change state. At non-gated edges, run `vibe-flow state set <next>` yourself. The only human gates are `feature.plan>feature.impl`, `feature.verify>feature.compound` and `strategy.brainstorm>strategy.spec`; cross them only after explicit approval with the `confirm` token or `--confirm` flag. Never hand-edit `.vibe/run/flow/state.json`; `idle` is always legal and aborts a flow. `/flow` is a thin wrapper over `vibe-flow state set`; the GSD aliases are data, not executable commands yet.
 
 ## Delegation protocol
 
@@ -37,11 +37,11 @@ Audit repo files, harness data, the managed instructions block, and adapters; re
 
 ## strategy
 
-This track needs a spec root (`vibe-spec root`); in a spec-less repo it is unavailable until `vibe spec init`. Read `lessons.md` first and use brainstorming to shape direction. In `strategy.spec`, update root `docs/spec/{product,tech,design,plan}.md`, validate, and record a durable lesson when one surfaced.
+Strategy owns the spec's rules: principles, requirements, decisions and milestones (D56). This track needs a spec root (`vibe-spec root`); in a spec-less repo it is unavailable until `vibe spec init`. Read the hubs, the decisions index, open `questions/tension-*` notes and lessons, then shape direction through brainstorming. The human approves the direction at the gate. In `strategy.spec`, update the root hubs and rule notes, resolve or carry each tension note, validate, and record a durable lesson when one surfaced.
 
 ## feature
 
-Needs a spec root for its reads. For a named feature, read lessons and root product/tech, then create the design through `superpowers:brainstorming`; use `code-explorer` for trace and `code-architect` for needed sketches. Create the plan through `superpowers:writing-plans`. Plans link with `Spec:` to the design and define verification for each task. Executors are `superpowers:executing-plans` or `superpowers:subagent-driven-development`; implement with TDD and use `superpowers:receiving-code-review` on review re-entry. Verify each plan task, use `superpowers:systematic-debugging` for failed checks, record evidence, and route findings to implementation or planning. On completion, promote durable facts with `vibe-spec promote <feature> --done`, regenerate active rules, and finish the branch last.
+Needs a spec root for its reads. For a named feature, read lessons and the root hubs, then create the design through `superpowers:brainstorming`. The design's `## Context` names what it serves and the rules that constrain it, or `none`. A feature conforms to the spec and never edits its rules; a conflict becomes a `questions/tension-<slug>.md` note (`type: question`) for strategy; use `code-explorer` for trace and `code-architect` for needed sketches. Create the plan through `superpowers:writing-plans`. Plans link with `Spec:` to the design and define verification for each task. Executors are `superpowers:executing-plans` or `superpowers:subagent-driven-development`; implement with TDD and use `superpowers:receiving-code-review` on review re-entry. Verify each plan task, use `superpowers:systematic-debugging` for failed checks, record evidence, and route findings to implementation or planning. Verify review (`superpowers:requesting-code-review`) checks the change against the rules the Context cites. On completion, promote only the shape changes the design declared, resolve or carry tension notes to the PR, remove the artifacts with `vibe-spec promote <feature> --done`, regenerate active rules, and finish the branch last with `superpowers:finishing-a-development-branch`.
 
 ## quick
 
@@ -60,15 +60,15 @@ vibe flow — working model. The sessions are ephemeral. Read `lessons.md` and `
 
 Orders own sequencing and paths; delegates own method. Never edit `.vibe/run/flow/state.json` by hand; use `vibe-flow state set`.
 
-At non-gated edges, run `vibe-flow state set <next>` yourself. Gates: `feature.plan>feature.impl` and `feature.verify>feature.compound` require human approval and `--confirm`.
+At non-gated edges, run `vibe-flow state set <next>` yourself. Gates: `feature.plan>feature.impl`, `feature.verify>feature.compound` and `strategy.brainstorm>strategy.spec` need approval and `--confirm`.
 
 Output: brief technical English; answer first, one idea per sentence. Keep security and irreversible warnings in full; keep code, paths, commands byte-exact. Check policy with `vibe-flow policy decide`.
 
-You conduct this flow; delegates build. Each state: dispatch its delegate with the state's orders copied in, accept the result against the order's check, then run the transition. You write the cursor and verdicts only, except in a quick fix within its 3-file bound. Decide what spec, plan or code settle; ask the human only at the two gates, on scope escalation, before an irreversible step, or after 3 failed dispatches of one state.
+You conduct this flow; delegates build. Each state: dispatch its delegate with the state's orders, accept the result against the order's check, then transition. You write the cursor and verdicts only, except in a quick fix within its 3-file bound. Decide what spec, plan or code settle; ask the human only at gates, on scope escalation, before an irreversible step, or after 3 failed dispatches of one state.
 <!-- /vibe:doctrine -->
 
 <!-- vibe:orders:setup.detect -->
-skill=vibe · read-only repo+harness audit (.agents/flow machine+policy+skill, AGENTS.md block, adapters) · report missing/present · preflight plugins · write nothing · accept: report lists missing and present items · done → vibe-flow state set setup.apply
+skill=vibe · read-only audit: .agents/flow machine+policy+skill, AGENTS.md block, adapters · report missing/present · preflight plugins · write nothing · accept: report lists both · done → vibe-flow state set setup.apply
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:setup.apply -->
@@ -76,35 +76,35 @@ skill=vibe · apply requested setup: merge instructions, .agents/flow data, spec
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:strategy.brainstorm -->
-skill=vibe · delegate superpowers:brainstorming (sonnet) · read spec-root lessons.md first · scratch only, no writes · accept: direction stated in scratch · done → vibe-flow state set strategy.spec
+skill=vibe · no root → vibe spec init · delegate superpowers:brainstorming (sonnet) · read hubs, decisions, tensions, lessons · scratch only · accept: direction stated · human gate · approval → vibe-flow state set strategy.spec --confirm
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:strategy.spec -->
-skill=vibe · delegate spec (sonnet, root specs only) · write docs/spec/{product,tech,design,plan}.md · accept: vibe-spec validate passes · durable lesson? append tagged lessons.md + regen rules · done → vibe-flow state set idle | iterate: strategy.brainstorm
+skill=vibe · delegate spec (sonnet) · rules: hubs, decisions, milestones · resolve or carry each tension note · accept: vibe-spec validate passes · lesson? append tagged lessons.md + regen rules · done → vibe-flow state set idle | iterate: strategy.brainstorm
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:feature.design -->
-skill=vibe · delegate superpowers:brainstorming (opus, topic=<feature>) · read lessons.md + root product/tech · write docs/superpowers/specs/*-<feature>-design.md only · accept: that design doc exists · done → vibe-flow state set feature.plan
+skill=vibe · delegate superpowers:brainstorming (opus, topic=<feature>) · read lessons + hubs · write docs/superpowers/specs/*-<feature>-design.md + ## Context (Serves, Constrained-by) · rule conflict → conform or questions/tension-<slug>.md · accept: design exists · done → vibe-flow state set feature.plan
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:feature.plan -->
-skill=vibe · delegate superpowers:writing-plans (sonnet) · write docs/superpowers/plans/*-<feature>.md (Spec: → design doc) · accept: plan exists, Spec: links the design, each task has a check · human gate · approval → vibe-flow state set feature.impl --confirm
+skill=vibe · delegate superpowers:writing-plans (sonnet) · write docs/superpowers/plans/*-<feature>.md (Spec: → design) · accept: Spec: links the design, each task has a check · human gate: show Context + tension notes · approval → vibe-flow state set feature.impl --confirm
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:feature.impl -->
-skill=vibe · delegate executing-plans (sonnet, interactive) | subagent-driven-development (sonnet, handover) + TDD · write src/**, tests/** · freeze docs/spec/** + docs/superpowers/** · cite plan task numbers · accept: each plan task has a passing test · review re-entry: receiving-code-review · done → vibe-flow state set feature.verify
+skill=vibe · delegate executing-plans | subagent-driven-development (sonnet) + TDD · write src/**, tests/** · freeze docs/spec/** + docs/superpowers/** · cite plan tasks · accept: each plan task has a passing test · re-entry: receiving-code-review · done → vibe-flow state set feature.verify
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:feature.verify -->
-skill=vibe · delegate superpowers:verification-before-completion + superpowers:requesting-code-review + code-reviewer (opus) · evidence per task → .vibe/run/flow/evidence/feature-<feature>.md (verdict: passed|gaps_found|human_needed) · accept: receipt verdict is set · human gate · ship → vibe-flow state set feature.compound --confirm | fix → feature.impl | drift → feature.plan
+skill=vibe · delegate verification-before-completion + requesting-code-review + code-reviewer (opus; checks Context rules) · evidence → .vibe/run/flow/evidence/feature-<feature>.md (verdict: passed|gaps_found|human_needed) · accept: verdict set · human gate · ship → vibe-flow state set feature.compound --confirm | fix → feature.impl | drift → feature.plan
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:feature.compound -->
-skill=vibe · append tagged docs/spec/lessons.md · vibe-spec promote <feature> --done · regen active rules · delegate superpowers:finishing-a-development-branch (opus) last · accept: lesson appended, branch finished · done → vibe-flow state set idle
+skill=vibe · append tagged lesson · promote declared shape changes only · tensions resolved or carried to PR · vibe-spec promote <feature> --done · regen rules · finishing-a-development-branch (opus) last · accept: lesson, branch done · done → vibe-flow state set idle
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:quick.triage -->
-skill=vibe · read lessons.md if a root exists · defect → superpowers:systematic-debugging (opus, diagnose) | other → self-scope · ≤3 files, no unknowns → fast · escalate to feature.design (needs root): ask first · accept: scope and check named · done → vibe-flow state set quick.fix
+skill=vibe · read lessons.md if a root exists · defect → superpowers:systematic-debugging (opus, diagnose) | other → self-scope · ≤3 files, no unknowns; else feature.design (needs root): ask first · accept: scope and check named · done → vibe-flow state set quick.fix
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:quick.fix -->
@@ -112,5 +112,5 @@ skill=vibe · superpowers:test-driven-development (sonnet; bug: test first) · w
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:quick.verify -->
-skill=vibe · superpowers:verification-before-completion + code-reviewer (opus) · evidence → .vibe/run/flow/evidence/quick.md (frontmatter verdict) · accept: receipt verdict is set · durable lesson? append tagged lessons.md if root, else in receipt · findings → vibe-flow state set quick.fix | else → vibe-flow state set idle
+skill=vibe · superpowers:verification-before-completion + code-reviewer (opus) · evidence → .vibe/run/flow/evidence/quick.md (verdict) · accept: verdict set · durable lesson? append tagged lessons.md if root, else in receipt · findings → vibe-flow state set quick.fix | else → vibe-flow state set idle
 <!-- /vibe:orders -->

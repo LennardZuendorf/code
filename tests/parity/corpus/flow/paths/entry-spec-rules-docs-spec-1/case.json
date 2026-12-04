@@ -1,0 +1,59 @@
+{
+  "runs": {
+    "policy-decide": [
+      [
+        ".spec/decisions/d1-x.md",
+        "feature.compound"
+      ],
+      [
+        ".spec/decisions/d1-x.md",
+        "feature.design"
+      ],
+      [
+        ".spec/decisions/d1-x.md",
+        "feature.impl"
+      ],
+      [
+        ".spec/decisions/d1-x.md",
+        "feature.plan"
+      ],
+      [
+        ".spec/decisions/d1-x.md",
+        "feature.verify"
+      ],
+      [
+        ".spec/decisions/d1-x.md",
+        "idle"
+      ],
+      [
+        ".spec/decisions/d1-x.md",
+        "quick.fix"
+      ],
+      [
+        ".spec/decisions/d1-x.md",
+        "quick.triage"
+      ],
+      [
+        ".spec/decisions/d1-x.md",
+        "quick.verify"
+      ],
+      [
+        ".spec/decisions/d1-x.md",
+        "setup.apply"
+      ],
+      [
+        ".spec/decisions/d1-x.md",
+        "setup.detect"
+      ],
+      [
+        ".spec/decisions/d1-x.md",
+        "strategy.brainstorm"
+      ],
+      [
+        ".spec/decisions/d1-x.md",
+        "strategy.spec"
+      ]
+    ]
+  },
+  "v": 1
+}

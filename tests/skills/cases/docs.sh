@@ -46,7 +46,7 @@ done
 assert_contains "skill-revision/26" "template names the cursor writer" "$_tt" \
   'The underlying command is `vibe flow state set <flow.phase> [feature]`.'
 assert_contains "skill-revision/26" "template says the writer refuses a gated edge without --confirm" "$_tt" \
-  '`vibe flow state set` refuses a gated edge without `--confirm`, and no hook checks the approval was real; honor the two approvals yourself'
+  '`vibe flow state set` refuses a gated edge without `--confirm`, and no hook checks the approval was real; honor the approvals yourself'
 assert_contains "skill-revision/26" "template working model line" "$_tt" \
   'design → plan →[gate] impl → verify →[gate] compound'
 _cmds="$(awk '/^## Commands/{f=1;next} /^## /{f=0} f' "$_tmpl")"

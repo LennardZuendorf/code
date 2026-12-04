@@ -359,8 +359,8 @@ fn policy_list_prints_one_line_per_rule() {
     let (code, stdout, stderr) = run(&root, &["policy", "list"]);
     assert_eq!(code, 0);
     assert!(stderr.is_empty());
-    assert_eq!(stdout.lines().count(), 12);
-    assert_eq!(stdout.lines().next(), Some("policy: 11 rule(s)"));
+    assert_eq!(stdout.lines().count(), 13);
+    assert_eq!(stdout.lines().next(), Some("policy: 12 rule(s)"));
     assert!(
         stdout.contains("cursor  match=.vibe/run/flow/state.json, .agents/skills/vibe/state.json, .agents/flow/state.json  arms=[*->block]"),
         "{stdout}"
@@ -379,7 +379,7 @@ fn policy_render_prints_the_invariants() {
     let (code, stdout, stderr) = run(&root, &["policy", "render"]);
     assert_eq!(code, 0);
     assert!(stderr.is_empty());
-    assert_eq!(stdout.lines().count(), 11);
+    assert_eq!(stdout.lines().count(), 12);
     assert!(stdout.ends_with('\n'));
 }
 

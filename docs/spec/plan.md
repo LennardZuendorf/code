@@ -3,7 +3,7 @@ type: hub
 scope: implementation
 covers: feature sequence, binary gates, validation criteria, open decisions
 children: [concepts/product-milestones.md, concepts/feature-sequence.md, concepts/shared-feature-sequence.md, parts/spec/concepts/spec-feature-sequence.md, parts/flow/concepts/flow-feature-sequence.md, parts/instruct/concepts/instruct-feature-sequence.md, parts/cli/concepts/cli-feature-sequence.md, concepts/issue-catalog.md, concepts/feature-boundaries.md, concepts/delivered-features.md, concepts/spec-vs-implementation.md, decisions/README.md, questions/resolved-open-items.md]
-updated: 2026-12-02
+updated: 2026-12-04
 ---
 
 # vibe — Implementation Plan
@@ -35,7 +35,7 @@ Rust Instruct is active planning again. The trusted Flow runner precedes TUI wor
 
 ## Decisions and questions
 
-- [Decisions](decisions/README.md) — D8 to D55, one note each
+- [Decisions](decisions/README.md) — D8 to D56, one note each
 - [Resolved open items](questions/resolved-open-items.md) — OPEN-2, OPEN-3, OPEN-4/OPEN-7, OPEN-6
 
 ## Branch work
