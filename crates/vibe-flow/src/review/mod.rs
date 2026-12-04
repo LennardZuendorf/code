@@ -8,6 +8,7 @@ pub mod brief;
 pub mod finding;
 pub mod gate;
 pub mod scratch;
+pub mod report;
 pub mod settings;
 pub mod store;
 

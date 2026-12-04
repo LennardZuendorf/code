@@ -444,6 +444,20 @@ impl RunHandle {
         immutable(&self.paths, &self.dir.join(rel_path), &text)
     }
 
+    /// Write an immutable text record under the run directory, byte for byte.
+    /// The same text may be written again; different text is refused.
+    pub fn write_immutable_text(&self, rel: &str, text: &str) -> Result<(), String> {
+        let rel_path = Path::new(rel);
+        let plain = !rel.is_empty()
+            && rel_path
+                .components()
+                .all(|c| matches!(c, Component::Normal(_)));
+        if !plain {
+            return Err(format!("{rel:?} is not a path inside the run"));
+        }
+        immutable(&self.paths, &self.dir.join(rel_path), text.as_bytes())
+    }
+
     /// Publish the stage outcomes and findings so far.
     pub fn progress(&self, stages: &[Stage], findings: &[Finding]) -> Result<(), String> {
         self.update_status(|doc| {
