@@ -489,24 +489,17 @@ fn fetch(paths: &FlowPaths, a: &Args) -> Outcome {
     }
 }
 
-/// `review dismiss`: record finding ids as dismissed for a feature. The feature
-/// is `--feature`, else the first of two or more positionals, else the cursor's.
+/// `review dismiss`: record finding ids as dismissed for a feature. Every
+/// positional is a finding id; the feature is `--feature`, else the cursor's.
+/// A positional is never read as the feature, so ids cannot be misfiled.
 fn dismiss(paths: &FlowPaths, a: &Args, json: bool, cursor_feature: Option<String>) -> Outcome {
-    let mut words = a.positional.as_slice();
-    let feature = match (&a.feature, words) {
+    let words = a.positional.as_slice();
+    let feature = match (&a.feature, cursor_feature) {
         (Some(f), _) => f.clone(),
-        (None, [first, rest @ ..]) if !rest.is_empty() => {
-            words = rest;
-            first.clone()
+        (None, Some(f)) => f,
+        (None, None) => {
+            return usage("dismiss needs a feature: pass --feature or have one on the cursor");
         }
-        _ => match cursor_feature {
-            Some(f) => f,
-            None => {
-                return usage(
-                    "dismiss needs a feature: name it, pass --feature, or have one on the cursor",
-                );
-            }
-        },
     };
     if !id_ok(&feature) || feature.starts_with('-') {
         return usage(&format!("{feature:?} is not a usable feature name"));

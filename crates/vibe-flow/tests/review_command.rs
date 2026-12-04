@@ -637,7 +637,14 @@ fn command_dismiss_records_ids_and_a_repeat_is_dropped() {
     blocking(&fx);
     let o = fx.review(&["--feature", "login"]);
     assert_eq!(code(&o), 1, "{} {}", out(&o), err(&o));
-    let o = fx.flow(&["review", "dismiss", "login", "f-block", "f-extra"]);
+    let o = fx.flow(&[
+        "review",
+        "dismiss",
+        "--feature",
+        "login",
+        "f-block",
+        "f-extra",
+    ]);
     assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
     assert_eq!(out(&o), "dismissed for login: f-block, f-extra\n");
     let doc: Value =
@@ -654,13 +661,22 @@ fn command_dismiss_records_ids_and_a_repeat_is_dropped() {
 #[test]
 fn command_dismiss_json_lists_what_was_dismissed() {
     let fx = Fx::new("dismiss-json");
-    let o = fx.flow(&["review", "dismiss", "--json", "login", "f-a", "f-a", "f-b"]);
+    let o = fx.flow(&[
+        "review",
+        "dismiss",
+        "--json",
+        "--feature",
+        "login",
+        "f-a",
+        "f-a",
+        "f-b",
+    ]);
     assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
     assert_eq!(
         json_of(&o),
         json!({"feature": "login", "dismissed": ["f-a", "f-b"]})
     );
-    let o = fx.flow(&["--json", "review", "dismiss", "login", "f-c"]);
+    let o = fx.flow(&["--json", "review", "dismiss", "--feature", "login", "f-c"]);
     assert_eq!(json_of(&o)["dismissed"], json!(["f-c"]));
 }
 
@@ -669,7 +685,7 @@ fn command_dismiss_a_repeat_marked_worse_is_kept_and_verified() {
     let fx = Fx::new("dismiss-worse");
     blocking(&fx);
     assert_eq!(code(&fx.review(&["--feature", "login"])), 1);
-    let o = fx.flow(&["review", "dismiss", "login", "f-block"]);
+    let o = fx.flow(&["review", "dismiss", "--feature", "login", "f-block"]);
     assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
     fx.touch_source(1);
     let mut worse = finding("f-block", "must_fix");
@@ -695,14 +711,36 @@ fn command_dismiss_a_repeat_marked_worse_is_kept_and_verified() {
 fn command_dismiss_refuses_bad_ids_with_exit_2_and_records_nothing() {
     let fx = Fx::new("dismiss-bad");
     for args in [
-        vec!["review", "dismiss", "login", "bad id"],
-        vec!["review", "dismiss", "login", "f-ok", "no/slash"],
-        vec!["review", "dismiss", "login", "f-ok", "semi;colon"],
+        vec!["review", "dismiss", "--feature", "login", "bad id"],
+        vec![
+            "review",
+            "dismiss",
+            "--feature",
+            "login",
+            "f-ok",
+            "no/slash",
+        ],
+        vec![
+            "review",
+            "dismiss",
+            "--feature",
+            "login",
+            "f-ok",
+            "semi;colon",
+        ],
         vec!["review", "dismiss", "--feature", "login", "has space"],
-        vec!["review", "dismiss", "bad feature", "f-ok"],
+        vec!["review", "dismiss", "--feature", "bad feature", "f-ok"],
         vec!["review", "dismiss"],
         vec!["review", "dismiss", "--bogus", "login", "f-ok"],
-        vec!["review", "dismiss", "login", "f-ok", "--host", "claude"],
+        vec![
+            "review",
+            "dismiss",
+            "--feature",
+            "login",
+            "f-ok",
+            "--host",
+            "claude",
+        ],
     ] {
         let o = fx.flow(&args);
         assert_eq!(code(&o), 2, "{args:?}: {} {}", out(&o), err(&o));
@@ -739,4 +777,13 @@ fn command_dismiss_feature_defaults_to_the_cursor_and_a_flag_overrides_it() {
     assert_eq!(out(&o), "dismissed for other: f-one, f-two\n");
     assert!(dismissed_file(&fx, "login").is_file());
     assert!(dismissed_file(&fx, "other").is_file());
+}
+
+#[test]
+fn command_dismiss_never_reads_a_positional_as_the_feature() {
+    let fx = Fx::new("dismiss-positional");
+    fx.cursor("feature", "verify", Some("login"));
+    let o = fx.flow(&["review", "dismiss", "f-a", "f-b"]);
+    assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
+    assert_eq!(out(&o), "dismissed for login: f-a, f-b\n");
 }
