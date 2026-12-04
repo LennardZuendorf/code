@@ -4,6 +4,7 @@
 //! The verdict is a pure function of what the run observed. Nothing in this
 //! module accepts a verdict from a caller.
 
+pub mod brief;
 pub mod finding;
 pub mod gate;
 pub mod scratch;
