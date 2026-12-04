@@ -797,6 +797,43 @@ fn doctor_reports_spec_less_as_supported() {
 }
 
 #[test]
+fn doctor_reports_a_broken_spec_config_as_a_failure() {
+    let (fx, repo) = local_fixture("doctor-spec-broken");
+    fs::write(repo.join(".vibe/spec.json"), "{ nope\n").unwrap();
+    let out = fx.doctor(&["--local", repo.to_str().unwrap()]);
+    assert_eq!(out.code, 1, "{}\n{}", out.text(), out.stderr);
+    assert!(
+        failures(&out).contains("spec-root"),
+        "a malformed config must fail the run: {}",
+        out.text()
+    );
+    assert!(
+        !names(&out).contains("spec-less"),
+        "a broken config is not a healthy spec-less repo: {}",
+        out.text()
+    );
+    assert!(
+        findings_text(&out, &["spec-root"]).contains("not JSON"),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn doctor_reports_a_config_root_that_names_nothing_as_a_failure() {
+    let (fx, repo) = local_fixture("doctor-spec-missing-root");
+    fs::write(repo.join(".vibe/spec.json"), "{\"root\": \"absent\"}\n").unwrap();
+    let out = fx.doctor(&["--local", repo.to_str().unwrap()]);
+    assert_eq!(out.code, 1, "{}\n{}", out.text(), out.stderr);
+    assert!(
+        failures(&out).contains("spec-root"),
+        "a config naming a missing root must fail the run: {}",
+        out.text()
+    );
+    assert!(!names(&out).contains("spec-less"), "{}", out.text());
+}
+
+#[test]
 fn a_stale_claude_marketplace_declaration_is_named() {
     let (fx, repo) = local_fixture("doctor-stale-decl");
     let gone = fx.home.path("plugins-gone");
