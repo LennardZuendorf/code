@@ -360,6 +360,53 @@ mod tests {
     }
 
     #[test]
+    fn the_template_carries_the_gate_rules() {
+        let block = template_block().unwrap();
+        for rule in [
+            "plan approved: yes|no",
+            "at most 3 files, no unknowns, no interface/schema/contract change",
+            "a literal reply from the user naming the gate",
+            "No spec root (`vibe-spec root` exits 3): ask first, never create one",
+        ] {
+            assert!(
+                block.contains(rule),
+                "template is missing the gate rule: {rule}"
+            );
+        }
+    }
+
+    /// The repo's own managed block is the template's, byte for byte: the dogfood
+    /// copy cannot drift from what an install writes.
+    #[test]
+    fn the_repo_block_matches_the_template() {
+        let repo = include_str!("../../../AGENTS.md");
+        let (a, b) = region(repo, START, END).unwrap().unwrap();
+        assert_eq!(&repo[a..b], template_block().unwrap());
+    }
+
+    /// The user-scope template states the same rules, reflowed for its indented
+    /// list. Flattened whitespace is compared so the wrapping is free to change.
+    #[test]
+    fn the_global_template_carries_the_gate_rules() {
+        let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let global = flat(include_str!(
+            "../../../flow/reference/templates/agents-global.md"
+        ));
+        for rule in [
+            "plan approved: yes|no",
+            "at most 3 files, no unknowns, no interface/schema/contract change",
+            "Pass `--confirm` or the literal `confirm` only after such a reply",
+            "vibe flow policy decide <path>",
+            "No spec root (`vibe-spec root` exits 3): ask the user before writing",
+        ] {
+            assert!(
+                global.contains(rule),
+                "global template is missing the gate rule: {rule}"
+            );
+        }
+    }
+
+    #[test]
     fn drop_line_removes_one_exact_line() {
         assert_eq!(drop_line("a\nb\na\n", "a"), "b\na\n");
         assert_eq!(drop_line("ab\n", "a"), "ab\n");

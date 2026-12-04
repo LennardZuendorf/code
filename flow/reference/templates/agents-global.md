@@ -16,10 +16,21 @@ read the specs -> plan -> confirm -> implement -> verify -> record the lesson
   Sessions are ephemeral; the specs are the memory.
 - Two edges need an explicit human yes: plan -> implement, and verify -> ship.
   Every other transition may proceed.
+- Gate rules (binding):
+  - Before the first write, state the state, the spec or plan reference (or `none`), and
+    `plan approved: yes|no`, then run `vibe flow policy decide <path>`.
+  - No write to source, tests or specs without an approved plan, unless the change is at
+    most 3 files, no unknowns, no interface/schema/contract change — past that, stop and
+    ask.
+  - Approval is a literal reply from the user naming the gate (`approve plan`). Silence,
+    another gate, or your own judgement is not approval. Pass `--confirm` or the literal
+    `confirm` only after such a reply.
+  - With a cursor present, run `vibe flow policy decide <path>` before each write.
+  - No spec root (`vibe-spec root` exits 3): ask the user before writing.
 - Answer first, then the detail. One idea per sentence, active voice, no hedging.
   Compress receipts and summaries — never commands, paths, or security warnings.
 - Verify before claiming done: run the suite, quote the output. "Should work" is
-  not evidence.
+  not evidence. In a repo with a spec root, include `vibe-spec validate` output.
 - Record what was learned where the next session will find it: durable conclusions
   go in the spec tree, not in the transcript.
 
