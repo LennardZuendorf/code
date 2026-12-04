@@ -13,7 +13,7 @@ Parent: [tech](../tech.md). Related: [trusted verification receipts](flow-truste
 - Exit 0 clean, 1 blocking, 2 usage, 3 incomplete. `review` parses its own arguments because `cli.rs` maps clap errors to 1. Pinned in the `review` context of `contracts/exit-codes.json` and `review/mod.rs`; the result shape is `contracts/review.schema.json`.
 
 ## Run store
-`.vibe/run/flow/reviews/<run>/`: `status.json`, `stages/`, `latest.json`, `report.md`, `verdict.json` (only with `--record`) and `run.lock`; per-feature `dismissed-<feature>.json` sits beside the runs. Run ids are `rev-<12 hex of candidate>-<n>`. `run.lock` is per run, never the runtime lock.
+`.vibe/run/flow/reviews/<run>/`: `status.json`, `stages/`, `latest.json`, `report.md`, `verdict.json` (every closed run) and `run.lock`; per-feature `dismissed-<feature>.json` sits beside the runs. Run ids are `rev-<12 hex of candidate>-<n>`. `run.lock` is per run, never the runtime lock.
 - Reuse: a new request returns an existing run only when it is running, or done with `passed` or `gaps_found`, on the same candidate, base, host and feature. A `human_needed`, failed or stalled run is never reused, and a done run is not reused once a finding of its feature was dismissed after it finished (the answer says `reused run` and points to `--continue`). `--continue` always starts a fresh run and is exempt from the per-feature cap on automatic runs (`runs_per_feature`, default 5).
 
 ## Isolation
@@ -32,7 +32,7 @@ Profiles for `claude`, `opencode`, `codex`, `droid` live in `review/host.rs`. On
 - Settings: global `review` object in `<store>/store.json`, then the `review` key of `vibe.json` read at the branch point, which may only tighten; loosening is ignored and listed in `settings_ignored`.
 
 ## Evidence and the Stop gate
-`--record` writes `evidence/feature-<feature>.md` or `quick.md` last, with frontmatter `verdict`, `run`, `candidate`, plus `verdict.json` (one line `{"verdict","candidate"}`). `review_binding_check` in `hook.rs`, `hook.mjs` and `stop-gate.sh` runs after the existing receipt-exists-and-newer rule. Staleness stays that mtime rule.
+Every closed run writes `verdict.json` (one line `{"verdict","candidate"}`). `--record` adds `evidence/feature-<feature>.md` or `quick.md` last, with frontmatter `verdict`, `run`, `candidate`, which binds to that `verdict.json`. `review_binding_check` in `hook.rs`, `hook.mjs` and `stop-gate.sh` runs after the existing receipt-exists-and-newer rule. Staleness stays that mtime rule.
 - No `run:` key: the receipt rule alone. Unbound evidence is not caught.
 - Blocks: invalid run id; `verdict.json` absent; not the one-line record; verdict or candidate differs from the frontmatter; verdict is not `passed`.
 - An OS read error on the store warns and applies the receipt rule only.

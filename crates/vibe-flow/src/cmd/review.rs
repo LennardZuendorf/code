@@ -299,6 +299,15 @@ fn write_handoff(path: &Path, doc: &Value) {
     let _ = write_atomic(path, text.as_bytes());
 }
 
+/// A refusal before any run exists. As the detached child it also goes to the
+/// handoff file, so `start` relays the reason instead of "ended before creating a run".
+fn refuse(handoff: Option<&Path>, message: &str) -> Outcome {
+    if let Some(h) = handoff {
+        write_handoff(h, &json!({"error": message, "exit": EXIT_USAGE}));
+    }
+    usage(message)
+}
+
 fn run_blocking(
     paths: &FlowPaths,
     cwd: &Path,
@@ -323,7 +332,7 @@ fn run_blocking(
     let record = if a.record {
         match record_target(paths, a.feature.as_deref()) {
             Ok(t) => Some(t),
-            Err(m) => return usage(&m),
+            Err(m) => return refuse(a.handoff.as_deref(), &m),
         }
     } else {
         None

@@ -536,6 +536,28 @@ fn command_record_outside_a_verify_state_exits_2_and_writes_nothing() {
 }
 
 #[test]
+fn command_start_record_refusals_relay_the_reason_with_exit_2() {
+    let fx = Fx::new("start-record-refuse");
+    let base = ["review", "start", "--host", "claude", "--base", "main"];
+    let run = |extra: &[&str]| {
+        let mut args = base.to_vec();
+        args.extend_from_slice(extra);
+        fx.flow(&args)
+    };
+    fx.cursor("feature", "impl", Some("login"));
+    let o = run(&["--record"]);
+    assert_eq!(code(&o), 2, "{} {}", out(&o), err(&o));
+    assert!(err(&o).contains("feature.impl"), "{}", err(&o));
+    assert!(!err(&o).contains("before creating a run"), "{}", err(&o));
+    fx.cursor("feature", "verify", Some("login"));
+    let o = run(&["--record", "--feature", "other"]);
+    assert_eq!(code(&o), 2, "{} {}", out(&o), err(&o));
+    assert!(err(&o).contains("active feature login"), "{}", err(&o));
+    assert!(!err(&o).contains("before creating a run"), "{}", err(&o));
+    assert_eq!(fx.starts(), 0, "a refusal starts no agent");
+}
+
+#[test]
 fn command_record_in_a_verify_state_writes_the_derived_evidence() {
     let fx = Fx::new("record");
     fx.cursor("feature", "verify", Some("login"));
