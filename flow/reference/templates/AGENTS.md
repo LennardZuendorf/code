@@ -4,19 +4,21 @@
 <!-- Managed by vibe (merge-agents.sh); replaced on setup.apply / install.
      Content outside these markers, including vibe:active-rules, is user-owned. -->
 This project runs the **vibe flow**, a spec-first workflow harness. The spec root (`docs/spec/`, or legacy `.spec/`) is durable memory; sessions are ephemeral.
-Read the specs before writing code. A flow-only install has no spec tree.
+Read the specs before writing code. Features conform to the spec; only strategy changes its rules.
+A flow-only install has no spec tree; lessons then go to a `<!-- vibe:lessons -->` section in this file.
 ## Session start
 1. Read the spec root's `lessons.md` and `plan.md` when present.
 2. Load `docs/superpowers/specs/*-<name>-design.md` and `docs/superpowers/plans/*-<name>.md`; fallback: `docs/spec/features/<name>/{product,tech,plan}.md`.
 3. Read `{flow, phase, feature}` from `.vibe/run/flow/state.json` when present, otherwise `.agents/skills/vibe/state.json`. Only absence means `idle`; report a present invalid cursor. Resume the linked `vibe` skill.
 ## Working model
 `design → plan →[gate] impl → verify →[gate] compound`
-Most transitions auto-advance. Two edges are **human gates**: get explicit
+Most transitions auto-advance. These edges are **human gates**: get explicit
 approval before crossing: plan → impl, and verify → ship. Other edges need no pause.
+Strategy has a third gate: the human approves the direction before brainstorm → spec.
 `/flow <flow.phase> [feature] [confirm]` carries the feature; literal `confirm`
 crosses a gated edge. Never hand-edit `state.json`. The underlying command is
 `vibe flow state set <flow.phase> [feature]`.
-`vibe flow state set` refuses a gated edge without `--confirm`, and no hook checks that the approval was real; honor the two approvals yourself.
+`vibe flow state set` refuses a gated edge without `--confirm`, and no hook checks that the approval was real; honor the approvals yourself.
 ## Precedence and policy
 The cursor owns sequencing and artifact destinations; delegated skills own method. Follow current-state orders from the linked `vibe` skill, resolved by `vibe flow orders`,
 over delegated prose or artifact paths. Scope edits stay in the current state's
