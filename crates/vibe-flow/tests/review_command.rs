@@ -658,6 +658,39 @@ fn command_dismiss_records_ids_and_a_repeat_is_dropped() {
     assert!(v["findings"].as_array().unwrap().is_empty(), "{v}");
 }
 
+const DISMISS_USAGE: &str = "vibe-flow review dismiss <finding_id>... [--feature <name>] [--json]";
+
+#[test]
+fn command_dismiss_help_and_usage_error_show_the_current_form() {
+    let fx = Fx::new("dismiss-usage");
+    let help = fx.flow(&["review", "dismiss", "--help"]);
+    assert_eq!(code(&help), 0, "{} {}", out(&help), err(&help));
+    let bad = fx.flow(&["review", "dismiss", "--feature", "login"]);
+    assert_eq!(code(&bad), 2, "{} {}", out(&bad), err(&bad));
+    for text in [out(&help), err(&bad)] {
+        assert!(text.contains(DISMISS_USAGE), "{text}");
+        assert!(!text.contains("[<feature>]"), "{text}");
+    }
+}
+
+#[test]
+fn command_dismissal_survives_a_run_that_dropped_the_finding() {
+    let fx = Fx::new("dismiss-persists");
+    blocking(&fx);
+    assert_eq!(code(&fx.review(&["--feature", "login"])), 1);
+    let o = fx.flow(&["review", "dismiss", "--feature", "login", "f-block"]);
+    assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
+    fx.touch_source(1);
+    fx.script("s2", &json!({"findings": []}));
+    let o = fx.review(&["--feature", "login", "--json"]);
+    assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
+    fx.touch_source(2);
+    fx.script("s2", &json!({"findings": [finding("f-block", "must_fix")]}));
+    let o = fx.review(&["--feature", "login", "--json"]);
+    assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
+    assert!(json_of(&o)["findings"].as_array().unwrap().is_empty());
+}
+
 #[test]
 fn command_dismiss_json_lists_what_was_dismissed() {
     let fx = Fx::new("dismiss-json");

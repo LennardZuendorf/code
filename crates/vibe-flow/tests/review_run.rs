@@ -1125,6 +1125,97 @@ fn run_dismissed_finding_is_not_raised_again() {
     assert!(fx.prompt("s2", 2).contains("[dismissed]"));
 }
 
+/// Run 1 raises `f-old`, it is dismissed, run 2 omits it, and run 3 starts
+/// from a prior that no longer holds it.
+fn dismissed_then_dropped_by_run_two(fx: &Fx) {
+    fx.skip_s1();
+    raise(fx, vec![fnd("f-old", "should_fix", "src/lib.rs", 1)]);
+    fx.script("verify", &verdict("confirmed"));
+    let opts = Opts {
+        feature: Some("login"),
+        ..Opts::default()
+    };
+    finding(&fx.run_with(&opts).unwrap(), "f-old");
+    Store::new(&fx.paths).dismiss("login", "f-old").unwrap();
+    fs::write(fx.repo.join("src/lib.rs"), "pub fn one() { /* two */ }\n").unwrap();
+    raise(fx, vec![]);
+    let second = fx.run_with(&opts).unwrap();
+    assert!(second.result["findings"].as_array().unwrap().is_empty());
+    fs::write(fx.repo.join("src/lib.rs"), "pub fn one() { /* three */ }\n").unwrap();
+}
+
+#[test]
+fn run_dismissal_survives_a_run_that_dropped_the_finding() {
+    let fx = Fx::new("dismiss-persists");
+    dismissed_then_dropped_by_run_two(&fx);
+    raise(
+        &fx,
+        vec![
+            fnd("f-old", "should_fix", "src/lib.rs", 1),
+            fnd("f-new", "should_fix", "src/lib.rs", 1),
+        ],
+    );
+    let third = fx
+        .run_with(&Opts {
+            feature: Some("login"),
+            ..Opts::default()
+        })
+        .unwrap();
+    finding(&third, "f-new");
+    assert!(
+        third.result["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["id"] != "f-old")
+    );
+    let report: Value = serde_json::from_str(
+        &fs::read_to_string(
+            fx.paths
+                .reviews_dir()
+                .join(&third.run_id)
+                .join("stages/S-2.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(report["dropped_dismissed"], 1);
+}
+
+#[test]
+fn run_worse_flag_reraises_a_dismissal_the_latest_run_dropped() {
+    let fx = Fx::new("dismiss-persists-worse");
+    dismissed_then_dropped_by_run_two(&fx);
+    let mut worse = fnd("f-old", "should_fix", "src/lib.rs", 1);
+    worse["worse"] = json!(true);
+    raise(&fx, vec![worse]);
+    let third = fx
+        .run_with(&Opts {
+            feature: Some("login"),
+            ..Opts::default()
+        })
+        .unwrap();
+    assert_eq!(finding(&third, "f-old")["verdict"], "confirmed");
+}
+
+#[test]
+fn run_brief_lists_a_dismissed_id_absent_from_the_latest_run() {
+    let fx = Fx::new("dismiss-brief");
+    dismissed_then_dropped_by_run_two(&fx);
+    raise(&fx, vec![]);
+    fx.run_with(&Opts {
+        feature: Some("login"),
+        ..Opts::default()
+    })
+    .unwrap();
+    let p = fx.prompt("s2", 3);
+    assert!(p.contains("Dismissed ids: f-old"), "{p}");
+    assert!(
+        !p.contains("[dismissed]"),
+        "latest run held no findings: {p}"
+    );
+}
+
 #[test]
 fn run_refuses_before_any_work_on_an_undetermined_host() {
     let fx = Fx::new("nohost");

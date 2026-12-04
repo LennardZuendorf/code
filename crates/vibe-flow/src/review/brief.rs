@@ -471,6 +471,8 @@ pub struct BriefContext<'a> {
     pub sensitive_changes: &'a [String],
     pub diff: &'a ChangeDiff,
     pub prior: &'a [Prior],
+    /// Every id dismissed for the feature, including ones no run still raises.
+    pub dismissed: &'a [String],
     pub requirement: Option<&'a str>,
     pub under_verification: Option<&'a Finding>,
     /// `(label, text)` pairs: commit messages, ticket text.
@@ -610,9 +612,12 @@ pub fn for_role(role: Role, ctx: &BriefContext) -> Brief {
         t.push_str(&fence("requirement", req));
     }
 
-    if matches!(role, Role::Reviewer(_)) && !ctx.prior.is_empty() {
+    if matches!(role, Role::Reviewer(_)) && (!ctx.prior.is_empty() || !ctx.dismissed.is_empty()) {
         section(&mut t, "Findings from earlier runs");
         t.push_str("Repeat a finding that is still valid under the same id. Never re-raise a dismissed finding unless the code got worse.\n");
+        if !ctx.dismissed.is_empty() {
+            t.push_str(&format!("Dismissed ids: {}\n", ctx.dismissed.join(", ")));
+        }
         for p in ctx.prior {
             let state = match p.state {
                 PriorState::Open => "open",

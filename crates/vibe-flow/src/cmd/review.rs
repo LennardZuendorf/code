@@ -25,7 +25,7 @@ use crate::review::run::{Context, Executed, Options, RunError, execute};
 use crate::review::store::Store;
 use crate::review::{EXIT_INCOMPLETE, EXIT_USAGE};
 
-const USAGE: &str = "usage: vibe-flow review [start] [--host <id>] [--base <ref>] [--worktree <path>]... [--feature <name>] [--record] [--continue] [--json]\n       vibe-flow review fetch <run_id> [--wait <seconds>]\n       vibe-flow review dismiss [<feature>] <finding_id>... [--feature <name>] [--json]\n";
+const USAGE: &str = "usage: vibe-flow review [start] [--host <id>] [--base <ref>] [--worktree <path>]... [--feature <name>] [--record] [--continue] [--json]\n       vibe-flow review fetch <run_id> [--wait <seconds>]\n       vibe-flow review dismiss <finding_id>... [--feature <name>] [--json]\n";
 
 /// How long `start` waits for the background run to create its run.
 const START_WAIT: Duration = Duration::from_secs(120);

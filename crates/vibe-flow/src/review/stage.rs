@@ -58,6 +58,8 @@ pub struct Shared<'a> {
     pub venv: &'a VibeEnv,
     pub run_id: &'a str,
     pub prior: &'a [Prior],
+    /// Ids in the persistent dismissal store for the run's feature.
+    pub dismissed: &'a [String],
     pub wts: &'a [Worktree],
     /// `git worktree add` calls take turns: they share one repository.
     pub scratch_lock: &'a Mutex<()>,
@@ -513,6 +515,7 @@ fn dismissed<'a>(sh: &'a Shared<'a>) -> BTreeSet<&'a str> {
         .iter()
         .filter(|p| p.state == PriorState::Dismissed)
         .map(|p| p.finding.id.as_str())
+        .chain(sh.dismissed.iter().map(String::as_str))
         .collect()
 }
 
@@ -532,6 +535,7 @@ fn review_once(sh: &Shared, r: &Review) -> Result<Reviewed, String> {
             sensitive_changes: &sensitive,
             diff: &diff,
             prior: sh.prior,
+            dismissed: sh.dismissed,
             requirement: r.requirement,
             under_verification: None,
             untrusted: &untrusted,

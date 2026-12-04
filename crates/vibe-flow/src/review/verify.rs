@@ -112,6 +112,7 @@ fn verify_one(sh: &Shared, idx: usize, raised: &Raised) -> Result<Answer, String
             sensitive_changes: &sensitive,
             diff: &diff,
             prior: &[],
+            dismissed: &[],
             requirement: None,
             under_verification: Some(&raised.finding),
             untrusted: &[],

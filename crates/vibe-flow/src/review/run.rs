@@ -286,6 +286,10 @@ pub fn execute(
         Some(f) => store.prior(f, &candidate).map_err(RunError::Failed)?,
         None => Vec::new(),
     };
+    let dismissed = match opts.feature {
+        Some(f) => store.dismissed(f).map_err(RunError::Failed)?,
+        None => Vec::new(),
+    };
     let handle = store
         .create_run(&NewRun {
             candidate: &candidate,
@@ -307,6 +311,7 @@ pub fn execute(
             venv: &venv,
             run_id: handle.id(),
             prior: &prior,
+            dismissed: &dismissed,
             wts: &wts,
             scratch_lock: &scratch_lock,
             not_copied: &not_copied,

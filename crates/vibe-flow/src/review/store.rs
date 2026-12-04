@@ -363,7 +363,8 @@ impl<'a> Store<'a> {
         Ok(path)
     }
 
-    fn dismissed(&self, feature: &str) -> Result<Vec<String>, String> {
+    /// Every id dismissed for `feature`, whether or not a run raised it.
+    pub fn dismissed(&self, feature: &str) -> Result<Vec<String>, String> {
         let path = self.dismissed_path(feature)?;
         match fs::read_to_string(&path) {
             Ok(text) => {
