@@ -133,8 +133,8 @@ fn every_gated_edge_needs_confirm_and_names_its_requirement() {
     let gates = machine.gates();
     assert_eq!(
         gates.len(),
-        2,
-        "the shipped machine has two gates: {gates:?}"
+        3,
+        "the shipped machine has three gates: {gates:?}"
     );
 
     let root = root("gate-gated");

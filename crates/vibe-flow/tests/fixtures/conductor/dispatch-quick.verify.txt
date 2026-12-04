@@ -1,4 +1,4 @@
 orders:
-skill=vibe · delegate superpowers:verification-before-completion + code-reviewer (opus) · evidence → .vibe/run/flow/evidence/quick.md (frontmatter verdict) · accept: receipt verdict is set · durable lesson? append tagged lessons.md + regen rules · findings → vibe-flow state set quick.fix | else → vibe-flow state set idle
+skill=vibe · delegate verification-before-completion + code-reviewer (opus) · evidence → .vibe/run/flow/evidence/quick.md (verdict) · accept: verdict set · lesson? append tagged lessons.md + regen rules · findings → vibe-flow state set quick.fix | else → vibe-flow state set idle
 model: opus
 write surface: .vibe/run/flow/evidence/quick.md, docs/spec/lessons.md

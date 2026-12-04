@@ -4,8 +4,7 @@
 <!-- Managed by vibe (merge-agents.sh); replaced on setup.apply / install.
      Content outside these markers, including vibe:active-rules, is user-owned. -->
 This project runs the **vibe flow**, a spec-first workflow harness. The spec root (`docs/spec/`, or legacy `.spec/`) is durable memory; sessions are ephemeral.
-Read the specs before writing code. Features conform to the spec; only strategy changes its rules.
-A flow-only install has no spec tree; lessons then go to a `<!-- vibe:lessons -->` section in this file.
+Read the specs before writing code. Features conform to the spec; only strategy changes its rules. A flow-only install has no spec tree; lessons then go to a `<!-- vibe:lessons -->` section in this file.
 ## Session start
 1. Read the spec root's `lessons.md` and `plan.md` when present.
 2. Load `docs/superpowers/specs/*-<name>-design.md` and `docs/superpowers/plans/*-<name>.md`; fallback: `docs/spec/features/<name>/{product,tech,plan}.md`.
@@ -66,8 +65,9 @@ disagree. Edit the rules, never this text.
 - `.vibe/run/flow/state.json`, `.agents/skills/vibe/state.json`, `.agents/flow/state.json` — otherwise: block — state.json is written only via set-state.sh, never by direct edit
 - `.spec/lessons.md` — `feature.compound`, `setup.apply`, `strategy.spec`, `quick.verify`: allow; otherwise: block — .spec/lessons.md is writable only during feature.compound, setup.apply, strategy.spec, or quick.verify (current: the current state)
 - `docs/spec/lessons.md` — `feature.compound`, `setup.apply`, `strategy.spec`, `quick.verify`: allow; otherwise: block — docs/spec/lessons.md is writable only during feature.compound, setup.apply, strategy.spec, or quick.verify (current: the current state)
-- `.spec/product.md`, `.spec/tech.md`, `.spec/design.md`, `.spec/plan.md` — `strategy.spec`, `feature.compound`, `setup.apply`: allow; otherwise: block — root .spec specs are writable only during strategy.spec, feature.compound, or setup.apply (current: the current state)
-- `docs/spec/product.md`, `docs/spec/tech.md`, `docs/spec/design.md`, `docs/spec/plan.md` — `strategy.spec`, `feature.compound`, `setup.apply`: allow; otherwise: block — root docs/spec specs are writable only during strategy.spec, feature.compound, or setup.apply (current: the current state)
+- `.spec/product.md`, `.spec/tech.md`, `.spec/design.md`, `.spec/plan.md` — `strategy.spec`, `setup.apply`: allow; `feature.compound`: warn — .spec root specs in feature.compound take only the shape changes the approved design declared; rules are strategy-owned (D56) (current: the current state); otherwise: block — root .spec specs are writable only during strategy.spec or setup.apply; feature.compound warns (current: the current state)
+- `docs/spec/product.md`, `docs/spec/tech.md`, `docs/spec/design.md`, `docs/spec/plan.md` — `strategy.spec`, `setup.apply`: allow; `feature.compound`: warn — docs/spec root specs in feature.compound take only the shape changes the approved design declared; rules are strategy-owned (D56) (current: the current state); otherwise: block — root docs/spec specs are writable only during strategy.spec or setup.apply; feature.compound warns (current: the current state)
+- `docs/spec/decisions/*`, `.spec/decisions/*` — `strategy.spec`, `setup.apply`: allow; otherwise: warn — decisions are rules; only strategy writes them (D56) — raise docs/spec/questions/tension-<slug>.md instead (current: the current state)
 - `.planning/*` — `idle`: allow; otherwise: block — .planning/ is GSD's state store — vibe reads it as context and never writes it; route edits through GSD's own commands
 - `.spec/features/*` — `feature.impl`, `quick.fix`: warn — .spec/features edits are frozen during impl/fix — route back to feature.design/plan to change scope (current: the current state); otherwise: allow
 - `docs/spec/features/*` — `feature.impl`, `quick.fix`: warn — docs/spec/features edits are frozen during impl/fix — route back to feature.design/plan to change scope (current: the current state); otherwise: allow

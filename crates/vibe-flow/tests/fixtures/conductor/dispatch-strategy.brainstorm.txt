@@ -1,4 +1,4 @@
 orders:
-skill=vibe · delegate superpowers:brainstorming (sonnet) · read spec-root lessons.md first · scratch only, no writes · accept: direction stated in scratch · done → vibe-flow state set strategy.spec
+skill=vibe · delegate superpowers:brainstorming (sonnet) · read hubs, decisions index, questions/tension-*, lessons · scratch only · accept: direction stated · human gate · approval → vibe-flow state set strategy.spec --confirm
 model: sonnet
 write surface: none

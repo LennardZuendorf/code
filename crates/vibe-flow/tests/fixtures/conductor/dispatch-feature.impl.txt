@@ -1,4 +1,4 @@
 orders:
-skill=vibe · delegate executing-plans (sonnet, interactive) | subagent-driven-development (sonnet, handover) + TDD · write src/**, tests/** · freeze docs/spec/** + docs/superpowers/** · cite plan task numbers · accept: each plan task has a passing test · review re-entry: receiving-code-review · done → vibe-flow state set feature.verify
+skill=vibe · delegate executing-plans | subagent-driven-development (sonnet) + TDD · write src/**, tests/** · freeze docs/spec/** + docs/superpowers/** · cite plan tasks · accept: each plan task has a passing test · review re-entry: receiving-code-review · done → vibe-flow state set feature.verify
 model: sonnet
 write surface: src/**, tests/**

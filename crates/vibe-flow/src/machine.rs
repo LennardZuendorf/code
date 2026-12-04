@@ -337,15 +337,17 @@ mod tests {
     }
 
     #[test]
-    fn exactly_two_edges_are_gated() {
+    fn exactly_three_edges_are_gated() {
         let machine = shipped_machine();
         assert_eq!(
             machine.gates(),
             [
                 "feature.plan>feature.impl".to_string(),
-                "feature.verify>feature.compound".to_string()
+                "feature.verify>feature.compound".to_string(),
+                "strategy.brainstorm>strategy.spec".to_string()
             ]
         );
+        assert!(machine.gate("strategy.brainstorm", "strategy.spec"));
         assert!(machine.gate("feature.plan", "feature.impl"));
         assert!(machine.gate("feature.verify", "feature.compound"));
         assert!(!machine.gate("feature.impl", "feature.plan"));

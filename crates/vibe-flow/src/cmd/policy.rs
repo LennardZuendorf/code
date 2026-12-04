@@ -356,7 +356,7 @@ mod tests {
         let out = run(&paths, Sub::List, &[]);
         assert_eq!(out.code, 0);
         assert!(
-            out.stdout.starts_with("policy: 11 rule(s)\n"),
+            out.stdout.starts_with("policy: 12 rule(s)\n"),
             "{}",
             out.stdout
         );
@@ -378,7 +378,7 @@ mod tests {
         let (_, paths) = root_with_policy("render");
         let out = run(&paths, Sub::Render, &[]);
         assert_eq!(out.code, 0);
-        assert_eq!(out.stdout.lines().count(), 11);
+        assert_eq!(out.stdout.lines().count(), 12);
         assert!(
             out.stdout
                 .starts_with("- `.vibe/run/flow/state.json`, `.agents/skills/vibe/state.json`, `.agents/flow/state.json` — otherwise: block"),

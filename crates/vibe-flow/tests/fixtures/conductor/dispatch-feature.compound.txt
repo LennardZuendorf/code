@@ -1,4 +1,4 @@
 orders:
-skill=vibe · append tagged docs/spec/lessons.md · vibe-spec promote widget --done · regen active rules · delegate superpowers:finishing-a-development-branch (opus) last · accept: lesson appended, branch finished · done → vibe-flow state set idle
+skill=vibe · append tagged lesson · promote declared shape changes only · tension notes resolved or carried to PR · vibe-spec promote widget --done · regen rules · superpowers:finishing-a-development-branch (opus) last · accept: lesson, branch done · done → vibe-flow state set idle
 model: opus
-write surface: docs/spec/lessons.md, docs/spec/product.md, docs/spec/tech.md, docs/spec/design.md, docs/spec/plan.md, CLAUDE.md#active-rules, AGENTS.md#active-rules
+write surface: docs/spec/lessons.md, docs/spec/tech.md, CLAUDE.md#active-rules, AGENTS.md#active-rules, AGENTS.md#vibe:lessons

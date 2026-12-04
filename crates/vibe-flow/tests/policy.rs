@@ -131,7 +131,7 @@ fn the_matrix_covers_every_rule_every_state_and_every_spelling() {
 
     let raw = base();
     let raw_rules = raw["rules"].as_array().expect("rules array");
-    assert_eq!(loaded.policy.rules.len(), 11);
+    assert_eq!(loaded.policy.rules.len(), 12);
     assert_eq!(loaded.policy.rules.len(), raw_rules.len());
 
     let mut cases = 0usize;
@@ -170,9 +170,9 @@ fn the_matrix_covers_every_rule_every_state_and_every_spelling() {
             }
         }
     }
-    assert_eq!(patterns, 21);
-    assert_eq!(cases, 21 * 13);
-    assert_eq!(spelled, 21 * 13 * 7);
+    assert_eq!(patterns, 23);
+    assert_eq!(cases, 23 * 13);
+    assert_eq!(spelled, 23 * 13 * 7);
 }
 
 #[test]
@@ -196,7 +196,7 @@ fn a_dropped_allow_arm_changes_the_verdict() {
 #[test]
 fn an_inverted_verdict_changes_the_verdict() {
     let mut mutated = base();
-    mutated["rules"][9]["arms"][0]["verdict"] = Value::String("block".to_string());
+    mutated["rules"][10]["arms"][0]["verdict"] = Value::String("block".to_string());
     let (path, state) = ("CLAUDE.md", "idle");
     assert_eq!(
         verdict_text(&fixture_text(), "base", path, state),
@@ -228,7 +228,7 @@ fn a_glob_that_must_span_an_extra_segment_changes_the_verdict() {
     // `.planning/*` matches `.planning/a` only because `*` crosses `/`; the
     // mutation requires a second `/`, so the rule stops matching.
     let mut mutated = base();
-    mutated["rules"][5]["match"] = serde_json::json!([".planning/*/*"]);
+    mutated["rules"][6]["match"] = serde_json::json!([".planning/*/*"]);
     let (path, state) = (".planning/a", "setup.apply");
     assert_eq!(
         verdict_text(&fixture_text(), "base", path, state),
@@ -440,7 +440,7 @@ fn the_shipped_rules_answer_the_guarded_paths() {
     );
     assert_eq!(
         decide(policy, "docs/spec/plan.md", "feature.compound").verdict,
-        Verdict::Allow
+        Verdict::Warn
     );
     assert_eq!(
         decide(policy, ".planning/x/y", "idle").verdict,
@@ -612,4 +612,37 @@ fn task_3_3_no_block_arm_carries_an_actor() {
         }
     }
     assert_eq!(actor_arms, 1);
+}
+
+#[test]
+fn spec_context_3_decisions_warn_outside_strategy() {
+    let loaded = load(&fixture_text(), "spec-context-decisions");
+    assert!(loaded.errors.is_empty(), "{:?}", loaded.errors);
+    let policy = &loaded.policy;
+    let path = "docs/spec/decisions/d57-x.md";
+    assert_eq!(
+        decide(policy, path, "feature.design").verdict,
+        Verdict::Warn
+    );
+    assert_eq!(
+        decide(policy, path, "strategy.spec").verdict,
+        Verdict::Allow
+    );
+}
+
+#[test]
+fn spec_context_3_root_hubs_warn_in_compound_block_in_impl() {
+    let loaded = load(&fixture_text(), "spec-context-hubs");
+    assert!(loaded.errors.is_empty(), "{:?}", loaded.errors);
+    let policy = &loaded.policy;
+    let path = "docs/spec/plan.md";
+    assert_eq!(
+        decide(policy, path, "feature.compound").verdict,
+        Verdict::Warn
+    );
+    assert_eq!(decide(policy, path, "feature.impl").verdict, Verdict::Block);
+    assert_eq!(
+        decide(policy, path, "strategy.spec").verdict,
+        Verdict::Allow
+    );
 }

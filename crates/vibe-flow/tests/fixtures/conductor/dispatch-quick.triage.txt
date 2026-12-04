@@ -1,4 +1,4 @@
 orders:
-skill=vibe · read lessons.md · defect → superpowers:systematic-debugging (opus, diagnose only) | other → self-scope · ≤3 files, no unknowns → fast path; escalate to feature.design: announce + ask first · accept: scope and check named · done → vibe-flow state set quick.fix
+skill=vibe · read lessons · defect → superpowers:systematic-debugging (opus, diagnose only) | other → self-scope · ≤3 files, no unknowns; else escalate to feature.design: announce + ask · accept: scope and check named · done → vibe-flow state set quick.fix
 model: opus
 write surface: none

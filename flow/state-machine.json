@@ -5,6 +5,7 @@
   "flows": ["idle", "setup", "strategy", "feature", "quick"],
   "phases": ["idle", "detect", "apply", "brainstorm", "spec", "design", "plan", "impl", "verify", "compound", "triage", "fix"],
   "gates": {
+    "strategy.brainstorm>strategy.spec": "human approves direction",
     "feature.plan>feature.impl": "human approves plan units + picks impl mode",
     "feature.verify>feature.compound": "human approves ship"
   },
@@ -42,7 +43,7 @@
     "strategy.brainstorm": {
       "skill": "vibe",
       "delegates": ["superpowers:brainstorming"],
-      "reads": ["docs/spec/lessons.md"],
+      "reads": ["docs/spec/lessons.md", "docs/spec/product.md", "docs/spec/tech.md", "docs/spec/design.md", "docs/spec/plan.md", "docs/spec/decisions/README.md", "docs/spec/questions/tension-*.md"],
       "writes": [],
       "inject": null,
       "next": ["strategy.spec", "idle"],
@@ -55,14 +56,14 @@
       "writes": ["docs/spec/product.md", "docs/spec/tech.md", "docs/spec/design.md", "docs/spec/plan.md", "docs/spec/lessons.md"],
       "inject": null,
       "next": ["strategy.brainstorm", "idle"],
-      "exit": "root specs updated and validated; if a durable lesson surfaced, record it before going idle"
+      "exit": "root specs updated and validated; open tension notes resolved or carried; if a durable lesson surfaced, record it before going idle"
     },
 
     "feature.design": {
       "skill": "vibe",
       "delegates": ["superpowers:brainstorming", "code-explorer", "code-architect"],
-      "reads": ["docs/spec/lessons.md", "docs/spec/product.md", "docs/spec/tech.md"],
-      "writes": ["docs/superpowers/specs/*-<feature>-design.md"],
+      "reads": ["docs/spec/lessons.md", "docs/spec/product.md", "docs/spec/tech.md", "docs/spec/decisions/README.md"],
+      "writes": ["docs/superpowers/specs/*-<feature>-design.md", "docs/spec/questions/tension-<feature>-*.md"],
       "inject": null,
       "next": ["feature.plan", "idle"],
       "exit": "superpowers design doc written (or fallback product.md + tech.md; design.md when full rigor); approach chosen"
@@ -98,10 +99,10 @@
       "skill": "vibe",
       "delegates": ["superpowers:finishing-a-development-branch"],
       "reads": ["docs/superpowers/specs/*-<feature>-design.md", "docs/superpowers/plans/*-<feature>.md", "docs/spec/lessons.md"],
-      "writes": ["docs/spec/lessons.md", "docs/spec/product.md", "docs/spec/tech.md", "docs/spec/design.md", "docs/spec/plan.md", "CLAUDE.md#active-rules", "AGENTS.md#active-rules"],
+      "writes": ["docs/spec/lessons.md", "docs/spec/tech.md", "CLAUDE.md#active-rules", "AGENTS.md#active-rules", "AGENTS.md#vibe:lessons"],
       "inject": null,
       "next": ["idle"],
-      "exit": "lesson recorded; cross-cutting decisions promoted; feature archived; digest regenerated"
+      "exit": "lesson recorded; declared shape changes promoted; tension notes resolved or carried; feature artifacts removed; digest regenerated"
     },
 
     "quick.triage": {

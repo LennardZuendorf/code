@@ -1,4 +1,4 @@
 orders:
-skill=vibe · delegate superpowers:test-driven-development (sonnet; bug: reproducing test first) · write src/** (+ optional docs/spec/quick/<slug>.md) · no root spec writes · accept: tests pass in <=3 files · review re-entry: superpowers:receiving-code-review · done → vibe-flow state set quick.verify
+skill=vibe · delegate superpowers:test-driven-development (sonnet; bug: reproducing test first) · write src/** (+ optional docs/spec/quick/<slug>.md) · no root spec writes · accept: tests pass in ≤3 files · re-entry: receiving-code-review · done → vibe-flow state set quick.verify
 model: sonnet
 write surface: src/**, docs/spec/quick/<slug>.md
