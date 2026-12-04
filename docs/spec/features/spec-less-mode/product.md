@@ -3,7 +3,7 @@ type: feature-product
 feature: spec-less-mode
 sibling: tech.md
 parent: ../../product.md
-updated: 2026-12-03
+updated: 2026-12-04
 ---
 
 # Feature: Spec-less Mode — Product
@@ -81,6 +81,13 @@ flows, and MUST exit 0. Missing a spec root alone MUST NOT be a failure.
 - **When** `vibe doctor --local <repo>` runs
 - **Then** it prints one `spec-less` note naming setup and quick
 - **And** it exits 0
+
+#### Scenario: a broken config is an error, not spec-less
+
+- **Given** `.vibe/spec.json` is not JSON, or its `root` names no directory
+- **When** `vibe doctor --local <repo>` runs
+- **Then** it prints one `spec-root` failure and exits 1
+- **And** it never reports the repository as spec-less
 
 ### Requirement: The shipped prose states the mode (R4)
 

@@ -3,7 +3,7 @@ type: feature-plan
 feature: spec-less-mode
 sibling: tech.md
 parent: ../../plan.md
-updated: 2026-12-03
+updated: 2026-12-04
 ---
 
 # Feature: Spec-less Mode — Plan
@@ -52,7 +52,8 @@ skills suite and by the marker-driven render test.
 ### spec-less-mode/3
 
 - Red: `vibe doctor --local` has no `spec-less` finding.
-- Green: one `note` finding, exit 0, and no finding once a root exists.
+- Green: one `note` finding, exit 0, and no finding once a root exists; a malformed config
+  or a config `root` naming no directory is a `spec-root` failure, never a note.
 
 ### spec-less-mode/4
 

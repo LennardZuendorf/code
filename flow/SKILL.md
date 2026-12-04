@@ -72,7 +72,7 @@ skill=vibe · read-only repo+harness audit (.agents/flow machine+policy+skill, A
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:setup.apply -->
-skill=vibe · apply requested setup: merge instructions, .agents/flow data, baseline spec root, opt-in adapter symlinks · never clobber (diff+ask) · regen active rules · accept: requested items present, no clobbered file · done → vibe-flow state set idle
+skill=vibe · apply requested setup: merge instructions, .agents/flow data, spec root if asked else spec-less, opt-in symlinks · never clobber (diff+ask) · regen active rules · accept: items present, no clobbered file · done → vibe-flow state set idle
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:strategy.brainstorm -->
@@ -104,13 +104,13 @@ skill=vibe · append tagged docs/spec/lessons.md · vibe-spec promote <feature> 
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:quick.triage -->
-skill=vibe · read lessons.md · defect → superpowers:systematic-debugging (opus, diagnose only) | other → self-scope · ≤3 files, no unknowns → fast path; escalate to feature.design: announce + ask first · accept: scope and check named · done → vibe-flow state set quick.fix
+skill=vibe · read lessons.md if a root exists · defect → superpowers:systematic-debugging (opus, diagnose) | other → self-scope · ≤3 files, no unknowns → fast · escalate to feature.design (needs root): ask first · accept: scope and check named · done → vibe-flow state set quick.fix
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:quick.fix -->
-skill=vibe · delegate superpowers:test-driven-development (sonnet; bug: reproducing test first) · write src/** (+ optional docs/spec/quick/<slug>.md) · no root spec writes · accept: tests pass in <=3 files · review re-entry: superpowers:receiving-code-review · done → vibe-flow state set quick.verify
+skill=vibe · superpowers:test-driven-development (sonnet; bug: test first) · write src/** (+ docs/spec/quick/<slug>.md if a root) · no root spec writes · accept: tests pass in <=3 files · re-entry: superpowers:receiving-code-review · done → vibe-flow state set quick.verify
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:quick.verify -->
-skill=vibe · delegate superpowers:verification-before-completion + code-reviewer (opus) · evidence → .vibe/run/flow/evidence/quick.md (frontmatter verdict) · accept: receipt verdict is set · durable lesson? append tagged lessons.md + regen rules · findings → vibe-flow state set quick.fix | else → vibe-flow state set idle
+skill=vibe · superpowers:verification-before-completion + code-reviewer (opus) · evidence → .vibe/run/flow/evidence/quick.md (frontmatter verdict) · accept: receipt verdict is set · durable lesson? append tagged lessons.md if root, else in receipt · findings → vibe-flow state set quick.fix | else → vibe-flow state set idle
 <!-- /vibe:orders -->

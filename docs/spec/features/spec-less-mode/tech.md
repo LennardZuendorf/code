@@ -3,7 +3,7 @@ type: feature-tech
 feature: spec-less-mode
 sibling: product.md
 parent: ../../tech.md
-updated: 2026-12-03
+updated: 2026-12-04
 ---
 
 # Feature: Spec-less Mode — Tech
@@ -42,9 +42,14 @@ updated: 2026-12-03
   follow discovery, so an unrecorded absence is spec-less too; the marker records the choice
   setup made.
 - `vibe-spec root`'s discovery stays the single authority for "has a root". No second walk is
-  invented on the `vibe` side.
-- `vibe-flow` cannot depend on `vibe-spec`, so it repeats the two root-directory checks and the
-  config `root` check locally. The marker itself is never read by routing: discovery is.
+  invented on the `vibe` side: `is_spec_less` is true only on `Miss::NotFound`, never on a
+  `BadConfig` or a configured root that names nothing.
+- `vibe-flow` cannot depend on `vibe-spec`, so `orders::spec_less` mirrors the same order
+  locally: `$VIBE_SPEC_ROOT`, then per directory the config `root`, `docs/spec/` and `.spec/`, <!-- literal -->
+  walking up to the directory holding `.git`. A set `$VIBE_SPEC_ROOT` (present or broken), a
+  malformed config, or a config-named missing root is never spec-less. `crates/vibe/tests/`
+  pins the mirror to `vibe_spec::discover` over a fixture matrix, so the two cannot drift.
+- The `.vibe/spec.json` marker itself is never read by routing: discovery is.
 
 ## Implementation detail
 
@@ -77,6 +82,11 @@ strategy and feature need a spec root (`vibe spec init`).
   transaction untouched.
 - **A global store on a local machine.** If it is reachable through `VIBE_SPEC_ROOT` or a
   config `root`, discovery finds it and the repository is not spec-less. An unreachable store
-  is no root for strategy either, so setup does not pretend one exists.
+  is no root for strategy either, so setup does not pretend one exists. Flow's mirror returns
+  "not spec-less" for any set `VIBE_SPEC_ROOT` (reachable or not) because discovery never
+  answers `NotFound` there, and doctor reports an unreachable one as a failure.
+- **A broken config.** A `.vibe/spec.json` that will not parse, or a `root` that names no
+  directory, is a failure in `vibe doctor` (`spec-root`, exit 1), not a spec-less note, and
+  flow does not route spec-less over it.
 - **Uninstall of a user-owned config.** The `spec-mode` record removes only the key; a file
   that existed before install stays.
