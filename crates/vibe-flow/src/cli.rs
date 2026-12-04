@@ -71,6 +71,15 @@ enum Command {
         #[command(subcommand)]
         command: RenderCommand,
     },
+    /// Run an independent review of the candidate: `review [start] [--host <id>]
+    /// [--base <ref>] [--worktree <path>]... [--feature <name>] [--record]
+    /// [--continue] [--json]`, or `review fetch <run_id> [--wait <s>]`. Exits 0
+    /// clean, 1 blocking, 2 usage, 3 incomplete. It parses its own arguments
+    /// before clap sees them, so this variant only carries the help text.
+    Review {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 0..)]
+        args: Vec<OsString>,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -167,6 +176,15 @@ pub fn run_embedded(
     embedded: Option<crate::paths::Embedded>,
 ) -> (u8, Vec<u8>, Vec<u8>) {
     let args: Vec<OsString> = argv.iter().skip(1).cloned().collect();
+    if let Some((globals, rest)) = review_split(&args) {
+        // `review` answers 2 for usage errors, which clap's mapping to 1 cannot.
+        let outcome = cmd::review::run(cwd, &globals, &rest, env);
+        return (
+            outcome.code,
+            outcome.stdout.into_bytes(),
+            outcome.stderr.into_bytes(),
+        );
+    }
     let (args, leading_vibe_dir) = presplit(&args);
     let program = argv
         .first()
@@ -279,6 +297,14 @@ fn dispatch(paths: &FlowPaths, command: Command) -> Outcome {
                 _ => Outcome::new(0, String::new(), String::new()),
             }
         }
+        Command::Review { args } => {
+            let globals = cmd::review::Globals {
+                root: Some(paths.root().to_path_buf()),
+                vibe_dir: Some(paths.data_dir().to_path_buf()),
+                json: false,
+            };
+            cmd::review::run(paths.root(), &globals, &args, &crate::paths::Process)
+        }
         Command::Orders { state } => orders::run(paths, state.as_deref()),
         Command::Status => crate::status::run(paths),
         Command::Dispatch => crate::dispatch::run(paths),
@@ -353,6 +379,43 @@ fn parse_leading_options(args: &[OsString]) -> (Vec<OsString>, Option<String>) {
         break;
     }
     (rest, vibe_dir)
+}
+
+/// When the subcommand after the leading global flags is `review`, the global
+/// flags and everything after the word `review`.
+fn review_split(args: &[OsString]) -> Option<(cmd::review::Globals, Vec<OsString>)> {
+    let mut globals = cmd::review::Globals::default();
+    let mut index = 0;
+    while index < args.len() {
+        let token = args[index].to_string_lossy().into_owned();
+        match token.as_str() {
+            "--root" | VIBE_DIR_FLAG => {
+                let value = args.get(index + 1).map(PathBuf::from);
+                if token == "--root" {
+                    globals.root = value;
+                } else {
+                    globals.vibe_dir = value;
+                }
+                index += 2;
+            }
+            "--json" => {
+                globals.json = true;
+                index += 1;
+            }
+            _ => {
+                if let Some(v) = token.strip_prefix("--root=") {
+                    globals.root = Some(PathBuf::from(v));
+                } else if let Some(v) = token.strip_prefix(&format!("{VIBE_DIR_FLAG}=")) {
+                    globals.vibe_dir = Some(PathBuf::from(v));
+                } else {
+                    break;
+                }
+                index += 1;
+            }
+        }
+    }
+    (index < args.len() && args[index].to_string_lossy() == "review")
+        .then(|| (globals, args[index + 1..].to_vec()))
 }
 
 /// Splits the leading global flags from the subcommand and applies

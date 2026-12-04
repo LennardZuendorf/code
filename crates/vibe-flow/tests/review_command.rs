@@ -1,0 +1,585 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! vibe-review/10: `vibe-flow review` end to end through the built binary and
+//! the fake host installed as `claude`. Exit statuses are 0 clean, 1 blocking,
+//! 2 usage, 3 incomplete.
+mod support;
+
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+    sync::atomic::{AtomicU32, Ordering},
+    time::{Duration, Instant},
+};
+
+static N: AtomicU32 = AtomicU32::new(0);
+
+fn git(root: &Path, args: &[&str]) {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "user.name=tester",
+            "-c",
+            "user.email=tester@example.com",
+        ])
+        .args(args)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn make_repo(base: &Path) -> PathBuf {
+    let root = base.join("repo");
+    fs::create_dir_all(root.join("src")).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    fs::write(root.join("src/lib.rs"), "pub fn one() {}\n").unwrap();
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "initial"]);
+    git(&root, &["checkout", "-q", "-b", "feature"]);
+    fs::write(root.join("src/lib.rs"), "pub fn one() { /* changed */ }\n").unwrap();
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "change the library"]);
+    fs::canonicalize(&root).unwrap()
+}
+
+fn wrap(answer: &Value) -> String {
+    json!({"type":"result","subtype":"success","is_error":false,"result": answer.to_string()})
+        .to_string()
+}
+
+struct Fx {
+    base: PathBuf,
+    repo: PathBuf,
+    state: PathBuf,
+    store: PathBuf,
+    bin: PathBuf,
+    host: PathBuf,
+}
+
+impl Drop for Fx {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.base);
+    }
+}
+
+impl Fx {
+    fn new(tag: &str) -> Fx {
+        let base = std::env::temp_dir().join(format!(
+            "vibe-cmd-{tag}-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let base = fs::canonicalize(&base).unwrap();
+        let repo = make_repo(&base);
+        let (state, store, bin, host) = (
+            base.join("state"),
+            base.join("store"),
+            base.join("bin"),
+            base.join("host"),
+        );
+        for d in [&state, &store, &bin, &host] {
+            fs::create_dir_all(d).unwrap();
+        }
+        let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/fakehost");
+        fs::copy(&fake, bin.join("claude")).unwrap();
+        let fx = Fx {
+            base,
+            repo,
+            state,
+            store,
+            bin,
+            host,
+        };
+        fx.settings(json!({"skip_without_requirements": true}));
+        fx
+    }
+
+    fn settings(&self, review: Value) {
+        fs::write(
+            self.store.join("store.json"),
+            json!({"v": 1, "review": review}).to_string(),
+        )
+        .unwrap();
+    }
+
+    fn put(&self, name: &str, text: &str) {
+        fs::write(self.host.join(name), text).unwrap();
+    }
+
+    fn script(&self, name: &str, a: &Value) {
+        self.put(name, &wrap(a));
+    }
+
+    fn cmd(&self) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_vibe-flow"));
+        c.env_clear()
+            .env("PATH", format!("{}:/usr/bin:/bin", self.bin.display()))
+            .env("HOME", &self.base)
+            .env("VIBE_STATE", &self.state)
+            .env("VIBE_STORE", &self.store)
+            .env("VIBE_FAKEHOST_MODE", "script")
+            .env("VIBE_FAKEHOST_DIR", &self.host)
+            .current_dir(&self.repo)
+            .stdin(Stdio::null());
+        c
+    }
+
+    fn flow(&self, args: &[&str]) -> Output {
+        self.cmd()
+            .arg("--root")
+            .arg(&self.repo)
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    fn review(&self, extra: &[&str]) -> Output {
+        let mut args = vec!["review", "--host", "claude", "--base", "main"];
+        args.extend_from_slice(extra);
+        self.flow(&args)
+    }
+
+    fn cursor(&self, flow: &str, phase: &str, feature: Option<&str>) {
+        let body = json!({"flow": flow, "phase": phase, "feature": feature, "updated": "2026-01-01T00:00:00Z"});
+        support::write_cursor(&self.repo, &body.to_string());
+    }
+
+    fn starts(&self) -> usize {
+        fs::read_to_string(self.host.join("starts.log")).map_or(0, |t| t.lines().count())
+    }
+
+    fn reviews(&self) -> PathBuf {
+        self.repo.join(".vibe/run/flow/reviews")
+    }
+
+    fn touch_source(&self, n: u32) {
+        fs::write(
+            self.repo.join("src/lib.rs"),
+            format!("pub fn one() {{ /* edit {n} */ }}\n"),
+        )
+        .unwrap();
+    }
+}
+
+fn code(o: &Output) -> i32 {
+    o.status.code().unwrap()
+}
+
+fn out(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+fn err(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+fn json_of(o: &Output) -> Value {
+    serde_json::from_str(&out(o)).unwrap_or_else(|e| panic!("{e}: {}", out(o)))
+}
+
+fn finding(id: &str, severity: &str) -> Value {
+    json!({
+        "id": id, "severity": severity, "category": "correctness",
+        "summary": format!("summary of {id}"),
+        "evidence": [{"file": "src/lib.rs", "line": 1}]
+    })
+}
+
+fn blocking(fx: &Fx) {
+    fx.script("s2", &json!({"findings": [finding("f-block", "must_fix")]}));
+    fx.script("verify", &json!({"verdict": "confirmed"}));
+}
+
+// ------------------------------------------------------------------ exits
+
+#[test]
+fn command_clean_run_exits_0_with_a_short_summary() {
+    let fx = Fx::new("clean");
+    let o = fx.review(&[]);
+    assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
+    let text = out(&o);
+    assert!(text.starts_with("review: passed\n"), "{text}");
+    assert!(text.contains("run: rev-"), "{text}");
+    assert!(text.contains("S-3 skipped (one worktree)"), "{text}");
+    assert!(
+        text.contains("report: .vibe/run/flow/reviews/rev-"),
+        "{text}"
+    );
+    assert!(
+        fx.repo
+            .join(
+                text.lines()
+                    .find_map(|l| l.strip_prefix("report: "))
+                    .unwrap()
+            )
+            .is_file()
+    );
+}
+
+#[test]
+fn command_blocking_run_exits_1() {
+    let fx = Fx::new("blocking");
+    blocking(&fx);
+    let o = fx.review(&[]);
+    assert_eq!(code(&o), 1, "{} {}", out(&o), err(&o));
+    assert!(out(&o).starts_with("review: gaps_found\n"), "{}", out(&o));
+    assert!(out(&o).contains("1 confirmed"), "{}", out(&o));
+}
+
+#[test]
+fn command_incomplete_run_exits_3() {
+    let fx = Fx::new("incomplete");
+    fx.put("s2.exit", "3");
+    let o = fx.review(&[]);
+    assert_eq!(code(&o), 3, "{} {}", out(&o), err(&o));
+    let text = out(&o);
+    assert!(text.starts_with("review: human_needed\n"), "{text}");
+    assert!(text.contains("S-2 could_not_run"), "{text}");
+}
+
+#[test]
+fn command_json_prints_the_result_with_the_report_path() {
+    let fx = Fx::new("json");
+    blocking(&fx);
+    let o = fx.review(&["--json"]);
+    assert_eq!(code(&o), 1);
+    let v = json_of(&o);
+    assert_eq!(v["verdict"], "gaps_found");
+    assert_eq!(v["findings"][0]["id"], "f-block");
+    assert!(v["report"].as_str().unwrap().ends_with("report.md"));
+    assert_eq!(v["v"], 1);
+    // `--json` before the subcommand means the same.
+    fx.touch_source(1);
+    let o = fx.flow(&["--json", "review", "--host", "claude", "--base", "main"]);
+    assert_eq!(json_of(&o)["verdict"], "gaps_found");
+}
+
+#[test]
+fn command_usage_errors_exit_2_not_1() {
+    let fx = Fx::new("usage");
+    for args in [
+        vec!["review", "--host", "claude", "--base", "main", "--bogus"],
+        vec!["review", "--base", "main", "--host"],
+        vec!["review", "--host", "nope", "--base", "main"],
+        vec!["review", "--host", "claude", "--base", "main", "stray"],
+        vec![
+            "review",
+            "--host",
+            "claude",
+            "--base",
+            "main",
+            "--record=yes",
+        ],
+        vec![
+            "review", "--host", "claude", "--base", "main", "--wait", "3",
+        ],
+        vec!["review", "fetch"],
+        vec!["review", "fetch", "rev-0123456789ab-1", "--wait", "soon"],
+        vec!["review", "fetch", "rev-0123456789ab-1", "--host", "claude"],
+        vec![
+            "review", "start", "--host", "claude", "--base", "main", "--wait", "1",
+        ],
+        vec!["review", "fetch", "not-a-run-id"],
+        vec!["review", "fetch", "rev-0123456789ab-1"],
+    ] {
+        let o = fx.flow(&args);
+        assert_eq!(code(&o), 2, "{args:?}: {} {}", out(&o), err(&o));
+        assert!(
+            err(&o).contains("vibe-flow review"),
+            "{args:?}: {}",
+            err(&o)
+        );
+    }
+    assert_eq!(fx.starts(), 0, "a usage error starts no agent");
+    // No host named and none inferable: the refusal lists the candidates.
+    let o = fx.flow(&["review", "--base", "main"]);
+    assert_eq!(code(&o), 2, "{}", err(&o));
+    for id in ["claude", "opencode", "codex", "droid"] {
+        assert!(err(&o).contains(id), "{}", err(&o));
+    }
+    // An unrelated clap error still answers 1: only `review` is special.
+    assert_eq!(code(&fx.flow(&["state", "bogus"])), 1);
+    // Help is not an error.
+    let o = fx.flow(&["review", "--help"]);
+    assert_eq!(code(&o), 0);
+    assert!(out(&o).contains("usage: vibe-flow review"));
+}
+
+#[test]
+fn command_host_is_inferred_from_the_environment() {
+    let fx = Fx::new("infer");
+    let o = fx
+        .cmd()
+        .env("CLAUDECODE", "1")
+        .args(["--root"])
+        .arg(&fx.repo)
+        .args(["review", "--base", "main"])
+        .output()
+        .unwrap();
+    assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
+}
+
+#[test]
+fn command_default_base_finds_main() {
+    let fx = Fx::new("base");
+    let o = fx.flow(&["review", "--host", "claude"]);
+    assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
+    let o = fx.flow(&[
+        "review",
+        "--host",
+        "claude",
+        "--base",
+        "no-such-ref",
+        "--json",
+    ]);
+    assert_eq!(code(&o), 2, "{}", err(&o));
+}
+
+// ------------------------------------------------------------ start, fetch
+
+#[test]
+fn command_start_returns_at_once_and_fetch_wait_reaches_done() {
+    let fx = Fx::new("start");
+    fx.put("delay.s2", "3");
+    let began = Instant::now();
+    let o = fx.review_start(&[]);
+    assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
+    assert!(
+        began.elapsed() < Duration::from_secs(3),
+        "start waited for the review: {:?}",
+        began.elapsed()
+    );
+    let id = json_of(&o)["run_id"].as_str().unwrap().to_string();
+    assert!(id.starts_with("rev-"));
+    let running = json_of(&fx.flow(&["review", "fetch", &id]));
+    assert_eq!(running["state"], "running", "{running}");
+    assert!(running["verdict"].is_null());
+    let o = fx.flow(&["review", "fetch", &id, "--wait", "60"]);
+    assert_eq!(code(&o), 0);
+    let done = json_of(&o);
+    assert_eq!(done["state"], "done", "{done}");
+    assert_eq!(done["verdict"], "passed");
+    assert!(done["report"].as_str().unwrap().ends_with("report.md"));
+    // The handoff file does not outlive the start.
+    let leftovers: Vec<_> = fs::read_dir(fx.reviews())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().starts_with("handoff-"))
+        .collect();
+    assert!(leftovers.is_empty());
+}
+
+#[test]
+fn command_start_of_an_unchanged_candidate_returns_the_existing_run() {
+    let fx = Fx::new("start-existing");
+    let first = fx.review(&["--json"]);
+    let id = json_of(&first)["run_id"].as_str().unwrap().to_string();
+    let starts = fx.starts();
+    let o = fx.review_start(&[]);
+    assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
+    assert_eq!(json_of(&o)["run_id"], id.as_str());
+    assert_eq!(fx.starts(), starts, "no agent for an unchanged candidate");
+}
+
+#[test]
+fn command_start_surfaces_a_refusal_from_the_background_run() {
+    let fx = Fx::new("start-refuse");
+    let o = fx.flow(&[
+        "review",
+        "start",
+        "--host",
+        "claude",
+        "--base",
+        "no-such-ref",
+    ]);
+    assert_eq!(code(&o), 2, "{} {}", out(&o), err(&o));
+    assert!(err(&o).contains("no-such-ref"), "{}", err(&o));
+}
+
+#[test]
+fn command_start_forwards_its_options_to_the_background_run() {
+    let fx = Fx::new("start-options");
+    fx.cursor("feature", "verify", Some("login"));
+    let o = fx.review_start(&["--record", "--continue", "--feature", "login"]);
+    assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
+    let id = json_of(&o)["run_id"].as_str().unwrap().to_string();
+    let done = json_of(&fx.flow(&["review", "fetch", &id, "--wait", "60"]));
+    assert_eq!(done["state"], "done", "{done}");
+    assert_eq!(done["feature"], "login");
+    assert_eq!(done["explicit"], true, "--continue reached the run");
+    let text =
+        fs::read_to_string(fx.repo.join(".vibe/run/flow/evidence/feature-login.md")).unwrap();
+    assert!(text.contains(&format!("run: {id}")), "{text}");
+}
+
+impl Fx {
+    fn review_start(&self, extra: &[&str]) -> Output {
+        let mut args = vec!["review", "start", "--host", "claude", "--base", "main"];
+        args.extend_from_slice(extra);
+        self.flow(&args)
+    }
+}
+
+// ----------------------------------------------------- report only (R9)
+
+#[test]
+fn command_blocking_run_leaves_the_cursor_and_the_candidate_alone() {
+    let fx = Fx::new("report-only");
+    fx.cursor("feature", "verify", Some("login"));
+    blocking(&fx);
+    let cursor_path = fx.repo.join(".vibe/run/flow/state.json");
+    let cursor_before = fs::read(&cursor_path).unwrap();
+    let candidate_before = vibe_flow::candidate::snapshot(&fx.repo).unwrap();
+    let status_before = git_status(&fx.repo);
+    let o = fx.review(&[]);
+    assert_eq!(code(&o), 1, "{} {}", out(&o), err(&o));
+    assert_eq!(
+        fs::read(&cursor_path).unwrap(),
+        cursor_before,
+        "cursor bytes"
+    );
+    assert_eq!(
+        vibe_flow::candidate::snapshot(&fx.repo).unwrap(),
+        candidate_before,
+        "candidate digest"
+    );
+    assert_eq!(git_status(&fx.repo), status_before, "source tree");
+}
+
+fn git_status(root: &Path) -> String {
+    let o = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["status", "--porcelain=v1", "--untracked-files=all"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .filter(|l| !l.contains(".vibe/"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+// --------------------------------------------------------------- run cap
+
+#[test]
+fn command_sixth_automatic_run_stops_with_the_reason() {
+    let fx = Fx::new("cap");
+    for n in 1..=5 {
+        fx.touch_source(n);
+        let o = fx.review(&["--feature", "login"]);
+        assert_eq!(code(&o), 0, "run {n}: {} {}", out(&o), err(&o));
+    }
+    let starts = fx.starts();
+    fx.touch_source(6);
+    let o = fx.review(&["--feature", "login"]);
+    assert_eq!(code(&o), 3, "{} {}", out(&o), err(&o));
+    assert!(err(&o).contains("stopped"), "{}", err(&o));
+    assert!(err(&o).contains("--continue"), "{}", err(&o));
+    assert!(err(&o).contains("5 automatic reviews"), "{}", err(&o));
+    assert_eq!(fx.starts(), starts, "the stopped run started no agent");
+    // An explicit instruction goes on.
+    let o = fx.review(&["--feature", "login", "--continue"]);
+    assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
+    // Another feature has its own count.
+    fx.touch_source(7);
+    let o = fx.review(&["--feature", "other"]);
+    assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
+}
+
+// ------------------------------------------------- record and the cursor
+
+#[test]
+fn command_record_outside_a_verify_state_exits_2_and_writes_nothing() {
+    let fx = Fx::new("record-refuse");
+    let evidence = fx.repo.join(".vibe/run/flow/evidence");
+    // No cursor at all is idle.
+    let o = fx.review(&["--record"]);
+    assert_eq!(code(&o), 2, "{} {}", out(&o), err(&o));
+    assert!(
+        err(&o).contains("feature.verify or quick.verify"),
+        "{}",
+        err(&o)
+    );
+    assert!(err(&o).contains("idle"), "{}", err(&o));
+    // An impl cursor is no better.
+    fx.cursor("feature", "impl", Some("login"));
+    let o = fx.review(&["--record"]);
+    assert_eq!(code(&o), 2, "{}", err(&o));
+    assert!(err(&o).contains("feature.impl"), "{}", err(&o));
+    assert!(!evidence.exists());
+    assert_eq!(fx.starts(), 0, "the refusal starts no agent");
+    // An unreadable cursor refuses too, naming the problem.
+    support::write_cursor(&fx.repo, "{not json");
+    let o = fx.review(&["--record"]);
+    assert_eq!(code(&o), 2, "{}", err(&o));
+    assert!(err(&o).contains("cursor"), "{}", err(&o));
+    // Without --record the same cursor is not an obstacle.
+    fx.cursor("feature", "impl", Some("login"));
+    assert_eq!(code(&fx.review(&[])), 0);
+    assert!(!evidence.exists(), "no --record, no evidence");
+}
+
+#[test]
+fn command_record_in_a_verify_state_writes_the_derived_evidence() {
+    let fx = Fx::new("record");
+    fx.cursor("feature", "verify", Some("login"));
+    let o = fx.review(&["--record"]);
+    assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
+    let file = fx.repo.join(".vibe/run/flow/evidence/feature-login.md");
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("verdict: passed"), "{text}");
+    assert!(text.contains("run: rev-"), "{text}");
+    assert!(text.contains("candidate: git-object:"), "{text}");
+    // Blocking findings are recorded as such: the verdict is derived, not chosen.
+    fx.touch_source(1);
+    blocking(&fx);
+    let o = fx.review(&["--record"]);
+    assert_eq!(code(&o), 1);
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("verdict: gaps_found"), "{text}");
+    // A feature that is not the active one cannot be recorded.
+    fx.touch_source(2);
+    let o = fx.review(&["--record", "--feature", "other"]);
+    assert_eq!(code(&o), 2, "{}", err(&o));
+    assert!(err(&o).contains("active feature login"), "{}", err(&o));
+    // quick.verify records quick.md.
+    fx.cursor("quick", "verify", None);
+    fx.touch_source(3);
+    let o = fx.review(&["--record"]);
+    assert_eq!(code(&o), 1, "{} {}", out(&o), err(&o));
+    let quick = fs::read_to_string(fx.repo.join(".vibe/run/flow/evidence/quick.md")).unwrap();
+    assert!(quick.contains("verdict: gaps_found"), "{quick}");
+}
+
+#[test]
+fn command_feature_defaults_to_the_cursor_and_a_flag_overrides_it() {
+    let fx = Fx::new("feature");
+    fx.cursor("feature", "impl", Some("login"));
+    let o = fx.review(&["--json"]);
+    let id = json_of(&o)["run_id"].as_str().unwrap().to_string();
+    let status = json_of(&fx.flow(&["review", "fetch", &id]));
+    assert_eq!(status["feature"], "login");
+    fx.touch_source(1);
+    let o = fx.review(&["--json", "--feature", "other"]);
+    let id = json_of(&o)["run_id"].as_str().unwrap().to_string();
+    assert_eq!(
+        json_of(&fx.flow(&["review", "fetch", &id]))["feature"],
+        "other"
+    );
+}
