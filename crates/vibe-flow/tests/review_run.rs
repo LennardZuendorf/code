@@ -825,6 +825,40 @@ fn stage_lower_severity_that_cannot_be_verified_is_disputed_and_the_stage_ran() 
 }
 
 #[test]
+fn stage_blocking_tier_should_fix_that_cannot_be_verified_fails_closed() {
+    let fx = Fx::new("unverifiable-should-blocking");
+    fx.settings(json!({
+        "skip_without_requirements": true,
+        "blocking_tiers": ["must_fix", "should_fix"],
+    }));
+    raise(&fx, vec![fnd("f-soft", "should_fix", "src/lib.rs", 1)]);
+    fx.put("verify.exit", "3");
+    let r = fx.run();
+    let s2 = stage(&r, "S-2");
+    assert_eq!(s2["outcome"], "could_not_run", "{}", r.result);
+    assert!(s2["reason"].as_str().unwrap().contains("should_fix"));
+    let f = finding(&r, "f-soft");
+    assert_eq!(f["verdict"], "disputed");
+    assert_eq!(f["check"], "could not be verified");
+    assert_ne!(verdict_of(&r), "passed");
+}
+
+#[test]
+fn stage_could_fix_that_cannot_be_verified_stays_disputed_under_wider_tiers() {
+    let fx = Fx::new("unverifiable-could-blocking");
+    fx.settings(json!({
+        "skip_without_requirements": true,
+        "blocking_tiers": ["must_fix", "should_fix"],
+    }));
+    raise(&fx, vec![fnd("f-nit", "could_fix", "src/lib.rs", 1)]);
+    fx.put("verify.exit", "3");
+    let r = fx.run();
+    assert_eq!(stage(&r, "S-2")["outcome"], "ran", "{}", r.result);
+    assert_eq!(finding(&r, "f-nit")["verdict"], "disputed");
+    assert_eq!(verdict_of(&r), "passed");
+}
+
+#[test]
 fn stage_verifier_answer_is_retried_once_and_then_fails_closed() {
     let fx = Fx::new("verify-invalid");
     fx.skip_s1();
@@ -926,6 +960,40 @@ fn stage_findings_cap_fails_closed_for_a_must_fix_past_it() {
     let r = fx.run();
     assert_eq!(stage(&r, "S-2")["outcome"], "could_not_run");
     assert_eq!(verdict_of(&r), "human_needed");
+}
+
+#[test]
+fn stage_findings_cap_fails_closed_for_a_blocking_tier_should_fix_past_it() {
+    let fx = Fx::new("cap-should-blocking");
+    fx.settings(json!({
+        "skip_without_requirements": true,
+        "findings_cap": 1,
+        "blocking_tiers": ["must_fix", "should_fix"],
+    }));
+    raise(&fx, finding_set(2, "should_fix"));
+    fx.script("verify", &verdict("rejected"));
+    let r = fx.run();
+    let s2 = stage(&r, "S-2");
+    assert_eq!(s2["outcome"], "could_not_run", "{}", r.result);
+    assert!(s2["reason"].as_str().unwrap().contains("should_fix"));
+    assert_ne!(verdict_of(&r), "passed");
+}
+
+#[test]
+fn stage_findings_cap_with_default_tiers_leaves_should_fix_disputed_and_can_pass() {
+    let fx = Fx::new("cap-should-default");
+    fx.settings(json!({"skip_without_requirements": true, "findings_cap": 1}));
+    raise(&fx, finding_set(2, "should_fix"));
+    fx.script("verify", &verdict("confirmed"));
+    let r = fx.run();
+    assert_eq!(stage(&r, "S-2")["outcome"], "ran", "{}", r.result);
+    let capped = r.result["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["check"] == "not verified: findings cap")
+        .count();
+    assert_eq!(capped, 1);
 }
 
 // --------------------------------------------------------------------- run

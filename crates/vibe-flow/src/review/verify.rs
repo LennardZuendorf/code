@@ -5,11 +5,12 @@
 //! a human must check and never blocks.
 //!
 //! A verifier that cannot answer leaves its finding `disputed` with the check
-//! "could not be verified": that never blocks, so when the finding was a
-//! `must_fix` candidate its stage is also `could_not_run`, and the run cannot
-//! pass. The findings cap works the same way: past it the lowest severities
-//! are `disputed` with the check "not verified: findings cap", and a
-//! `must_fix` that falls past the cap fails closed.
+//! "could not be verified": that never blocks, so when the finding was in a
+//! blocking tier (`settings.blocking_tiers`) its stage is also
+//! `could_not_run`, and the run cannot pass. The findings cap works the same
+//! way: past it the lowest severities, blocking tiers last, are `disputed`
+//! with the check "not verified: findings cap", and a blocking-tier finding
+//! that falls past the cap fails closed.
 use super::brief::{self, BriefContext, Role};
 use super::finding::{Finding, FindingVerdict, Severity, StageId};
 use super::stage::{Raised, Shared, ask, changed_for, diff_for, tier, workspace};
@@ -144,7 +145,11 @@ pub fn verify_all(
 ) -> Verified {
     let mut current: Vec<Finding> = raised.iter().map(|r| r.finding.clone()).collect();
     let mut order: Vec<usize> = (0..raised.len()).collect();
-    order.sort_by_key(|i| (current[*i].severity, current[*i].pre_existing, *i));
+    let blocks = |s: Severity| sh.settings.blocking_tiers.contains(&s);
+    order.sort_by_key(|i| {
+        let f = &current[*i];
+        (!blocks(f.severity), f.severity, f.pre_existing, *i)
+    });
     let verify_n = sh
         .settings
         .findings_cap
@@ -153,13 +158,14 @@ pub fn verify_all(
     let mut stage_failures: Vec<(StageId, String)> = Vec::new();
     for i in &order[verify_n..] {
         let f = &mut current[*i];
-        let must = f.severity == Severity::MustFix;
+        let blocking = blocks(f.severity);
+        let tier = f.severity.as_str();
         let stage = f.stage;
         unverified(f, CHECK_CAP);
-        if must {
+        if blocking {
             stage_failures.push((
                 stage,
-                format!("a must_fix finding was left unverified by the findings cap ({CHECK_CAP})"),
+                format!("a {tier} finding was left unverified by the findings cap ({CHECK_CAP})"),
             ));
         }
     }
@@ -192,7 +198,8 @@ pub fn verify_all(
         }
         drop(tx);
         for (idx, answer) in rx {
-            let must = raised[idx].finding.severity == Severity::MustFix;
+            let tier = raised[idx].finding.severity;
+            let blocking = blocks(tier);
             let f = &mut current[idx];
             match answer {
                 Ok(a) => {
@@ -212,10 +219,10 @@ pub fn verify_all(
                 Err(e) => {
                     let stage = f.stage;
                     unverified(f, CHECK_UNVERIFIED);
-                    if must {
+                    if blocking {
                         stage_failures.push((
                             stage,
-                            format!("a must_fix finding could not be verified: {e}"),
+                            format!("a {} finding could not be verified: {e}", tier.as_str()),
                         ));
                     }
                 }
