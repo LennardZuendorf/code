@@ -113,8 +113,10 @@ Use the installer above until the formula lands.
 git clone https://github.com/LennardZuendorf/vibe
 cd vibe
 cargo install --locked --path crates/vibe
-vibe-spec --version      # confirms the compatibility name and the version
+vibe --version           # confirms the install
 ```
+
+`vibe-spec --version` works once the bootstrapper has linked it.
 
 The bootstrapper can also build from source: `./install.sh --from-source`.
 

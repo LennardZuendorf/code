@@ -14,6 +14,46 @@ fn command_rows(text: &str) -> Vec<&str> {
 }
 
 #[test]
+fn top_level_help_flag_pins_the_grouped_screen() {
+    let home = Home::new("help-flag");
+    let long = home.vibe(&["--help"], &[]);
+    let short = home.vibe(&["-h"], &[]);
+    assert_eq!(long.code, 0, "{}", long.stderr);
+    assert_eq!(short.code, 0, "{}", short.stderr);
+    let text = long.text();
+    assert_eq!(text, short.text());
+    for row in [
+        "SET UP   install - uninstall - doctor",
+        "WORK     spec - flow - task",
+        "CONFIG   config",
+        "USAGE  vibe <command> [flags]",
+    ] {
+        assert!(
+            text.lines().any(|l| l == row),
+            "missing {row:?} in:\n{text}"
+        );
+    }
+    assert!(!text.contains("hook"), "{text}");
+    let mut grouped: Vec<&str> = text
+        .lines()
+        .filter_map(|l| {
+            ["SET UP   ", "WORK     ", "CONFIG   "]
+                .iter()
+                .find_map(|label| l.strip_prefix(label))
+        })
+        .flat_map(|rest| rest.split(" - "))
+        .collect();
+    grouped.sort_unstable();
+    let clap_text = home.vibe(&["help"], &[]).text();
+    let mut clap: Vec<&str> = command_rows(&clap_text)
+        .into_iter()
+        .filter(|c| !matches!(*c, "hook" | "help"))
+        .collect();
+    clap.sort_unstable();
+    assert_eq!(grouped, clap);
+}
+
+#[test]
 fn help_lists_exact_command_tree() {
     let home = Home::new("help");
     let top = home.vibe(&["help"], &[]);

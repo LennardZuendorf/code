@@ -2,9 +2,10 @@
 """Vibe Kit brand asset generator (v6, ink & volt). Deterministic: fixed seeds.
 
 Usage: python3 scripts/brand/render.py [icons|header|social|banner|all]
-Needs: Pillow. Fonts: scripts/brand/fonts (Space Grotesk) + system JetBrains Mono, Inter.
+Needs: Pillow, numpy. banner.gif is a 960x480, 6-fps, 8-colour re-encode of the 12-fps sim (banner-still.png stays 1280x640). Fonts: scripts/brand/fonts (Space Grotesk) + system JetBrains Mono, Inter.
 """
 import json, math, os, random, sys
+import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -418,7 +419,10 @@ class Sim:
         return im
 
 
-def build_banner(fps=12, max_mb=8.0):
+GW, GH, GIF_FPS = 960, 480, 6
+
+
+def build_banner(fps=12, max_mb=0.6):
     base = Image.new("RGBA", (BW, BH), C["ink"] + (255,))
     ov = overlay()
     cellsA, cellsB = form_cells("A"), form_cells("B")
@@ -452,14 +456,28 @@ def build_banner(fps=12, max_mb=8.0):
                 for p in sim.p:
                     p["bvx"] = p["bvy"] = 0
     still.convert("RGB").save(os.path.join(IMG, "banner-still.png"))
-    pal = [f.convert("RGB").quantize(colors=32, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE) for f in frames]
     out = os.path.join(IMG, "banner.gif")
-    pal[0].save(out, save_all=True, append_images=pal[1:], duration=int(dt), loop=0, optimize=True, disposal=1)
-    # 960 px wide export
-    sm = [f.convert("RGB").resize((960, 480), Image.LANCZOS).quantize(colors=32, dither=Image.Dither.NONE) for f in frames]
-    sm[0].save(os.path.join(IMG, "banner-960.gif"), save_all=True, append_images=sm[1:], duration=int(dt), loop=0, optimize=True, disposal=1)
+    keep = [frames[min(len(frames) - 1, round(k * fps / GIF_FPS))] for k in range(int(len(frames) * GIF_FPS / fps))]
+    rgb = [f.convert("RGB").resize((GW, GH), Image.LANCZOS) for f in keep]
+    pal = Image.new("P", (1, 1))
+    ramp = [C[k] for k in ("ink", "smoke", "paper", "volt")] + [(0x6F, 0x85, 0x00), (0x3A, 0x3A, 0x44), (0xC4, 0xC4, 0xCC)]
+    flat = [c for rgb_ in ramp for c in rgb_]
+    flat += [0, 0, 0] * (256 - len(flat) // 3)
+    pal.putpalette(flat)
+    idx = [f.quantize(palette=pal, dither=Image.Dither.NONE) for f in rgb]
+    tr = len(ramp)
+    gframes = [idx[0].copy()]
+    for i in range(1, len(idx)):
+        same = Image.fromarray(((np.array(idx[i]) == np.array(idx[i - 1])) * 255).astype("uint8"), "L")
+        g = idx[i].copy()
+        g.paste(tr, mask=same)
+        gframes.append(g)
+    for g in gframes:
+        g.putpalette(flat)
+    gframes[0].save(out, save_all=True, append_images=gframes[1:], duration=round(100 / GIF_FPS) * 10, loop=0,
+                    optimize=False, disposal=1, transparency=tr)
     mb = os.path.getsize(out) / 1e6
-    print(f"banner.gif {mb:.1f} MB, {len(frames)} frames")
+    print(f"banner.gif {mb:.3f} MB, {len(keep)} frames")
     return mb
 
 
