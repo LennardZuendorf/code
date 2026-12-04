@@ -1571,6 +1571,137 @@ test('review-hardening/9: floor — the rename-origin rows ran all three legs', 
 });
 
 // ---------------------------------------------------------------------------
+// vibe-review/11 — KNOWN DIVERGENCE (REVIEW BINDING). Direction, stated once:
+// THE ENGINE AND THE LIVE FALLBACK ARE RIGHT; THE FROZEN ORACLE PREDATES THE
+// BRANCH.
+//
+// A receipt whose frontmatter names a `run:` is checked against
+// `.vibe/run/flow/reviews/<run>/verdict.json` after the receipt rule passed
+// (product R15). The frozen oracle only checks existence and staleness, so it
+// passes every bound receipt that exists and is fresh. The engine and the live
+// no-node fallback must agree byte for byte on every class (exit, stderr, relay
+// bytes), in both jq modes; the oracle is asserted to pass silently where they
+// block or warn, so if it ever starts reading bindings the pin fails and must be
+// re-derived. The `unbound` row is the control: all three legs agree there.
+//
+// The receipt sits at the LEGACY path the oracle reads, so the only difference
+// a row can show is the binding. No git: every leg takes the existence-only
+// pass, then the binding decides. The `unreadable` row puts a directory where
+// verdict.json should be — a real EISDIR, which this root-run container can
+// produce where chmod cannot.
+// ---------------------------------------------------------------------------
+
+const RB_RUN_ID = 'rev-0123456789ab-1';
+const RB_CAND = `git-object:${'0123456789abcdef'.repeat(2)}01234567`;
+const RB_CAND_OTHER = `git-object:${'1123456789abcdef'.repeat(2)}01234567`;
+const rbFrontmatter = (verdict) =>
+  `---\nverdict: ${verdict}\nrun: ${RB_RUN_ID}\ncandidate: ${RB_CAND}\n---\n\ncommands + output\n`;
+const rbVerdictLine = (verdict, candidate = RB_CAND) => `{"verdict":"${verdict}","candidate":"${candidate}"}\n`;
+const REVIEW_BINDING_WHY =
+  'ENGINE + LIVE RIGHT / ORACLE PREDATES (vibe-review/11): the frozen oracle checks only existence and ' +
+  'staleness, so it passes a fresh receipt whatever review run it names';
+
+// [name, receipt bytes, verdict.json bytes | null (no run dir) | 'dir', engine exit]
+const REVIEW_BINDING_ROWS = [
+  ['unbound', 'commands + output\n', null, 0],
+  ['bound passed', rbFrontmatter('passed'), rbVerdictLine('passed'), 0],
+  ['bound gaps_found', rbFrontmatter('gaps_found'), rbVerdictLine('gaps_found'), 2],
+  ['forged binding (missing run)', rbFrontmatter('passed'), null, 2],
+  ['mismatched candidate', rbFrontmatter('passed'), rbVerdictLine('passed', RB_CAND_OTHER), 2],
+  ['malformed verdict.json', rbFrontmatter('passed'), '{"verdict": "passed"}\n', 2],
+  ['invalid run id', rbFrontmatter('passed').replace(RB_RUN_ID, 'rev-nope'), null, 2],
+  ['unreadable verdict.json', rbFrontmatter('passed'), 'dir', 0],
+];
+
+function makeReviewBindingSandbox(state, receiptBody, record) {
+  const [flow, phase] = state.split('.');
+  const sb = makeHookSandbox({ cursor: { flow, phase, feature: flow === 'feature' ? 'demo' : null, updated: FIXED_TS } });
+  mkdirSync(path.join(sb.vibeDir, 'evidence'), { recursive: true });
+  writeFileSync(path.join(sb.vibeDir, 'evidence', flow === 'feature' ? 'feature-demo.md' : 'quick.md'), receiptBody);
+  const runDir = path.join(sb.dir, '.vibe', 'run', 'flow', 'reviews', RB_RUN_ID);
+  mkdirSync(path.join(sb.dir, '.vibe', 'run', 'flow', 'reviews'), { recursive: true });
+  if (record === 'dir') mkdirSync(path.join(runDir, 'verdict.json'), { recursive: true });
+  else if (record !== null) {
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(path.join(runDir, 'verdict.json'), record);
+  }
+  return sb;
+}
+
+let reviewBindingRowsRun = 0;
+
+for (const state of ['feature.verify', 'quick.verify']) {
+  for (const mode of JQ_MODES) {
+    for (const [name, receiptBody, record, engineCode] of REVIEW_BINDING_ROWS) {
+      test(`vibe-review/11: three-way — ${name} / ${state} x ${mode}`, () => {
+        requireJqFor(mode);
+        const sb = makeReviewBindingSandbox(state, receiptBody, record);
+        try {
+          const spawns = modeSpawn(mode, sb.root);
+          const legOf = (script) => {
+            resetWarnLog(sb);
+            const r = runOracleScript(script, [], mode, oracleEnv(sb), { cwd: sb.root, input: '{}' });
+            return { code: r.code, stdout: r.stdout, stderr: r.stderr, log: readWarnLog(sb) };
+          };
+          resetWarnLog(sb);
+          const e = runGateHook(sb.root, sb.vibeDir, '{}', { spawnGit: spawns.spawnGit });
+          const engine = { code: e.code, stdout: e.stdout, stderr: e.stderr, log: readWarnLog(sb) };
+          const live = legOf(GATE_LIVE);
+          const oracle = legOf(GATE_ORACLE);
+          for (const leg of [live, oracle]) {
+            leg.stderr = leg.stderr.replace(PRED3_RE, '');
+            leg.log = leg.log.replace(PRED3_LOG_RE, '');
+          }
+          assert(!PRED3_RE.test(engine.stderr), `${name}: the engine emitted the deleted predicate-3 nudge`);
+
+          assertEqual(engine.code, engineCode, `${name}: engine exit; stderr:\n${engine.stderr}`);
+          assertEqual(compareHook(`${name}: live vs engine`, live, engine), null, 'the live fallback must match the engine byte for byte');
+
+          if (name === 'unbound') {
+            assertEqual(compareHook(`${name}: oracle vs engine`, oracle, engine), null, 'control: an unbound receipt is today\'s rule on all three legs');
+            assertEqual(engine, { code: 0, stdout: '', stderr: '', log: '' }, 'control: an unbound fresh receipt passes silently');
+          } else {
+            assertEqual(oracle, { code: 0, stdout: '', stderr: '', log: '' }, `${name}: ${REVIEW_BINDING_WHY}. If the frozen oracle now reacts, re-derive this pin`);
+            if (name !== 'bound passed') {
+              assert(compareHook(name, oracle, engine) !== null, `${name}: the pin is INERT — engine and oracle agree, so delete it and let the byte comparison run`);
+            }
+          }
+          if (name === 'unreadable verdict.json') {
+            assertMatch(engine.stderr, /^vibe-gate: review run rev-0123456789ab-1: verdict\.json could not be read — applying the receipt rule only\. \(warn-only\)\n$/);
+            assertEqual(engine.log, engine.stderr.replace(/^vibe-gate: /, 'gate: '), 'the fallback warn reaches the relay');
+          }
+          reviewBindingRowsRun += 1;
+        } finally {
+          sb.cleanup();
+        }
+      });
+    }
+  }
+}
+
+test('vibe-review/11: floor — every review-binding row ran all three legs', () => {
+  const modesRun = JQ_PRESENT ? 2 : 1;
+  const floor = REVIEW_BINDING_ROWS.length * 2 * modesRun;
+  assert(REVIEW_BINDING_ROWS.length >= 8, 'the review-binding table lost a class');
+  assert(reviewBindingRowsRun >= floor, `only ${reviewBindingRowsRun} review-binding row(s) ran, floor ${floor}`);
+});
+
+test('vibe-review/11: re-entry — a bound gaps_found blocks on the first stop and passes on the re-entrant one, on both live legs', () => {
+  const sb = makeReviewBindingSandbox('feature.verify', rbFrontmatter('gaps_found'), rbVerdictLine('gaps_found'));
+  try {
+    const first = runGateHook(sb.root, sb.vibeDir, '{}', {});
+    assertEqual(first.code, 2);
+    assertEqual(runGateHook(sb.root, sb.vibeDir, '{"stop_hook_active":true}', {}), { code: 0, stdout: '', stderr: '' });
+    const live = runOracleScript(GATE_LIVE, [], 'jq', oracleEnv(sb), { cwd: sb.root, input: '{}' });
+    assertEqual(live.code, 2);
+    const again = runOracleScript(GATE_LIVE, [], 'jq', oracleEnv(sb), { cwd: sb.root, input: '{"stop_hook_active":true}' });
+    assertEqual({ code: again.code, stderr: again.stderr }, { code: 0, stderr: '' });
+  } finally {
+    sb.cleanup();
+  }
+});
+
+// ---------------------------------------------------------------------------
 // KNOWN DIVERGENCE (PLATFORM) — `stop_hook_active: true` on a sed WITHOUT GNU
 // BRE alternation. Direction, stated once: THE ENGINE IS RIGHT. THE ORACLE'S
 // no-jq SED LEG IS WRONG ON THIS PLATFORM.

@@ -1137,6 +1137,84 @@ fn hook_cases(flow_dir: &Path) -> Result<Vec<HookDef>, String> {
         None,
     ));
 
+    // stop: review-bound evidence (vibe-review/11). The receipt sits at the
+    // legacy path the frozen oracle reads, with no git, so both sides take the
+    // existence-only pass and only the binding can differ. The oracle predates
+    // the binding and passes every one of these; the candidate's answers are
+    // pinned in flow.json. `review-unbound` is the control: frontmatter with no
+    // `run:` key is today's rule on both sides.
+    let review_run = "rev-0123456789ab-1";
+    let digest = "git-object:0123456789abcdef0123456789abcdef01234567";
+    let other = "git-object:1123456789abcdef0123456789abcdef01234567";
+    let bound_receipt = |verdict: &str| {
+        format!(
+            "---\nverdict: {verdict}\nrun: {review_run}\ncandidate: {digest}\n---\n\ncommands and output\n"
+        )
+    };
+    let verdict_path = format!(".vibe/run/flow/reviews/{review_run}/verdict.json");
+    let verdict_line = |verdict: &str, candidate: &str| {
+        format!("{{\"verdict\":\"{verdict}\",\"candidate\":\"{candidate}\"}}\n")
+    };
+    let review = |body: String, store: Option<(String, String)>| {
+        let mut files = with_receipt("feature.verify", Some("auth"), &body);
+        files.extend(store);
+        files
+    };
+    defs.push(stop(
+        "review-unbound",
+        "{}",
+        review(
+            "---\nverdict: gaps_found\n---\n\ncommands and output\n".to_string(),
+            None,
+        ),
+        None,
+    ));
+    defs.push(stop(
+        "review-bound-passed",
+        "{}",
+        review(
+            bound_receipt("passed"),
+            Some((verdict_path.clone(), verdict_line("passed", digest))),
+        ),
+        None,
+    ));
+    defs.push(stop(
+        "review-bound-gaps-found",
+        "{}",
+        review(
+            bound_receipt("gaps_found"),
+            Some((verdict_path.clone(), verdict_line("gaps_found", digest))),
+        ),
+        None,
+    ));
+    defs.push(stop(
+        "review-forged-missing-run",
+        "{}",
+        review(bound_receipt("passed"), None),
+        None,
+    ));
+    defs.push(stop(
+        "review-mismatched-candidate",
+        "{}",
+        review(
+            bound_receipt("passed"),
+            Some((verdict_path.clone(), verdict_line("passed", other))),
+        ),
+        None,
+    ));
+    // A directory where verdict.json belongs: a real read error even as root,
+    // where chmod cannot make a file unreadable. The candidate warns and falls
+    // back to the receipt rule.
+    defs.push(stop(
+        "review-unreadable-verdict",
+        "{}",
+        review(
+            bound_receipt("passed"),
+            Some((format!("{verdict_path}/keep"), String::new())),
+        ),
+        None,
+    ));
+
     Ok(defs)
 }
 

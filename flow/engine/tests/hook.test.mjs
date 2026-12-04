@@ -1308,6 +1308,244 @@ test('runGateHook predicate 2: a D-flagged porcelain line is skipped even when t
 });
 
 // ---------------------------------------------------------------------------
+// vibe-review/11 — review-bound evidence. A receipt whose frontmatter names a
+// `run:` is checked against `.vibe/run/flow/reviews/<run>/verdict.json` AFTER
+// the receipt rule passed. The twins (hook.rs, stop-gate.sh) print the same
+// bytes; parity.test.mjs compares the three legs.
+// ---------------------------------------------------------------------------
+
+const RB_RUN = 'rev-0123456789ab-1';
+const RB_C1 = `git-object:${'0123456789abcdef'.repeat(2)}01234567`;
+const RB_C2 = `git-object:${'1123456789abcdef'.repeat(2)}01234567`;
+const RB_ABORT = '  not verifying? abort with: bash .agents/skills/vibe/scripts/set-state.sh idle\n';
+const RB_RERUN = '  re-run the review with: vibe-flow review --record\n';
+const NO_GIT = { spawnGit: () => ({ error: new Error('no git') }) };
+
+// A verify sandbox whose receipt sits at the runtime path the review engine
+// writes. `record` is the verdict.json bytes, null for no run dir, or 'dir' for
+// a directory in place of the file (a real EISDIR on read, also as root).
+function reviewSandbox({ state = 'feature.verify', front, record }) {
+  const [flow, phase] = state.split('.');
+  const sb = makeHookSandbox({ cursor: { flow, phase, feature: flow === 'feature' ? 'demo' : null, updated: '2026-01-01T00:00:00Z' } });
+  const evidence = path.join(sb.dir, '.vibe', 'run', 'flow', 'evidence');
+  mkdirSync(evidence, { recursive: true });
+  const receipt = path.join(evidence, flow === 'feature' ? 'feature-demo.md' : 'quick.md');
+  writeFileSync(receipt, front);
+  const runDir = path.join(sb.dir, '.vibe', 'run', 'flow', 'reviews', RB_RUN);
+  const verdictFile = path.join(runDir, 'verdict.json');
+  if (record === 'dir') mkdirSync(verdictFile, { recursive: true });
+  else if (record !== null) {
+    mkdirSync(runDir, { recursive: true });
+    writeFileSync(verdictFile, record);
+  }
+  return { sb, receipt, verdictFile };
+}
+const rbFront = (verdict, run = RB_RUN, candidate = RB_C1) =>
+  `---\nverdict: ${verdict}\nrun: ${run}\ncandidate: ${candidate}\n---\n\ncommands + output\n`;
+const rbRecord = (verdict, candidate = RB_C1) => `{"verdict":"${verdict}","candidate":"${candidate}"}\n`;
+
+test('vibe-review/11: unbound receipts keep today\'s rule byte-for-byte (no frontmatter, frontmatter without run:)', () => {
+  for (const front of ['commands + output\n', '---\nverdict: gaps_found\ncandidate: x\n---\n', '---\nrun: rev-0123456789ab-1\n']) {
+    const { sb } = reviewSandbox({ front, record: null });
+    try {
+      const result = runGateHook(sb.root, sb.vibeDir, '{}', NO_GIT);
+      assertEqual(result, { code: 0, stdout: '', stderr: '' }, `unbound receipt ${JSON.stringify(front)}`);
+      assertEqual(readRelay(sb), '', 'an unbound receipt queues nothing');
+    } finally {
+      sb.cleanup();
+    }
+  }
+});
+
+test('vibe-review/11: bound passed with a matching run passes silently', () => {
+  const { sb } = reviewSandbox({ front: rbFront('passed'), record: rbRecord('passed') });
+  try {
+    assertEqual(runGateHook(sb.root, sb.vibeDir, '{}', NO_GIT), { code: 0, stdout: '', stderr: '' });
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('vibe-review/11: bound gaps_found blocks once, names verdict and run, and the re-entrant stop passes', () => {
+  const { sb, receipt } = reviewSandbox({ front: rbFront('gaps_found'), record: rbRecord('gaps_found') });
+  try {
+    const result = runGateHook(sb.root, sb.vibeDir, '{}', NO_GIT);
+    assertEqual(result.code, 2);
+    assertEqual(
+      result.stderr,
+      'vibe-gate: BLOCKED — the review verdict is gaps_found, not passed.\n' +
+        `  receipt: ${receipt}\n` +
+        `  run: ${RB_RUN}\n` +
+        '  route the findings back with set-state.sh feature.impl and fix them, or re-run the review with: vibe-flow review --record\n' +
+        RB_ABORT,
+    );
+    assertEqual(runGateHook(sb.root, sb.vibeDir, '{"stop_hook_active":true}', NO_GIT), { code: 0, stdout: '', stderr: '' });
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('vibe-review/11: quick.verify routes the findings to quick.fix; human_needed blocks too', () => {
+  const { sb } = reviewSandbox({ state: 'quick.verify', front: rbFront('human_needed'), record: rbRecord('human_needed') });
+  try {
+    const result = runGateHook(sb.root, sb.vibeDir, '{}', NO_GIT);
+    assertEqual(result.code, 2);
+    assertIncludes(result.stderr, 'the review verdict is human_needed, not passed.');
+    assertIncludes(result.stderr, 'set-state.sh quick.fix and fix them');
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('vibe-review/11: a forged passed naming a missing run blocks and names the missing file', () => {
+  const { sb, receipt, verdictFile } = reviewSandbox({ front: rbFront('passed'), record: null });
+  try {
+    const result = runGateHook(sb.root, sb.vibeDir, '{}', NO_GIT);
+    assertEqual(result.code, 2);
+    assertEqual(
+      result.stderr,
+      'vibe-gate: BLOCKED — the evidence receipt is bound to a review run that does not exist.\n' +
+        `  receipt: ${receipt}\n` +
+        `  run: ${RB_RUN}\n` +
+        `  missing: ${verdictFile}\n` +
+        RB_RERUN +
+        RB_ABORT,
+    );
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('vibe-review/11: a run whose verdict.json disagrees blocks and names only the field that differs', () => {
+  const cases = [
+    ['candidate', rbFront('passed'), rbRecord('passed', RB_C2), `  candidate: receipt '${RB_C1}' | run '${RB_C2}'\n`],
+    ['verdict', rbFront('passed'), rbRecord('gaps_found'), "  verdict: receipt 'passed' | run 'gaps_found'\n"],
+    ['missing key', `---\nverdict: passed\nrun: ${RB_RUN}\n---\n`, rbRecord('passed'), `  candidate: receipt (none) | run '${RB_C1}'\n`],
+    ['unprintable', `---\nverdict: pasé\nrun: ${RB_RUN}\ncandidate: ${RB_C1}\n---\n`, rbRecord('passed'), "  verdict: receipt (unprintable) | run 'passed'\n"],
+  ];
+  for (const [name, front, record, mismatch] of cases) {
+    const { sb, receipt } = reviewSandbox({ front, record });
+    try {
+      const result = runGateHook(sb.root, sb.vibeDir, '{}', NO_GIT);
+      assertEqual(result.code, 2, name);
+      assertEqual(
+        result.stderr,
+        'vibe-gate: BLOCKED — the evidence receipt does not match its review run.\n' +
+          `  receipt: ${receipt}\n` +
+          `  run: ${RB_RUN}\n` +
+          mismatch +
+          RB_RERUN +
+          RB_ABORT,
+        name,
+      );
+    } finally {
+      sb.cleanup();
+    }
+  }
+});
+
+test('vibe-review/11: a verdict.json that is not the exact one-line record blocks', () => {
+  const good = rbRecord('passed');
+  const bad = [
+    good.trimEnd(),
+    `${good}\n`,
+    good.replace('":"', '": "'),
+    `${good}\0`,
+    good.replace('passed', 'PASSED'),
+    good.replace(RB_C1, 'git-object:abc'),
+    good.replace(RB_C1, RB_C1.toUpperCase().replace('GIT-OBJECT', 'git-object')),
+    `{"candidate":"${RB_C1}","verdict":"passed"}\n`,
+    '',
+  ];
+  for (const record of bad) {
+    const { sb, verdictFile } = reviewSandbox({ front: rbFront('passed'), record });
+    try {
+      const result = runGateHook(sb.root, sb.vibeDir, '{}', NO_GIT);
+      assertEqual(result.code, 2, JSON.stringify(record));
+      assertIncludes(result.stderr, "the review run's verdict.json is not the one-line record a review writes.");
+      assertIncludes(result.stderr, `  verdict file: ${verdictFile}\n`);
+    } finally {
+      sb.cleanup();
+    }
+  }
+  const { sb } = reviewSandbox({ front: rbFront('passed'), record: `{"verdict":"passed","candidate":"git-object:${'a'.repeat(64)}"}\n` });
+  try {
+    assertEqual(runGateHook(sb.root, sb.vibeDir, '{}', NO_GIT).code, 2, 'control: a 64-hex record that disagrees with the receipt still parses');
+    assertIncludes(runGateHook(sb.root, sb.vibeDir, '{}', NO_GIT).stderr, 'does not match its review run');
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('vibe-review/11: an invalid run id blocks without touching the store', () => {
+  for (const run of ['rev-XYZ', 'rev-0123456789ab-', 'rev-0123456789a-1', '../../evidence', `"${RB_RUN}"`, '']) {
+    const { sb, receipt } = reviewSandbox({ front: rbFront('passed', run), record: null });
+    try {
+      const result = runGateHook(sb.root, sb.vibeDir, '{}', NO_GIT);
+      assertEqual(result.code, 2, run);
+      assertEqual(
+        result.stderr,
+        'vibe-gate: BLOCKED — the evidence receipt names an invalid review run id.\n' +
+          `  receipt: ${receipt}\n` +
+          '  run: must match rev-<12 hex>-<number>\n' +
+          RB_RERUN +
+          RB_ABORT,
+        run,
+      );
+    } finally {
+      sb.cleanup();
+    }
+  }
+});
+
+test('vibe-review/11: a verdict.json that exists but cannot be read falls back to the receipt rule with a warn', () => {
+  const warnText = `review run ${RB_RUN}: verdict.json could not be read — applying the receipt rule only. (warn-only)`;
+  const { sb } = reviewSandbox({ front: rbFront('passed'), record: 'dir' });
+  try {
+    const result = runGateHook(sb.root, sb.vibeDir, '{}', NO_GIT);
+    assertEqual(result, { code: 0, stdout: '', stderr: `vibe-gate: ${warnText}\n` });
+    assertEqual(readRelay(sb), `gate: ${warnText}\n`);
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('vibe-review/11: the receipt rule runs first — a stale bound receipt blocks as stale, not on the binding', () => {
+  const { sb, receipt } = reviewSandbox({ front: rbFront('gaps_found'), record: rbRecord('gaps_found') });
+  try {
+    const past = new Date('2020-01-01T00:00:00Z');
+    utimesSync(receipt, past, past);
+    mkdirSync(path.join(sb.dir, 'src'), { recursive: true });
+    writeFileSync(path.join(sb.dir, 'src', 'app.sh'), 'new\n');
+    const result = runGateHook(sb.root, sb.vibeDir, '{}', { spawnGit: fakeGit([[' M', 'src/app.sh']]) });
+    assertEqual(result.code, 2);
+    assert(result.stderr.startsWith('vibe-gate: BLOCKED — the evidence receipt is stale.\n'), result.stderr);
+    assert(!result.stderr.includes('review'), result.stderr);
+  } finally {
+    sb.cleanup();
+  }
+});
+
+test('vibe-review/11: frontmatter parsing — trimming, NUL bytes, the 32-line window and CRLF', () => {
+  const run = (front, record) => {
+    const { sb } = reviewSandbox({ front, record });
+    try {
+      return runGateHook(sb.root, sb.vibeDir, '{}', NO_GIT);
+    } finally {
+      sb.cleanup();
+    }
+  };
+  assertEqual(run(`---\nverdict:\tpassed  \nrun:   ${RB_RUN}\t\ncandidate: ${RB_C1} \n---\n`, rbRecord('passed')).code, 0, 'spaces and tabs are trimmed');
+  assertEqual(run(`---\nverdict: passed\nru\0n: ${RB_RUN}\ncandidate: ${RB_C1}\n---\n`, rbRecord('gaps_found')).code, 2, 'NUL bytes are dropped, as bash read drops them');
+  const filler = Array.from({ length: 29 }, (_, i) => `k${i}: v`).join('\n');
+  assertEqual(run(`---\nrun: ${RB_RUN}\n${filler}\n---\n`, null).code, 2, 'a close on line 32 is inside the window');
+  assertEqual(run(`---\nrun: ${RB_RUN}\n${filler}\nk: v\n---\n`, null).code, 0, 'a close on line 33 is outside it: unbound');
+  assertEqual(run(`---\r\nrun: ${RB_RUN}\r\n---\r\n`, null).code, 0, 'CRLF never opens a frontmatter');
+  assertEqual(run(`  ---\nrun: ${RB_RUN}\n---\n`, null).code, 0, 'the opening line must be exactly ---');
+  assertEqual(run(`---\n  run: ${RB_RUN}\n---\n`, null).code, 0, 'an indented key is not a top-level key');
+});
+
+// ---------------------------------------------------------------------------
 // inject-triggers/6 — the harness must not stale its OWN receipt.
 //
 // Found on a real install, not theorized: install, one inject turn, then a
