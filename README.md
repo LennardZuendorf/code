@@ -33,7 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/LennardZuendorf/vibe/v0.4.0/install
 vibe install
 ```
 
-`install.sh` downloads the tarball for your platform, checks it against `SHA256SUMS` and installs `vibe` into `~/.local/bin`. It never edits agent configuration; `vibe install` does the wiring. macOS and Linux, x86_64 and aarch64. A Homebrew formula is written but not on the tap yet.
+`install.sh` downloads the tarball for your platform, checks it against `SHA256SUMS` and installs `vibe` into `~/.local/bin`. It never edits agent configuration; `vibe install` does the wiring. macOS and Linux, x86_64 and aarch64. On Homebrew: `brew install LennardZuendorf/tap/vibe-kit`, then `vibe install`.
 
 From source (Rust 1.88):
 
