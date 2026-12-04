@@ -7,9 +7,11 @@
 pub mod brief;
 pub mod finding;
 pub mod gate;
-pub mod scratch;
+pub mod host;
 pub mod report;
+pub mod scratch;
 pub mod settings;
+pub mod spawn;
 pub mod store;
 
 /// Exit status: the review is current, complete and clean.

@@ -1,0 +1,44 @@
+#!/bin/sh
+# Fake agent host for tests. Behaviour comes from VIBE_FAKEHOST_* variables.
+#   VIBE_FAKEHOST_MARKER  file to write the pid to on start (proves a process ran)
+#   VIBE_FAKEHOST_MODE    answer (default) | sleep | env | stdin | args | exit
+#   VIBE_FAKEHOST_ANSWER  stdout for answer mode
+#   VIBE_FAKEHOST_CODE    exit code for exit mode (default 3)
+set -eu
+
+if [ -n "${VIBE_FAKEHOST_MARKER:-}" ]; then
+  printf '%s' "$$" >"$VIBE_FAKEHOST_MARKER"
+fi
+
+case "${VIBE_FAKEHOST_MODE:-answer}" in
+  answer)
+    if [ -n "${VIBE_FAKEHOST_ANSWER:-}" ]; then
+      printf '%s\n' "$VIBE_FAKEHOST_ANSWER"
+    else
+      printf '%s\n' '{"ok":true}'
+    fi
+    printf 'fakehost-stderr\n' >&2
+    ;;
+  sleep)
+    exec sleep 600
+    ;;
+  env)
+    env
+    ;;
+  stdin)
+    cat
+    ;;
+  args)
+    for a in "$@"; do
+      printf '%s\n' "$a"
+    done
+    ;;
+  exit)
+    printf 'fakehost-failure\n' >&2
+    exit "${VIBE_FAKEHOST_CODE:-3}"
+    ;;
+  *)
+    printf 'fakehost: unknown mode\n' >&2
+    exit 64
+    ;;
+esac
