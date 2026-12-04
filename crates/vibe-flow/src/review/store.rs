@@ -209,8 +209,15 @@ impl<'a> Store<'a> {
         }
     }
 
-    /// A run for exactly this candidate that is open or done, newest first.
-    pub fn existing_run(&self, candidate: &str) -> Result<Option<String>, String> {
+    /// The newest run a new request may reuse: same candidate, host and
+    /// feature, and either open or done with a complete verdict. A
+    /// `human_needed`, failed or stalled run is never reused.
+    pub fn existing_run(
+        &self,
+        candidate: &str,
+        host: &str,
+        feature: Option<&str>,
+    ) -> Result<Option<String>, String> {
         let prefix = prefix_of(candidate)?;
         for id in self.list_runs()?.into_iter().rev() {
             if id[4..16] != prefix {
@@ -218,7 +225,9 @@ impl<'a> Store<'a> {
             }
             let st = self.status(&id)?;
             if st["candidate"]["digest"] == candidate
-                && matches!(st["state"].as_str(), Some("running" | "done"))
+                && st["host"] == host
+                && st["feature"].as_str() == feature
+                && reusable(&st)
             {
                 return Ok(Some(id));
             }
@@ -480,5 +489,13 @@ impl RunHandle {
             doc["reason"] = reason.map_or(Value::Null, |r| json!(r));
             doc["report"] = report.map_or(Value::Null, |r| json!(r));
         })
+    }
+}
+
+fn reusable(st: &Value) -> bool {
+    match st["state"].as_str() {
+        Some("running") => true,
+        Some("done") => matches!(st["verdict"].as_str(), Some("passed" | "gaps_found")),
+        _ => false,
     }
 }

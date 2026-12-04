@@ -262,13 +262,15 @@ pub fn execute(
         Err(e) => return failed(e),
     };
     let store = Store::new(cx.paths);
-    match store.existing_run(&candidate) {
-        Ok(Some(id)) => {
-            on_run(&id, true);
-            return existing(cx, &store, &id, opts.record);
+    if !opts.explicit {
+        match store.existing_run(&candidate, profile.id, opts.feature) {
+            Ok(Some(id)) => {
+                on_run(&id, true);
+                return existing(cx, &store, &id, opts.record);
+            }
+            Ok(None) => {}
+            Err(e) => return failed(e),
         }
-        Ok(None) => {}
-        Err(e) => return failed(e),
     }
     if let Some(feature) = opts.feature {
         store

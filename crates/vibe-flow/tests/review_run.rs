@@ -884,6 +884,67 @@ fn run_unchanged_candidate_returns_the_existing_run_and_starts_no_agent() {
 }
 
 #[test]
+fn run_a_failed_stage_is_retried_on_the_unchanged_tree_once_the_host_works() {
+    let fx = Fx::new("retry-after-failure");
+    fx.skip_s1();
+    fx.put("s2.exit", "3");
+    let first = fx.run();
+    assert_eq!(verdict_of(&first), "human_needed");
+    fs::remove_file(fx.host.join("s2.exit")).unwrap();
+    let starts = fx.lines("starts.log").len();
+    let second = fx.run();
+    assert!(!second.existing, "an incomplete run is not reused");
+    assert_ne!(second.run_id, first.run_id);
+    assert!(fx.lines("starts.log").len() > starts, "an agent started");
+    assert_eq!(verdict_of(&second), "passed", "{}", second.result);
+    assert_eq!(second.exit, 0);
+    let third = fx.run();
+    assert!(third.existing, "the complete run is reused");
+    assert_eq!(third.run_id, second.run_id);
+}
+
+#[test]
+fn run_continue_starts_a_new_run_even_when_a_reusable_one_exists() {
+    let fx = Fx::new("continue-fresh");
+    fx.skip_s1();
+    let first = fx.run();
+    assert_eq!(verdict_of(&first), "passed");
+    let starts = fx.lines("starts.log").len();
+    let again = fx
+        .run_with(&Opts {
+            explicit: true,
+            ..Opts::default()
+        })
+        .unwrap();
+    assert!(!again.existing);
+    assert_ne!(again.run_id, first.run_id);
+    assert!(fx.lines("starts.log").len() > starts, "an agent started");
+}
+
+#[test]
+fn run_a_run_for_another_host_or_feature_is_not_reused() {
+    let fx = Fx::new("other-host-feature");
+    fx.skip_s1();
+    let first = fx.run_with(&Opts::default()).unwrap();
+    let other_host = fx
+        .run_with(&Opts {
+            host: "opencode",
+            ..Opts::default()
+        })
+        .unwrap();
+    assert!(!other_host.existing);
+    assert_ne!(other_host.run_id, first.run_id);
+    let other_feature = fx
+        .run_with(&Opts {
+            feature: Some("login"),
+            ..Opts::default()
+        })
+        .unwrap();
+    assert!(!other_feature.existing);
+    assert_ne!(other_feature.run_id, first.run_id);
+}
+
+#[test]
 fn run_existing_run_with_record_writes_evidence_from_the_stored_verdict() {
     let fx = Fx::new("existing-record");
     fx.skip_s1();
