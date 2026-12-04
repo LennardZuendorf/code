@@ -1,4 +1,4 @@
 orders:
-skill=vibe · apply requested setup: instructions, .agents/flow data, baseline spec root, opt-in adapter symlinks · never clobber (diff+ask) · regen rules · accept: requested items present, no clobber · done → vibe-flow state set idle
+skill=vibe · apply requested setup: merge instructions, .agents/flow data, spec root if asked else spec-less, opt-in symlinks · never clobber (diff+ask) · regen active rules · accept: items present, no clobbered file · done → vibe-flow state set idle
 model: none
 write surface: .agents/**, CLAUDE.md#active-rules, AGENTS.md#active-rules, docs/spec/lessons.md, docs/spec/product.md, docs/spec/tech.md, docs/spec/design.md, docs/spec/plan.md

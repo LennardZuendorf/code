@@ -47,7 +47,7 @@ A feature never edits a rule. When its design conflicts with one, write `<root>/
 
 ## No spec root
 
-A repo without a spec root is a normal mode. Feature and quick work run with `Context: none` and read whatever context the repo has (README, `AGENTS.md`). Strategy needs `/spec setup` first. Lessons go to a `## Lessons` section after the managed block of `AGENTS.md`.
+A repo without a spec root runs in spec-less mode: setup and quick only, with quick lessons kept in the receipt. Strategy and feature need `vibe spec init` first. Never create a root unasked.
 
 ## Writing order
 

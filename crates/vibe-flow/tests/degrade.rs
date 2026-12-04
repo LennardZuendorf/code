@@ -11,23 +11,13 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
 
-static COUNTER: AtomicU64 = AtomicU64::new(0);
-
-fn scratch(name: &str) -> PathBuf {
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "vibe-flow-degrade-{name}-{}-{n}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
+fn scratch(name: &str) -> vibe_core::testscratch::Scratch {
+    vibe_core::testscratch::scratch("vibe-flow", name)
 }
 
 fn copy(src: &str, dest: &Path) {
@@ -45,7 +35,7 @@ fn copy(src: &str, dest: &Path) {
 
 /// A project mid-flow: the shipped machine and skill, and a cursor in
 /// `feature.impl` with a feature name.
-fn install(name: &str) -> PathBuf {
+fn install(name: &str) -> vibe_core::testscratch::Scratch {
     let root = scratch(name);
     copy(
         "flow/state-machine.json",
@@ -71,7 +61,7 @@ fn emit(root: &Path, path: &Path) -> Value {
         .arg("emit")
         .env_clear()
         .env("PATH", path)
-        .env("HOME", &home)
+        .env("HOME", &*home)
         .env("LC_ALL", "C")
         .env("TZ", "UTC")
         .output()

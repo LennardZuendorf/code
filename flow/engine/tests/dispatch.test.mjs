@@ -25,10 +25,10 @@ const GOLDEN = {
   'feature.plan': ['widget', 'sonnet', 'docs/superpowers/plans/*-widget.md'],
   'feature.impl': ['widget', 'sonnet', 'src/**, tests/**'],
   'feature.verify': ['widget', 'opus', '.vibe/run/flow/evidence/feature-widget.md, evidence: review notes'],
-  'feature.compound': ['widget', 'opus', 'docs/spec/lessons.md, docs/spec/tech.md, CLAUDE.md#active-rules, AGENTS.md#active-rules, AGENTS.md#lessons'],
+  'feature.compound': ['widget', 'opus', 'docs/spec/lessons.md, docs/spec/tech.md, CLAUDE.md#active-rules, AGENTS.md#active-rules'],
   'quick.triage': [null, 'opus', 'none'],
   'quick.fix': [null, 'sonnet', 'src/**, docs/spec/quick/<slug>.md'],
-  'quick.verify': [null, 'opus', '.vibe/run/flow/evidence/quick.md, docs/spec/lessons.md, AGENTS.md#lessons'],
+  'quick.verify': [null, 'opus', '.vibe/run/flow/evidence/quick.md, docs/spec/lessons.md'],
 };
 
 function sandboxFor(state, feature) {

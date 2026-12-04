@@ -37,8 +37,10 @@ On `/spec setup`:
    - **Q3 — Suggestions:** dispatch the optional explorers (`feature-dev:code-explorer`, `feature-dev:code-architect`) when a step can use them? Default: yes → `suggest`
 3. Show the summary. Write nothing before your human partner confirms.
 4. On confirm: write `.vibe/spec.json` (merge the keys; keep every other key). Run
-   `vibe-spec init` only when `vibe-spec root` exits 3 (no spec root). Report what
-   it created. Next: `/spec strategy` or `/spec feature <feature>`.
+   `vibe-spec init` only when the user asked for a spec root. A repo without one is spec-less:
+   setup and quick work, and `.vibe/spec.json` records `"specMode": "spec-less"`. Never create a
+   spec root unasked. Report the chosen mode. Next: `/spec strategy` or `/spec feature <feature>`
+   with a root; otherwise use `quick`.
 
 ## Flat layout
 

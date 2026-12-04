@@ -1009,9 +1009,6 @@ mod tests {
     use crate::paths::Env;
     use std::fs;
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
 
     struct NoEnv;
 
@@ -1021,19 +1018,14 @@ mod tests {
         }
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("vibe-flow-hook-{name}-{}-{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create scratch");
-        dir
+    fn scratch(name: &str) -> vibe_core::testscratch::Scratch {
+        vibe_core::testscratch::scratch("vibe-flow", name)
     }
 
     /// A root with the legacy data home: the shipped policy and a placeholder
     /// `detect-context.sh` (the guard only stats it; the in-process answer
     /// never spawns).
-    fn root_with_policy(name: &str) -> (PathBuf, FlowPaths) {
+    fn root_with_policy(name: &str) -> (vibe_core::testscratch::Scratch, FlowPaths) {
         let root = scratch(name);
         let vibe = root.join(".agents").join("skills").join("vibe");
         fs::create_dir_all(vibe.join("content")).expect("content dir");
@@ -1165,7 +1157,7 @@ mod tests {
         {"states":["feature.impl"],"actor":"root","verdict":"warn","reason":"root conducts; dispatch a delegate (current: {state})"},
         {"states":"*","verdict":"allow","reason":""}]}]}"#;
 
-    fn actor_root(name: &str, state: &str) -> (PathBuf, FlowPaths) {
+    fn actor_root(name: &str, state: &str) -> (vibe_core::testscratch::Scratch, FlowPaths) {
         let (root, paths) = root_with_policy(name);
         let vibe = root.join(".agents").join("skills").join("vibe");
         fs::write(vibe.join("content").join("policy.json"), ACTOR_POLICY).expect("actor policy");
@@ -1548,7 +1540,7 @@ mod tests {
 
     #[test]
     fn quick_verify_looks_for_its_own_receipt_name() {
-        let (_, paths) = root_with_policy("stop-quick");
+        let (_root, paths) = root_with_policy("stop-quick");
         let blocked =
             evidence_receipt_check(&paths, "quick.verify", None, &Tree::unknown(), &mut |_| {})
                 .expect("block");
@@ -1561,7 +1553,7 @@ mod tests {
 
     #[test]
     fn a_verify_state_with_no_feature_warns_instead_of_blocking() {
-        let (_, paths) = root_with_policy("stop-nofeature");
+        let (_root, paths) = root_with_policy("stop-nofeature");
         let mut warned = Vec::new();
         let blocked =
             evidence_receipt_check(&paths, "feature.verify", None, &Tree::unknown(), &mut |m| {
@@ -1659,7 +1651,7 @@ mod tests {
         );
     }
 
-    fn receipt_root(name: &str) -> (PathBuf, FlowPaths, PathBuf) {
+    fn receipt_root(name: &str) -> (vibe_core::testscratch::Scratch, FlowPaths, PathBuf) {
         let (root, paths) = root_with_policy(name);
         let dir = paths.legacy_evidence_dir();
         fs::create_dir_all(&dir).expect("evidence dir");
@@ -1671,7 +1663,7 @@ mod tests {
 
     #[test]
     fn a_fresh_receipt_over_a_quiet_tree_passes() {
-        let (_, paths, _) = receipt_root("stop-fresh");
+        let (_root, paths, _) = receipt_root("stop-fresh");
         let tree = tree_from(true, Status::Output(Vec::new()));
         assert!(
             evidence_receipt_check(&paths, "feature.verify", Some("auth"), &tree, &mut |_| {})
@@ -1724,7 +1716,7 @@ mod tests {
 
     #[test]
     fn a_deleted_path_is_never_stale() {
-        let (_, paths, _) = receipt_root("stop-deleted");
+        let (_root, paths, _) = receipt_root("stop-deleted");
         let tree = tree_from(true, Status::Output(b" D gone.md\0".to_vec()));
         assert!(
             evidence_receipt_check(&paths, "feature.verify", Some("auth"), &tree, &mut |_| {})
@@ -1750,7 +1742,7 @@ mod tests {
 
     #[test]
     fn an_undeterminable_tree_fails_closed_only_when_a_receipt_exists() {
-        let (_, paths, _) = receipt_root("stop-unknown");
+        let (_root, paths, _) = receipt_root("stop-unknown");
         let tree = tree_from(true, Status::Failed("ENOBUFS".to_string()));
         let blocked =
             evidence_receipt_check(&paths, "feature.verify", Some("auth"), &tree, &mut |_| {})
@@ -1768,7 +1760,7 @@ mod tests {
 
     #[test]
     fn no_git_at_all_keeps_the_existence_only_pass() {
-        let (_, paths, _) = receipt_root("stop-nogit");
+        let (_root, paths, _) = receipt_root("stop-nogit");
         let tree = tree_from(false, Status::Failed(String::new()));
         assert!(tree.no_git);
         assert!(
@@ -1812,7 +1804,7 @@ mod tests {
 
     #[test]
     fn an_unknown_or_absent_event_is_a_silent_pass() {
-        let (_, paths) = root_with_policy("route");
+        let (_root, paths) = root_with_policy("route");
         for name in ["", "nope", "pre-tool-use"] {
             let out = run(&paths, name, b"junk");
             assert_eq!(out.code, 0, "{name}");
@@ -1946,7 +1938,7 @@ mod tests {
                 "loop-leaf",
                 "valid",
             ] {
-                let (_, paths) = root_with_policy("receipt-ancestry");
+                let (_root, paths) = root_with_policy("receipt-ancestry");
                 let name = format!("feature-{feature}.md");
                 let legacy = paths.legacy_evidence_dir().join(&name);
                 fs::create_dir_all(legacy.parent().unwrap()).unwrap();
@@ -2023,7 +2015,7 @@ mod tests {
     fn receipt_names_keep_nested_feature_components_and_reject_basename_decoys() {
         for feature in ["auth", "auth/part"] {
             for placement in ["current", "basename", "legacy"] {
-                let (_, paths) = root_with_policy("receipt-name");
+                let (_root, paths) = root_with_policy("receipt-name");
                 let name = format!("feature-{feature}.md");
                 let current = paths.evidence_dir().join(&name);
                 let receipt = match placement {

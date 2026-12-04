@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::localstate::{Kind, LocalState, Record};
 use crate::paths::{Harness, Paths};
 use crate::plan::{Note, PlanItem, Projection, guard_target};
+use vibe_spec::{SPEC_LESS, SPEC_MODE_KEY};
 
 /// The AGENTS.md template the managed block comes from.
 const TEMPLATE: &str = include_str!("../../../flow/reference/templates/AGENTS.md");
@@ -29,6 +30,8 @@ const IGNORE_LINES: [&str; 4] = [
 pub const CURSOR: &str = ".vibe/run/flow/state.json";
 /// Where earlier layouts kept the cursor; a live cursor there must not be shadowed.
 const LEGACY_CURSORS: [&str; 2] = [".agents/skills/vibe/state.json", ".agents/flow/state.json"];
+/// What setup says instead of asking for a spec root.
+const SPEC_LESS_NOTE: &str = "spec-less: no spec root — setup and quick flows work; run `vibe spec init` when you want strategy or feature";
 /// An idle cursor, as `vibe flow state get` reads an absent one.
 const IDLE_CURSOR: &str = "{\n  \"flow\": \"idle\",\n  \"phase\": \"idle\",\n  \"feature\": null,\n  \"updated\": null\n}\n";
 
@@ -91,11 +94,21 @@ fn write_item(path: PathBuf, rel: &str, bytes: String) -> PlanItem {
 
 fn agents_block(paths: &Paths, repo: &Path, out: &mut Init) {
     let path = repo.join("AGENTS.md");
-    let Some(block) = template_block() else {
+    let Some(template) = template_block() else {
         out.proj.notes.push(Note::Refused(
             "AGENTS.md: the shipped template has no vibe:instructions block".to_string(),
         ));
         return;
+    };
+    // The template cannot know a repository's mode; the managed block can. Without a root,
+    // say so where the agent reads it, and keep the line out of a spec-rooted install.
+    let block = if vibe_spec::is_spec_less(repo) {
+        template.replace(
+            "A flow-only install has no spec tree.",
+            "A flow-only install has no spec tree. No spec root is a supported spec-less mode: setup and quick run, strategy and feature need `vibe spec init`.",
+        )
+    } else {
+        template.to_string()
     };
     let current = match guard_target(paths, &path) {
         Ok(c) => c,
@@ -120,7 +133,7 @@ fn agents_block(paths: &Paths, repo: &Path, out: &mut Init) {
                 if !t.is_empty() {
                     t.push('\n');
                 }
-                t.push_str(block);
+                t.push_str(&block);
                 out.proj.notes.push(Note::Info(
                     "AGENTS.md has no vibe block \u{2014} appended it; your own text is untouched"
                         .to_string(),
@@ -194,6 +207,65 @@ fn cursor(repo: &Path, out: &mut Init) {
     }
 }
 
+/// Records spec-less mode in `.vibe/spec.json` when discovery finds no root. A root, a
+/// config naming a missing one, or malformed config leaves the file alone: setup never
+/// guesses a mode over a broken setting, and it never creates a spec root.
+fn spec_mode(paths: &Paths, repo: &Path, out: &mut Init) {
+    let env = std::env::var_os("VIBE_SPEC_ROOT");
+    match vibe_spec::discover_root(repo, None, env.as_deref()) {
+        Ok(_) => return,
+        Err(vibe_spec::RootMiss::NotFound) => {}
+        Err(miss) => {
+            out.proj.notes.push(Note::Refused(format!(
+                "{}: {} — spec-less mode not recorded",
+                repo.display(),
+                miss.message()
+            )));
+            return;
+        }
+    }
+    let path = repo.join(".vibe").join("spec.json");
+    let current = match guard_target(paths, &path) {
+        Ok(current) => current,
+        Err(note) => {
+            out.proj.notes.push(note);
+            return;
+        }
+    };
+    let (next, created) = match current {
+        None => (
+            format!("{{\n  \"{SPEC_MODE_KEY}\": \"{SPEC_LESS}\"\n}}\n"),
+            true,
+        ),
+        Some(text) => {
+            let Ok(serde_json::Value::Object(mut map)) = serde_json::from_str(&text) else {
+                out.proj.notes.push(Note::Refused(format!(
+                    "{}: not a JSON object — spec-less mode not recorded; fix the file by hand",
+                    path.display()
+                )));
+                return;
+            };
+            if map.get(SPEC_MODE_KEY).and_then(serde_json::Value::as_str) == Some(SPEC_LESS) {
+                out.proj.notes.push(Note::Info(SPEC_LESS_NOTE.to_string()));
+                return;
+            }
+            map.insert(
+                SPEC_MODE_KEY.to_string(),
+                serde_json::Value::String(SPEC_LESS.to_string()),
+            );
+            let mut next =
+                serde_json::to_string_pretty(&serde_json::Value::Object(map)).unwrap_or_default();
+            next.push('\n');
+            (next, false)
+        }
+    };
+    out.proj
+        .items
+        .push(write_item(path, ".vibe/spec.json", next));
+    out.expect.push(Record::spec_mode(created));
+    out.proj.notes.push(Note::Info(SPEC_LESS_NOTE.to_string()));
+}
+
 /// Plans the repository init of `repo`. Nothing is planned for a step whose target already
 /// holds its result, so a second run is empty.
 pub fn plan(paths: &Paths, repo: &Path) -> Init {
@@ -201,12 +273,7 @@ pub fn plan(paths: &Paths, repo: &Path) -> Init {
     agents_block(paths, repo, &mut out);
     cursor(repo, &mut out);
     gitignore(paths, repo, &mut out);
-    let legacy_root = repo.join(".spec").is_dir(); // literal
-    if !repo.join("docs").join("spec").is_dir() && !legacy_root {
-        out.proj.notes.push(Note::Info(
-            "no spec root \u{2014} run `vibe spec init` to create one".to_string(),
-        ));
-    }
+    spec_mode(paths, repo, &mut out);
     out
 }
 
@@ -224,6 +291,16 @@ pub fn holds(repo: &Path, record: &Record) -> bool {
         Kind::Block => read(&path).is_some_and(|t| matches!(region(&t, START, END), Ok(Some(_)))),
         Kind::Lines => read(&path).is_some_and(|t| record.lines.iter().all(|l| has_line(&t, l))),
         Kind::Cursor => fs::symlink_metadata(&path).is_ok(),
+        Kind::SpecMode => read(&path).is_some_and(|t| {
+            serde_json::from_str::<serde_json::Value>(&t)
+                .ok()
+                .and_then(|v| {
+                    v.get(SPEC_MODE_KEY)
+                        .and_then(serde_json::Value::as_str)
+                        .map(|m| m == SPEC_LESS)
+                })
+                .unwrap_or(false)
+        }),
         _ => false,
     }
 }
@@ -332,6 +409,37 @@ pub fn plan_uninstall(paths: &Paths, repo: &Path, state: &LocalState) -> Project
                 let gone = rec.created && next.trim().is_empty();
                 p.items.push(removal_or_write(path, rel, next, gone));
             }
+            Kind::SpecMode => {
+                let text = match guard_target(paths, &path) {
+                    Ok(Some(t)) => t,
+                    Ok(None) => continue,
+                    Err(n) => {
+                        p.notes.push(n);
+                        continue;
+                    }
+                };
+                let Ok(serde_json::Value::Object(mut map)) = serde_json::from_str(&text) else {
+                    p.notes.push(Note::Kept(format!(
+                        "{rel} (not a JSON object; the recorded mode was not removed)"
+                    )));
+                    continue;
+                };
+                if map.remove(SPEC_MODE_KEY).is_none() {
+                    continue;
+                }
+                if map.is_empty() && rec.created {
+                    p.items.push(PlanItem::FileRemove {
+                        harness: Harness::Claude,
+                        show: rel.to_string(),
+                        path,
+                    });
+                } else {
+                    let mut next = serde_json::to_string_pretty(&serde_json::Value::Object(map))
+                        .unwrap_or_default();
+                    next.push('\n');
+                    p.items.push(write_item(path, rel, next));
+                }
+            }
             _ => {}
         }
     }
@@ -357,6 +465,53 @@ mod tests {
         let ok = format!("pre\n{START}\nbody\n{END}\npost\n");
         let (a, b) = region(&ok, START, END).unwrap().unwrap();
         assert_eq!(&ok[a..b], format!("{START}\nbody\n{END}\n"));
+    }
+
+    #[test]
+    fn the_template_carries_the_gate_rules() {
+        let block = template_block().unwrap();
+        for rule in [
+            "plan approved: yes|no",
+            "at most 3 files, no unknowns, no interface/schema/contract change",
+            "a literal reply from the user naming the gate",
+            "No spec root (`vibe-spec root` exits 3): ask first, never create one",
+        ] {
+            assert!(
+                block.contains(rule),
+                "template is missing the gate rule: {rule}"
+            );
+        }
+    }
+
+    /// The repo's own managed block is the template's, byte for byte: the dogfood
+    /// copy cannot drift from what an install writes.
+    #[test]
+    fn the_repo_block_matches_the_template() {
+        let repo = include_str!("../../../AGENTS.md");
+        let (a, b) = region(repo, START, END).unwrap().unwrap();
+        assert_eq!(&repo[a..b], template_block().unwrap());
+    }
+
+    /// The user-scope template states the same rules, reflowed for its indented
+    /// list. Flattened whitespace is compared so the wrapping is free to change.
+    #[test]
+    fn the_global_template_carries_the_gate_rules() {
+        let flat = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let global = flat(include_str!(
+            "../../../flow/reference/templates/agents-global.md"
+        ));
+        for rule in [
+            "plan approved: yes|no",
+            "at most 3 files, no unknowns, no interface/schema/contract change",
+            "Pass `--confirm` or the literal `confirm` only after such a reply",
+            "vibe flow policy decide <path>",
+            "No spec root (`vibe-spec root` exits 3): ask the user before writing",
+        ] {
+            assert!(
+                global.contains(rule),
+                "global template is missing the gate rule: {rule}"
+            );
+        }
     }
 
     #[test]

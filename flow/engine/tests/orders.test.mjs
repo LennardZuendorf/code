@@ -606,7 +606,7 @@ test('CLI: `vibe orders` with an explicit state arg on the install-layout fixtur
       { cwd: unrelatedCwd },
     );
     assertEqual(result.code, 0, `stderr: ${result.stderr}`);
-    assertMatch(result.stdout, /^skill=vibe · read lessons ·/);
+    assertMatch(result.stdout, /^skill=vibe · read lessons\.md/);
   } finally {
     rmSync(installRoot, { recursive: true, force: true });
     rmSync(unrelatedCwd, { recursive: true, force: true });

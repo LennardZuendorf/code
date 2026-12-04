@@ -58,6 +58,9 @@ pub struct FlowPaths {
     /// `--vibe-dir` named the data home: it is used as given, never replaced.
     pinned: bool,
     embedded: Option<Embedded>,
+    /// `$VIBE_SPEC_ROOT` as resolved against the project root: the spec half's
+    /// explicit root, kept so flow's spec-less check sees the same authority.
+    spec_root: Option<PathBuf>,
 }
 
 impl FlowPaths {
@@ -73,6 +76,9 @@ impl FlowPaths {
             Some(path) => absolute(cwd, path),
             None => resolve_root(cwd, env),
         };
+        let spec_root = env
+            .get("VIBE_SPEC_ROOT")
+            .map(|value| absolute(&root, Path::new(&value)));
         let legacy_data = root.join(".agents").join("skills").join("vibe");
         let data = match vibe_dir_override {
             Some(path) => absolute(cwd, path),
@@ -91,7 +97,13 @@ impl FlowPaths {
             legacy_data,
             pinned: vibe_dir_override.is_some(),
             embedded: None,
+            spec_root,
         }
+    }
+
+    /// `$VIBE_SPEC_ROOT` resolved against the project root, when set.
+    pub fn spec_root_env(&self) -> Option<&Path> {
+        self.spec_root.as_deref()
     }
 
     /// The same layout, with `embedded` as the data home of a repository that has none.
@@ -319,17 +331,9 @@ mod tests {
     use std::collections::BTreeMap;
     use std::fs;
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicU64, Ordering};
 
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-
-    fn scratch(name: &str) -> PathBuf {
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("vibe-flow-paths-{name}-{}-{n}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create scratch");
-        dir
+    fn scratch(name: &str) -> vibe_core::testscratch::Scratch {
+        vibe_core::testscratch::scratch("vibe-flow", name)
     }
 
     /// An absolute path as the *host* spells one. `Path::is_absolute` follows the running
@@ -409,7 +413,10 @@ mod tests {
         let cwd = scratch("empty-env");
         fs::create_dir_all(cwd.join(".git")).expect("git marker");
         let env = Map::new(&[("CLAUDE_PROJECT_DIR", ""), ("VIBE_ROOT", "")]);
-        assert_eq!(FlowPaths::resolve(None, None, &cwd, &env).root(), cwd);
+        assert_eq!(
+            FlowPaths::resolve(None, None, &cwd, &env).root(),
+            cwd.to_path_buf()
+        );
     }
 
     #[test]
@@ -419,7 +426,10 @@ mod tests {
         let nested = top.join("a").join("b");
         fs::create_dir_all(&nested).expect("nested");
         let env = Map::new(&[]);
-        assert_eq!(FlowPaths::resolve(None, None, &nested, &env).root(), top);
+        assert_eq!(
+            FlowPaths::resolve(None, None, &nested, &env).root(),
+            top.to_path_buf()
+        );
     }
 
     #[test]
@@ -436,7 +446,10 @@ mod tests {
     fn with_no_marker_the_working_directory_is_the_root() {
         let cwd = scratch("no-marker");
         let env = Map::new(&[]);
-        assert_eq!(FlowPaths::resolve(None, None, &cwd, &env).root(), cwd);
+        assert_eq!(
+            FlowPaths::resolve(None, None, &cwd, &env).root(),
+            cwd.to_path_buf()
+        );
     }
 
     #[test]

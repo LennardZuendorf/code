@@ -20,7 +20,7 @@ use vibe_flow::hook::{prompt, session_start};
 const STYLE: &str = "style: brief technical English · answer first · one idea per sentence · active voice · cut filler and hedging · keep code, paths, commands byte-exact\n";
 
 /// A root with the shipped machine and skill, so orders and doctrine resolve.
-fn flow_root(name: &str) -> PathBuf {
+fn flow_root(name: &str) -> vibe_core::testscratch::Scratch {
     let root = root(name);
     let skill = support::manifest().join("../../flow/SKILL.md");
     for dir in [".agents/flow", ".agents/skills/vibe"] {

@@ -1,23 +1,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use serde_json::{Value, json};
-use std::{
-    fs,
-    path::PathBuf,
-    process::Command,
-    sync::atomic::{AtomicU64, Ordering},
-};
-static NEXT: AtomicU64 = AtomicU64::new(0);
-fn root() -> PathBuf {
-    let p = std::env::temp_dir().join(format!(
-        "flow-candidate-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
+use std::{fs, process::Command};
+fn root() -> vibe_core::testscratch::Scratch {
+    let p = vibe_core::testscratch::scratch("vibe-flow", "candidate");
     fs::create_dir_all(&p).unwrap();
     assert!(
         Command::new("git")
             .args(["init", "-q"])
-            .arg(&p)
+            .arg(&*p)
             .status()
             .unwrap()
             .success()

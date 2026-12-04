@@ -178,10 +178,7 @@ mod tests {
     use super::{Sub, run, run_with_actor};
     use crate::paths::{Env, FlowPaths};
     use std::fs;
-    use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    use std::path::Path;
 
     struct NoEnv;
 
@@ -191,18 +188,11 @@ mod tests {
         }
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "vibe-flow-policycmd-{name}-{}-{n}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create scratch");
-        dir
+    fn scratch(name: &str) -> vibe_core::testscratch::Scratch {
+        vibe_core::testscratch::scratch("vibe-flow", name)
     }
 
-    fn root_with_policy(name: &str) -> (PathBuf, FlowPaths) {
+    fn root_with_policy(name: &str) -> (vibe_core::testscratch::Scratch, FlowPaths) {
         let root = scratch(name);
         let content = root.join(".agents").join("flow").join("content");
         fs::create_dir_all(&content).expect("content dir");
@@ -241,7 +231,7 @@ mod tests {
 
     #[test]
     fn decide_prints_a_verdict_line_and_exits_zero() {
-        let (_, paths) = root_with_policy("decide");
+        let (_root, paths) = root_with_policy("decide");
         let out = run(
             &paths,
             Sub::Decide,
@@ -254,7 +244,7 @@ mod tests {
 
     #[test]
     fn decide_reports_a_block_with_the_interpolated_reason() {
-        let (_, paths) = root_with_policy("decide-block");
+        let (_root, paths) = root_with_policy("decide-block");
         let out = run(
             &paths,
             Sub::Decide,
@@ -272,7 +262,7 @@ mod tests {
 
     #[test]
     fn decide_requires_a_path() {
-        let (_, paths) = root_with_policy("decide-usage");
+        let (_root, paths) = root_with_policy("decide-usage");
         let out = run(&paths, Sub::Decide, &[]);
         assert_eq!(out.code, 1);
         assert_eq!(
@@ -283,7 +273,7 @@ mod tests {
 
     #[test]
     fn decide_strips_one_leading_dot_slash() {
-        let (_, paths) = root_with_policy("decide-dot");
+        let (_root, paths) = root_with_policy("decide-dot");
         let out = run(
             &paths,
             Sub::Decide,
@@ -352,7 +342,7 @@ mod tests {
 
     #[test]
     fn list_prints_the_loaded_rules() {
-        let (_, paths) = root_with_policy("list");
+        let (_root, paths) = root_with_policy("list");
         let out = run(&paths, Sub::List, &[]);
         assert_eq!(out.code, 0);
         assert!(
@@ -375,7 +365,7 @@ mod tests {
 
     #[test]
     fn render_prints_the_invariants() {
-        let (_, paths) = root_with_policy("render");
+        let (_root, paths) = root_with_policy("render");
         let out = run(&paths, Sub::Render, &[]);
         assert_eq!(out.code, 0);
         assert_eq!(out.stdout.lines().count(), 12);

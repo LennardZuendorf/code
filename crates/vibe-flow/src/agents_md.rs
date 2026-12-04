@@ -42,7 +42,15 @@ pub enum Mode {
 pub fn body(paths: &FlowPaths) -> String {
     let loaded = load_policy_paths(paths);
     let invariants = render_invariants(&loaded.policy);
-    let mut text = String::from(
+    let mut text = String::new();
+    if crate::orders::spec_less(paths) {
+        text.push_str(
+            "## Spec mode\n\n\
+             This repository is spec-less (`\"specMode\": \"spec-less\"`). The setup and quick\n\
+             flows work here; strategy and feature need a spec root (`vibe spec init`).\n\n",
+        );
+    }
+    text.push_str(
         "## Write invariants\n\n\
          Every write this harness restricts is one rule in `content/policy.json`. The\n\
          list below is RENDERED from that file — the same data\n\
@@ -197,10 +205,7 @@ mod tests {
     use super::{FRAGMENT, Mode, body, run};
     use crate::paths::{Env, FlowPaths};
     use std::fs;
-    use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    use std::path::Path;
 
     struct NoEnv;
 
@@ -210,19 +215,13 @@ mod tests {
         }
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "vibe-flow-agents-{name}-{}-{n}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create scratch");
-        dir
+    fn scratch(name: &str) -> vibe_core::testscratch::Scratch {
+        vibe_core::testscratch::scratch("vibe-flow", name)
     }
 
-    fn install(name: &str) -> (PathBuf, FlowPaths) {
+    fn install(name: &str) -> (vibe_core::testscratch::Scratch, FlowPaths) {
         let root = scratch(name);
+        fs::create_dir_all(root.join("docs/spec")).expect("spec root");
         let content = root.join(".agents").join("flow").join("content");
         fs::create_dir_all(&content).expect("content");
         fs::copy(
@@ -236,7 +235,7 @@ mod tests {
 
     #[test]
     fn the_body_renders_the_policy_invariants() {
-        let (_, paths) = install("body");
+        let (_root, paths) = install("body");
         let text = body(&paths);
         assert!(text.starts_with("## Write invariants\n\n"), "{text}");
         assert!(
@@ -302,7 +301,7 @@ mod tests {
 
     #[test]
     fn print_mode_emits_the_body() {
-        let (_, paths) = install("print");
+        let (_root, paths) = install("print");
         let out = run(&paths, Mode::Print);
         assert_eq!(out.code, 0);
         assert!(out.stdout.starts_with("## Write invariants"));

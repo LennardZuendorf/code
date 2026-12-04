@@ -19,7 +19,7 @@ holds the [Install section](https://github.com/LennardZuendorf/vibe#install). Th
 ## Quickstart
 
 ```bash
-/spec setup            # write the config and seed a spec root (vibe-spec init)
+/spec setup            # write the config, seed a spec root on request (vibe-spec init)
 /spec strategy         # author the root layer: product / tech / design / plan
 /spec feature <name>   # route and scope one named feature
 /spec validate         # check structural consistency

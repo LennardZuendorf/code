@@ -220,10 +220,7 @@ mod tests {
     use crate::paths::{Env, FlowPaths};
     use serde_json::{Value, json};
     use std::fs;
-    use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    use std::path::Path;
 
     struct NoEnv;
 
@@ -233,15 +230,8 @@ mod tests {
         }
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "vibe-flow-cursor-{name}-{}-{n}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create scratch");
-        dir
+    fn scratch(name: &str) -> vibe_core::testscratch::Scratch {
+        vibe_core::testscratch::scratch("vibe-flow", name)
     }
 
     fn paths_for(root: &Path) -> FlowPaths {
@@ -491,7 +481,7 @@ mod tests {
                 fs::write(&file, "keep").unwrap();
                 file
             } else {
-                outside.clone()
+                outside.to_path_buf()
             };
             std::os::unix::fs::symlink(&destination, &target).unwrap();
             assert!(

@@ -26,10 +26,10 @@ Seven clauses.
   and the note is deleted. `check-drift --pre-merge` fails while one remains.
 - *Direction gate.* `strategy.brainstorm>strategy.spec` is a human gate: the human
   approves the direction before rules change.
-- *No spec root.* A repo without a spec root is a normal mode, not an error. The
-  feature and quick flows run with `Context: none`. Strategy needs `/spec setup`
-  first. Lessons go to a hand-appended `## Lessons` section after the managed
-  block of `AGENTS.md`.
+- *No spec root.* A repo without a spec root is spec-less mode, not an error
+  ([spec-less-mode](../features/spec-less-mode/product.md)): setup and quick run,
+  quick lessons stay in the receipt, and strategy and feature need `vibe spec init`.
+  With a root, a design whose change no rule constrains records `Context: none`.
 - *Not a backlog.* The root plan holds milestones and current focus. Feature status
   comes from the feature layer (`vibe-spec feature status`), not from root rows.
 - *Carried.* The `check-drift` plan-row rule (every live fallback feature folder

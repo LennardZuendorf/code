@@ -103,6 +103,12 @@ impl Machine {
         self.state_of(key).and_then(|state| state.get("inject"))
     }
 
+    /// The state's inline inject for a spec-less repository, when the machine ships one.
+    pub fn inject_spec_less(&self, key: &str) -> Option<&Value> {
+        self.state_of(key)
+            .and_then(|state| state.get("injectSpecLess"))
+    }
+
     /// Whether `from > to` is a gated edge.
     pub fn gate(&self, from: &str, to: &str) -> bool {
         self.gate_text(from, to).is_some()
@@ -278,19 +284,9 @@ mod tests {
     use super::{Machine, split_target};
     use std::fs;
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicU64, Ordering};
 
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-
-    fn scratch(name: &str) -> PathBuf {
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "vibe-flow-machine-{name}-{}-{n}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create scratch");
-        dir
+    fn scratch(name: &str) -> vibe_core::testscratch::Scratch {
+        vibe_core::testscratch::scratch("vibe-flow", name)
     }
 
     fn shipped() -> PathBuf {

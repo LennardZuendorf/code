@@ -44,10 +44,6 @@ mod tests {
     use super::run;
     use crate::paths::{Env, FlowPaths};
     use std::fs;
-    use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
 
     struct NoEnv;
 
@@ -57,18 +53,11 @@ mod tests {
         }
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "vibe-flow-doctrine-{name}-{}-{n}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create scratch");
-        dir
+    fn scratch(name: &str) -> vibe_core::testscratch::Scratch {
+        vibe_core::testscratch::scratch("vibe-flow", name)
     }
 
-    fn with_skill(name: &str, body: &str) -> (PathBuf, FlowPaths) {
+    fn with_skill(name: &str, body: &str) -> (vibe_core::testscratch::Scratch, FlowPaths) {
         let root = scratch(name);
         let skill = root.join(".agents/skills/vibe");
         fs::create_dir_all(&skill).expect("skill dir");
@@ -79,7 +68,7 @@ mod tests {
 
     #[test]
     fn prints_the_block_and_nothing_else() {
-        let (_, paths) = with_skill(
+        let (_root, paths) = with_skill(
             "ok",
             "head\n<!-- vibe:doctrine -->\nline 1\nline 2\n<!-- /vibe:doctrine -->\ntail\n",
         );
@@ -91,7 +80,7 @@ mod tests {
 
     #[test]
     fn a_missing_block_is_silent_success() {
-        let (_, paths) = with_skill("absent", "no block here\n");
+        let (_root, paths) = with_skill("absent", "no block here\n");
         let out = run(&paths);
         assert_eq!(out.code, 0);
         assert!(out.stdout.is_empty());
@@ -100,7 +89,8 @@ mod tests {
 
     #[test]
     fn an_empty_block_is_silent_success() {
-        let (_, paths) = with_skill("empty", "<!-- vibe:doctrine -->\n<!-- /vibe:doctrine -->\n");
+        let (_root, paths) =
+            with_skill("empty", "<!-- vibe:doctrine -->\n<!-- /vibe:doctrine -->\n");
         let out = run(&paths);
         assert_eq!(out.code, 0);
         assert!(out.stdout.is_empty());
@@ -108,7 +98,7 @@ mod tests {
 
     #[test]
     fn an_unclosed_block_is_silent() {
-        let (_, paths) = with_skill("unclosed", "<!-- vibe:doctrine -->\nleak?\n");
+        let (_root, paths) = with_skill("unclosed", "<!-- vibe:doctrine -->\nleak?\n");
         let out = run(&paths);
         assert!(out.stdout.is_empty());
     }
@@ -120,6 +110,6 @@ mod tests {
         let out = run(&paths);
         assert_eq!(out.code, 0);
         assert!(out.stdout.is_empty());
-        assert!(Path::new(&root).exists());
+        assert!(root.exists());
     }
 }

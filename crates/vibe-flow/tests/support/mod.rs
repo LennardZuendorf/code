@@ -5,11 +5,8 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use vibe_flow::paths::{Env, FlowPaths};
-
-static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// An environment with nothing set.
 pub struct NoEnv;
@@ -46,17 +43,13 @@ pub fn manifest() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// A fresh, unique scratch directory.
-pub fn scratch(name: &str) -> PathBuf {
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("vibe-flow-it-{name}-{}-{n}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).expect("create scratch");
-    dir
+/// A fresh, unique scratch workspace, reclaimed when the returned owner drops.
+pub fn scratch(name: &str) -> vibe_core::testscratch::Scratch {
+    vibe_core::testscratch::scratch("vibe-flow", name)
 }
 
 /// A root whose data home carries the shipped state machine.
-pub fn root(name: &str) -> PathBuf {
+pub fn root(name: &str) -> vibe_core::testscratch::Scratch {
     let root = scratch(name);
     let data = root.join(".agents").join("flow");
     fs::create_dir_all(&data).expect("data home");

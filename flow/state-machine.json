@@ -17,6 +17,7 @@
       "reads": ["docs/spec/lessons.md", "docs/spec/plan.md"],
       "writes": [],
       "inject": "state=idle · no active flow · pick a flow → vibe-flow state set {setup.detect | strategy.brainstorm | feature.design | quick.triage}",
+      "injectSpecLess": "state=idle · no active flow · spec-less (no spec root) · pick a flow → vibe-flow state set {setup.detect | quick.triage} · strategy/feature need: vibe spec init",
       "next": ["setup.detect", "strategy.brainstorm", "feature.design", "quick.triage"],
       "exit": "user has named the work; agent has chosen a flow and called set-state.sh"
     },
@@ -37,7 +38,7 @@
       "writes": [".agents/**", "CLAUDE.md#active-rules", "AGENTS.md#active-rules", "docs/spec/lessons.md", "docs/spec/product.md", "docs/spec/tech.md", "docs/spec/design.md", "docs/spec/plan.md"],
       "inject": null,
       "next": ["idle"],
-      "exit": "instructions block present, .agents/skills/vibe scaffolded, lessons.md exists, never clobbered user content"
+      "exit": "instructions block present, .agents/skills/vibe scaffolded, spec root present or spec-less recorded, never clobbered user content"
     },
 
     "strategy.brainstorm": {
@@ -99,7 +100,7 @@
       "skill": "vibe",
       "delegates": ["superpowers:finishing-a-development-branch"],
       "reads": ["docs/superpowers/specs/*-<feature>-design.md", "docs/superpowers/plans/*-<feature>.md", "docs/spec/lessons.md"],
-      "writes": ["docs/spec/lessons.md", "docs/spec/tech.md", "CLAUDE.md#active-rules", "AGENTS.md#active-rules", "AGENTS.md#lessons"],
+      "writes": ["docs/spec/lessons.md", "docs/spec/tech.md", "CLAUDE.md#active-rules", "AGENTS.md#active-rules"],
       "inject": null,
       "next": ["idle"],
       "exit": "lesson recorded; declared shape changes promoted; tension notes resolved or carried; feature artifacts removed; digest regenerated"
@@ -127,7 +128,7 @@
       "skill": "vibe",
       "delegates": ["superpowers:verification-before-completion", "code-reviewer"],
       "reads": ["src/**", "tests/**"],
-      "writes": [".vibe/run/flow/evidence/quick.md", "docs/spec/lessons.md", "AGENTS.md#lessons"],
+      "writes": [".vibe/run/flow/evidence/quick.md", "docs/spec/lessons.md"],
       "inject": null,
       "next": ["quick.fix", "idle"],
       "exit": "evidence shows fix works and regressions clear; if a durable lesson surfaced, record it before going idle"

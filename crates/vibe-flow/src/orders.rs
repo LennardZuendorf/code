@@ -32,6 +32,71 @@ pub const GENERIC_FALLBACK: &str = "state=unknown · read .agents/skills/vibe/st
 /// The degrade line when no spec peer answers: a path pointer and nothing else.
 pub const PATH_POINTER: &str = "spec: docs/spec/ — read lessons.md and plan.md there; vibe-spec is unavailable, so no tagged lessons.";
 
+/// What one directory in the discovery walk says.
+enum Step {
+    /// A root-directory check hit.
+    Root,
+    /// No check hit; walk further up.
+    None,
+    /// The config is unreadable or names no directory: an error, not an absence.
+    Broken,
+}
+
+/// One directory of the discovery order: the config `root`, then `docs/spec/`,
+/// then `.spec/`. The mirror of `vibe-spec`'s `at` (`root.rs`). // literal
+fn step(dir: &Path) -> Step {
+    let config = dir.join(".vibe").join("spec.json");
+    if config.is_file() {
+        let parsed = std::fs::read_to_string(&config)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        match parsed {
+            Some(Value::Object(map)) => match map.get("root") {
+                None => {}
+                Some(Value::String(rel)) if !rel.is_empty() => {
+                    return if dir.join(rel).is_dir() {
+                        Step::Root
+                    } else {
+                        Step::Broken
+                    };
+                }
+                Some(_) => return Step::Broken,
+            },
+            _ => return Step::Broken,
+        }
+    }
+    let legacy = dir.join(".spec"); // literal
+    if dir.join("docs").join("spec").is_dir() || legacy.is_dir() {
+        return Step::Root;
+    }
+    Step::None
+}
+
+/// True only when discovery finds nothing. The mirror of `vibe-spec`'s order:
+/// `$VIBE_SPEC_ROOT`, then the config `root`, `docs/spec/` and `.spec/` per // literal
+/// directory up to the one holding `.git`. A configured root that is missing or
+/// a config that will not parse is an error, never a healthy spec-less repo, so
+/// routing must not claim the mode.
+pub fn spec_less(paths: &FlowPaths) -> bool {
+    if paths.spec_root_env().is_some() {
+        return false;
+    }
+    let mut dir = paths.root().to_path_buf();
+    loop {
+        match step(&dir) {
+            Step::Root | Step::Broken => return false,
+            Step::None => {}
+        }
+        if dir.join(".git").exists() {
+            return true;
+        }
+        match dir.parent() {
+            Some(up) => dir = up.to_path_buf(),
+            None => return true,
+        }
+    }
+}
+
 fn line(text: &str) -> String {
     format!("{text}\n")
 }
@@ -47,6 +112,12 @@ pub fn run(paths: &FlowPaths, arg: Option<&str>) -> Outcome {
 pub fn orders_text(paths: &FlowPaths, state: &str, feature: &Value) -> String {
     let machine = Machine::load_paths(paths).ok();
     if let Some(machine) = &machine {
+        if state == "idle"
+            && spec_less(paths)
+            && let Some(inline) = machine.inject_spec_less("idle").and_then(Value::as_str)
+        {
+            return interpolate(strip_trailing_newlines(inline), feature);
+        }
         let skill = machine
             .skill(state)
             .and_then(Value::as_str)
@@ -210,10 +281,7 @@ mod tests {
     use crate::paths::{Env, FlowPaths};
     use serde_json::json;
     use std::fs;
-    use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    use std::path::Path;
 
     struct NoEnv;
 
@@ -223,15 +291,8 @@ mod tests {
         }
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "vibe-flow-orders-{name}-{}-{n}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create scratch");
-        dir
+    fn scratch(name: &str) -> vibe_core::testscratch::Scratch {
+        vibe_core::testscratch::scratch("vibe-flow", name)
     }
 
     fn copy(src: &str, dest: &Path) {
@@ -253,8 +314,9 @@ mod tests {
     }
 
     /// A project whose data home is the legacy skill dir (the oracle layout).
-    fn installed(name: &str) -> (PathBuf, FlowPaths) {
+    fn installed(name: &str) -> (vibe_core::testscratch::Scratch, FlowPaths) {
         let root = scratch(name);
+        fs::create_dir_all(root.join("docs/spec")).expect("spec root");
         copy(
             "flow/state-machine.json",
             &root.join(".agents/skills/vibe/state-machine.json"),
