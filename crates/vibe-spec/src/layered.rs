@@ -593,12 +593,12 @@ fn reach(
     }
 }
 
-/// `questions/tension-*.md`, at the root or under `parts/<part>/`.
+/// `questions/tension-*.md` at the root, the one place `check-drift` scans (D56).
 fn is_tension(parts: &[String]) -> bool {
     let refs: Vec<&str> = parts.iter().map(String::as_str).collect();
     matches!(
         refs.as_slice(),
-        ["questions", n] | ["parts", _, "questions", n]
+        ["questions", n]
             if n.starts_with("tension-") && n.ends_with(".md")
     )
 }

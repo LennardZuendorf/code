@@ -130,8 +130,8 @@ Create a todo for EACH step before starting; mark one done only after its check 
    the design declared, never rules (D56). Get your human partner's yes; apply via spec-promoter.
 2. Lesson: append one tagged entry to `<root>/lessons.md` only when a durable rule
    surfaced (format: [strategy.md](strategy.md) § Lessons).
-3. Fallback only: mark the feature DONE in the root Feature Sequence, one line.
-   Resolve each `questions/tension-*` note in strategy or move it to the PR description; delete it.
+3. Resolve each `questions/tension-*` note in strategy or move it to the PR description; delete it.
+   Fallback only: mark the feature DONE in the root Feature Sequence, one line.
 4. Remove the feature layer: superpowers → `vibe-spec promote <feature> --done`;
    fallback → `git mv <root>/features/<feature> <root>/archive/<feature>`.
 5. Check: `vibe-spec validate` and `vibe-spec check-drift --pre-merge`. Fix and

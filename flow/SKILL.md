@@ -68,11 +68,11 @@ You conduct this flow; delegates build. Each state: dispatch its delegate with t
 <!-- /vibe:doctrine -->
 
 <!-- vibe:orders:setup.detect -->
-skill=vibe · read-only audit: .agents/flow machine+policy+skill, AGENTS.md block, adapters · report missing/present · preflight plugins · write nothing · accept: report lists missing and present · done → vibe-flow state set setup.apply
+skill=vibe · read-only audit: .agents/flow machine+policy+skill, AGENTS.md block, adapters · report missing/present · preflight plugins · write nothing · accept: report lists both · done → vibe-flow state set setup.apply
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:setup.apply -->
-skill=vibe · apply requested setup: instructions, .agents/flow data, baseline spec root, opt-in adapter symlinks · never clobber (diff+ask) · regen rules · accept: requested items present, nothing clobbered · done → vibe-flow state set idle
+skill=vibe · apply requested setup: instructions, .agents/flow data, baseline spec root, opt-in adapter symlinks · never clobber (diff+ask) · regen rules · accept: requested items present, no clobber · done → vibe-flow state set idle
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:strategy.brainstorm -->
@@ -100,7 +100,7 @@ skill=vibe · delegate superpowers:verification-before-completion + requesting-c
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:feature.compound -->
-skill=vibe · append tagged lesson · promote declared shape changes only · tension notes resolved or carried to PR · vibe-spec promote <feature> --done (no spec: git rm) · regen rules · finishing-a-development-branch (opus) last · accept: lesson, branch done · done → vibe-flow state set idle
+skill=vibe · append tagged lesson · promote declared shape changes only · tensions resolved or carried to PR · vibe-spec promote <feature> --done (no spec: git rm) · regen rules · finishing-a-development-branch (opus) last · accept: lesson, branch done · done → vibe-flow state set idle
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:quick.triage -->
@@ -112,5 +112,5 @@ skill=vibe · delegate superpowers:test-driven-development (sonnet; bug: reprodu
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:quick.verify -->
-skill=vibe · delegate verification-before-completion + code-reviewer (opus) · evidence → .vibe/run/flow/evidence/quick.md (verdict) · accept: verdict set · lesson? append tagged lessons.md + regen rules · findings → vibe-flow state set quick.fix | else → vibe-flow state set idle
+skill=vibe · delegate verification-before-completion + code-reviewer (opus) · evidence → .vibe/run/flow/evidence/quick.md (verdict) · accept: verdict set · lesson? append tagged lessons.md (no spec: AGENTS.md) + regen · findings → vibe-flow state set quick.fix | else → vibe-flow state set idle
 <!-- /vibe:orders -->

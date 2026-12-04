@@ -893,3 +893,20 @@ fn spec_context_8_unlinked_non_tension_note_still_fails_sf34() {
         out.stderr
     );
 }
+
+#[test]
+fn spec_context_8_tension_note_under_a_part_is_not_exempt() {
+    let p = layered_tree("ly-ctx8-part");
+    write(
+        &p,
+        "docs/spec/parts/cli/questions/tension-x.md",
+        "---\ntype: question\nupdated: 2026-01-15\n---\n\nx\n",
+    );
+    assert!(
+        of(&p, &["SF34"])
+            .iter()
+            .any(|line| line.contains("parts/cli/questions/tension-x.md: not reachable")),
+        "{:?}",
+        of(&p, &["SF34"])
+    );
+}

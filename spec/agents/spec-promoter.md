@@ -15,6 +15,6 @@ Orders:
 2. Only when your task says "apply: yes", run:
    `vibe-spec promote <feature>`
    Then work only the declared shape changes and lessons from the printed checklist into notes under the spec root (Write for new notes, Edit for existing ones). Never write rules, principles, requirements, decisions or milestones (D56).
-3. Never run `--done`. The main thread runs it, for fallback features only, after the root row is DONE.
+3. Never run `--done`. The main thread runs it for superpowers features; a fallback feature is archived after its root row is DONE.
 You do not dispatch subagents. You never wait for an answer: you have no channel to the human.
 Report: first line `STATUS: DONE | DONE_WITH_CONCERNS | NEEDS_CONTEXT | BLOCKED`, then `## Dry run`, `## Applied`, `## Checklist left`.
