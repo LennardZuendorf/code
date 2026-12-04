@@ -536,9 +536,64 @@ fn produce(
         }
     }
 
+    let sev = if pre_merge { Sev::Error } else { Sev::Warning };
+
+    // D56: a spec tension note is branch-local and must not reach a merge.
+    // A missing questions/ dir is clean; an unreadable one fails closed.
+    let questions = dir.join("questions");
+    match std::fs::read_dir(&questions) {
+        Ok(entries) => {
+            let mut names: Vec<(String, bool)> = Vec::new();
+            for entry in entries {
+                match entry {
+                    Ok(entry) => {
+                        let name = entry.file_name().to_string_lossy().into_owned();
+                        if !(name.starts_with("tension-") && name.ends_with(".md")) {
+                            continue;
+                        }
+                        match std::fs::symlink_metadata(entry.path()) {
+                            Ok(m) if m.file_type().is_symlink() => names.push((name, true)),
+                            Ok(m) if m.is_file() => names.push((name, false)),
+                            Ok(_) => {}
+                            Err(e) => ev.push(event(
+                                sev,
+                                cat!("cannot read ", d, "/questions: ", e.to_string()),
+                                Some(format!("{d}/questions")),
+                            )),
+                        }
+                    }
+                    Err(e) => ev.push(event(
+                        sev,
+                        cat!("cannot read ", d, "/questions: ", e.to_string()),
+                        Some(format!("{d}/questions")),
+                    )),
+                }
+            }
+            names.sort();
+            for (name, link) in names {
+                let shown = format!("{d}/questions/{name}");
+                let msg = if link {
+                    cat!("spec tension note is a symlink: ", shown)
+                } else {
+                    cat!(
+                        "spec tension note remains: ",
+                        shown,
+                        " — resolve it in strategy, or move it to the PR description or an issue, then delete it"
+                    )
+                };
+                ev.push(event(sev, msg, Some(shown.clone())));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => ev.push(event(
+            sev,
+            cat!("cannot read ", d, "/questions: ", e.to_string()),
+            Some(format!("{d}/questions")),
+        )),
+    }
+
     // D46 (P3c-R4): superpowers artifacts left in the tree. An unreadable
     // tree is a finding of the same severity (fail closed).
-    let sev = if pre_merge { Sev::Error } else { Sev::Warning };
     match walk_all(artifacts) {
         Ok((files, links)) => {
             for rel in files {
