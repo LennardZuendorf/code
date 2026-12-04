@@ -435,6 +435,7 @@ pub fn resolve_requirements(
         deadline: SPEC_DEADLINE,
         parent_env: vars.to_vec(),
         auth_env: Vec::new(),
+        stdin_text: None,
     }) {
         Ok(a) => a,
         Err(e) => return Requirements::Missing(format!("vibe-spec did not answer: {e}")),

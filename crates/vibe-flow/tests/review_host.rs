@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 
 use vibe_flow::paths::{Env, Process};
 use vibe_flow::review::host::{
-    self, ArgvRequest, Capability, HostRun, OutputFormat, Profile, ResolveError, RunError,
+    self, ArgvRequest, Capability, HostRun, OutputFormat, Profile, PromptVia, ResolveError,
+    RunError,
 };
 use vibe_flow::review::spawn::{SpawnError, SpawnRequest, spawn};
 
@@ -67,6 +68,7 @@ fn request(
         deadline,
         parent_env: env,
         auth_env: Vec::new(),
+        stdin_text: None,
     }
 }
 
@@ -163,6 +165,7 @@ static GAPPED: Profile = Profile {
     markers: &[],
     auth_env: &[],
     verified_against: "test",
+    prompt_via: PromptVia::Arg,
     argv: gapped_argv,
 };
 
@@ -178,6 +181,7 @@ const GAPPED_BASE: Profile = Profile {
     markers: &[],
     auth_env: &[],
     verified_against: "test",
+    prompt_via: PromptVia::Arg,
     argv: gapped_argv,
 };
 
@@ -280,13 +284,12 @@ fn host_claude_argv_is_pinned() {
         "--no-session-persistence",
         "--model",
         "sonnet",
-        "--",
-        "--review this",
     ]
     .iter()
     .map(|s| (*s).to_string())
     .collect();
     assert_eq!(argv, want);
+    assert_eq!(p.prompt_via, PromptVia::Stdin);
     let bare = (p.argv)(&ArgvRequest {
         prompt: "x",
         model: None,
@@ -295,6 +298,96 @@ fn host_claude_argv_is_pinned() {
     });
     assert!(!bare.contains(&"--model".to_string()));
     assert!(bare.windows(2).any(|w| w == ["--output-format", "text"]));
+}
+
+#[test]
+fn host_claude_argv_carries_no_prompt_text() {
+    let p = host::resolve(Some("claude"), &MapEnv::new(&[])).unwrap();
+    let prompt = format!("PROMPT_MARKER {}", "x".repeat(4096));
+    let argv = (p.argv)(&ArgvRequest {
+        prompt: &prompt,
+        model: None,
+        turns: 3,
+        format: OutputFormat::Json,
+    });
+    assert!(
+        !argv.iter().any(|a| a.contains("PROMPT_MARKER")),
+        "{argv:?}"
+    );
+    assert!(!argv.contains(&"--".to_string()), "{argv:?}");
+    assert!(argv.iter().all(|a| a.len() < 100), "{argv:?}");
+}
+
+#[test]
+fn host_spawn_stdin_text_delivers_the_exact_bytes() {
+    let dir = scratch("stdin-text");
+    install(&dir, "fakehost");
+    let env = parent(&dir, &[("VIBE_FAKEHOST_MODE", "stdin")]);
+    let mut req = request(&dir, "fakehost", Duration::from_secs(10), env);
+    let text = "line one\n\n  indented \u{e9}\u{4e2d}\nno trailing newline";
+    req.stdin_text = Some(text.to_string());
+    let a = spawn(&req).unwrap();
+    assert!(a.success());
+    assert_eq!(a.stdout, text);
+}
+
+#[test]
+fn host_spawn_large_stdin_text_to_a_child_that_never_reads_neither_hangs_nor_fails() {
+    let dir = scratch("stdin-noread");
+    install(&dir, "fakehost");
+    // `answer` mode never touches stdin; 8 MB overflows the pipe buffer.
+    let env = parent(&dir, &[("VIBE_FAKEHOST_MODE", "answer")]);
+    let mut req = request(&dir, "fakehost", Duration::from_secs(20), env);
+    req.stdin_text = Some("y".repeat(8 * 1024 * 1024));
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(spawn(&req));
+    });
+    let a = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("spawn deadlocked writing stdin to a child that never reads")
+        .unwrap();
+    assert!(a.success(), "{a:?}");
+}
+
+#[test]
+fn host_spawn_large_stdin_text_does_not_defeat_the_deadline_of_a_non_reading_child() {
+    let dir = scratch("stdin-deadline");
+    install(&dir, "fakehost");
+    // `sleep` mode neither reads stdin nor exits: only the deadline ends it.
+    let env = parent(&dir, &[("VIBE_FAKEHOST_MODE", "sleep")]);
+    let mut req = request(&dir, "fakehost", Duration::from_millis(500), env);
+    req.stdin_text = Some("y".repeat(8 * 1024 * 1024));
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(spawn(&req));
+    });
+    let err = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("spawn blocked writing stdin and never enforced its deadline")
+        .unwrap_err();
+    assert!(matches!(err, SpawnError::Timeout(_)), "{err}");
+}
+
+#[test]
+fn host_run_host_pipes_the_prompt_on_stdin_for_claude() {
+    let dir = scratch("run-stdin");
+    install(&dir, "claude");
+    let env = parent(&dir, &[("VIBE_FAKEHOST_MODE", "args")]);
+    let p = host::resolve(Some("claude"), &MapEnv::new(&[])).unwrap();
+    let a = host::run_host(
+        p,
+        &HostRun {
+            prompt: "SECRET_PROMPT_BODY",
+            model: None,
+            turns: 2,
+            cwd: &dir,
+            deadline: Duration::from_secs(10),
+            parent_env: env,
+        },
+    )
+    .unwrap();
+    assert!(!a.stdout.contains("SECRET_PROMPT_BODY"), "{}", a.stdout);
 }
 
 #[test]

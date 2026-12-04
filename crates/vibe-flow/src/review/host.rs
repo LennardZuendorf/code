@@ -45,6 +45,14 @@ pub enum OutputFormat {
     Text,
 }
 
+/// How a host receives the prompt. Argv is bounded by ARG_MAX (E2BIG), so a
+/// host that reads stdin must use `Stdin`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PromptVia {
+    Arg,
+    Stdin,
+}
+
 pub struct ArgvRequest<'a> {
     pub prompt: &'a str,
     /// A model name or tier alias; `None` keeps the host default.
@@ -63,6 +71,7 @@ pub struct Profile {
     /// Credentials passed through to the child.
     pub auth_env: &'static [&'static str],
     pub verified_against: &'static str,
+    pub prompt_via: PromptVia,
     pub argv: fn(&ArgvRequest<'_>) -> Vec<String>,
 }
 
@@ -92,8 +101,6 @@ fn claude_argv(r: &ArgvRequest<'_>) -> Vec<String> {
         a.push("--model".into());
         a.push(m.into());
     }
-    a.push("--".into());
-    a.push(r.prompt.into());
     a
 }
 
@@ -114,7 +121,8 @@ static PROFILES: [Profile; 4] = [
         // --safe-mode (NoAutoloadedInstructions: CLAUDE.md, skills, plugins,
         // hooks off). --max-turns is accepted and enforced (error_max_turns
         // observed) but is absent from --help: TurnLimit rests on that
-        // observation, not a listed flag.
+        // observation, not a listed flag. With no prompt argument `-p` reads
+        // the prompt from stdin (probed live), so no brief rides on argv.
         capabilities: &REQUIRED,
         markers: &["CLAUDECODE"],
         auth_env: &[
@@ -124,6 +132,7 @@ static PROFILES: [Profile; 4] = [
             "CLAUDE_CODE_OAUTH_TOKEN",
         ],
         verified_against: "claude 2.1.336 `claude --help` (--max-turns unlisted, probed live); https://docs.claude.com/en/docs/claude-code/plugins",
+        prompt_via: PromptVia::Stdin,
         argv: claude_argv,
     },
     Profile {
@@ -133,6 +142,7 @@ static PROFILES: [Profile; 4] = [
         markers: &[],
         auth_env: &[],
         verified_against: "unverified: https://opencode.ai/docs/cli/ documents `opencode run` with no flags",
+        prompt_via: PromptVia::Arg,
         argv: opencode_argv,
     },
     Profile {
@@ -142,6 +152,7 @@ static PROFILES: [Profile; 4] = [
         markers: &[],
         auth_env: &["OPENAI_API_KEY"],
         verified_against: "unverified: https://developers.openai.com/codex/skills (headless flags not confirmed)",
+        prompt_via: PromptVia::Arg,
         argv: exec_argv,
     },
     Profile {
@@ -151,6 +162,7 @@ static PROFILES: [Profile; 4] = [
         markers: &[],
         auth_env: &["FACTORY_API_KEY"],
         verified_against: "unverified: https://docs.factory.ai/cli/configuration/plugins (headless flags not confirmed)",
+        prompt_via: PromptVia::Arg,
         argv: exec_argv,
     },
 ];
@@ -266,6 +278,7 @@ pub fn run_host(profile: &Profile, run: &HostRun<'_>) -> Result<Answer, RunError
         deadline: run.deadline,
         parent_env: run.parent_env.clone(),
         auth_env: profile.auth_env.iter().map(|s| (*s).to_string()).collect(),
+        stdin_text: (profile.prompt_via == PromptVia::Stdin).then(|| run.prompt.to_string()),
     })
     .map_err(RunError::Spawn)
 }

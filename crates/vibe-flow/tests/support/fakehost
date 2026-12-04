@@ -5,7 +5,8 @@
 #   VIBE_FAKEHOST_ANSWER  stdout for answer mode
 #   VIBE_FAKEHOST_CODE    exit code for exit mode (default 3)
 #   VIBE_FAKEHOST_DIR     script mode: a directory that scripts the answers.
-#     The role comes from a marker in the prompt, the last argument:
+#     The prompt is the argument after `--`, else all of stdin. The role comes
+#     from a marker in it:
 #     s1 s2 s3 (reviewers), verify (any verifier) or verify@<finding id>.
 #     <key>.<n> is the answer of the n-th call, else <key>; reviewers default
 #     to an empty finding list, a verifier has no default. Other files:
@@ -49,9 +50,20 @@ case "${VIBE_FAKEHOST_MODE:-answer}" in
   script)
     dir=${VIBE_FAKEHOST_DIR:?}
     prompt=
+    raw=
+    seen=0
     for a in "$@"; do
-      prompt=$a
+      if [ "$seen" = 1 ]; then
+        prompt=$a
+      elif [ "$a" = -- ]; then
+        seen=1
+      fi
     done
+    if [ "$seen" = 0 ]; then
+      raw="$dir/stdin.$$"
+      cat >"$raw"
+      prompt=$(cat "$raw")
+    fi
     key=none
     case $prompt in
       *"# Verification brief"*)
@@ -71,7 +83,11 @@ case "${VIBE_FAKEHOST_MODE:-answer}" in
     printf '%s\n' "$$" >>"$dir/calls.$key"
     n=$(wc -l <"$dir/calls.$key")
     n=$((n + 0))
-    printf '%s' "$prompt" >"$dir/prompt.$key.$n"
+    if [ -n "$raw" ]; then
+      mv "$raw" "$dir/prompt.$key.$n"
+    else
+      printf '%s' "$prompt" >"$dir/prompt.$key.$n"
+    fi
     printf '%s\n' "$key" >>"$dir/starts.log"
     pwd >>"$dir/cwd.log"
     mkdir -p "$dir/active"

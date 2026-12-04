@@ -1145,3 +1145,33 @@ fn every_brief_carries_the_diff_and_the_cut_is_reported() {
     let note = report["diff_cut"].as_str().unwrap();
     assert!(note.starts_with("diff cut at 4000 of"), "{note}");
 }
+
+#[test]
+fn run_a_brief_larger_than_arg_max_reaches_the_reviewer_whole() {
+    let base = std::env::temp_dir().join(format!(
+        "vibe-run-huge-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::SeqCst)
+    ));
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).unwrap();
+    let base = fs::canonicalize(&base).unwrap();
+    let huge: String = (0..4000)
+        .map(|i| format!("huge_{i:05}_{}\n", "z".repeat(600)))
+        .collect();
+    let repo = make_repo(&base, "repo", &[("src/huge.txt", huge.as_str())]);
+    let fx = Fx::around(base, repo);
+    fx.skip_s1();
+    fx.script(
+        "s2",
+        &answer(vec![fnd("f-a", "should_fix", "src/lib.rs", 1)]),
+    );
+    fx.script("verify", &verdict("confirmed"));
+    let r = fx.run();
+    assert_eq!(stage(&r, "S-2")["outcome"], "ran", "{}", r.result);
+    let p = fx.prompt("s2", 1);
+    assert!(p.len() > 2_000_000, "brief only {} bytes", p.len());
+    assert!(p.contains("+huge_00000_"), "diff head missing");
+    assert!(p.contains("+huge_03899_"), "diff tail missing");
+    assert!(p.contains("never pre_existing"), "contract missing");
+}

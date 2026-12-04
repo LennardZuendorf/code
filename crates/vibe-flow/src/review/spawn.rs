@@ -1,10 +1,11 @@
-//! Bounded child processes: null stdin, captured stdout and stderr, a hard
+//! Bounded child processes: null stdin (or a caller-supplied text piped on a
+//! separate thread), captured stdout and stderr, a hard
 //! deadline that kills, and an environment built from an allowlist.
 //!
 //! The child never inherits the parent environment. Only `PATH`, `HOME`, the
 //! caller's named auth variables and `VIBE_*` cross over, so a GitHub or cloud
 //! token in the parent cannot reach an agent.
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -28,6 +29,9 @@ pub struct SpawnRequest {
     pub parent_env: Vec<(String, String)>,
     /// Extra variable names to pass through, such as a host's auth keys.
     pub auth_env: Vec<String>,
+    /// Text piped to the child's stdin, then closed. `None` gives a null
+    /// stdin; the parent's stdin is never inherited.
+    pub stdin_text: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,7 +151,11 @@ pub fn spawn(req: &SpawnRequest) -> Result<Answer, SpawnError> {
             .current_dir(&req.cwd)
             .env_clear()
             .envs(env.clone())
-            .stdin(Stdio::null())
+            .stdin(if req.stdin_text.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn();
@@ -161,6 +169,13 @@ pub fn spawn(req: &SpawnRequest) -> Result<Answer, SpawnError> {
             }
         }
     };
+    // Written off-thread: a child that never reads stdin must not block us.
+    // A broken pipe (child exited or closed stdin) is not an error.
+    if let (Some(text), Some(mut pipe)) = (req.stdin_text.clone(), child.stdin.take()) {
+        std::thread::spawn(move || {
+            let _ = pipe.write_all(text.as_bytes());
+        });
+    }
     let out = child.stdout.take().map(drain);
     let err = child.stderr.take().map(drain);
     let started = Instant::now();
