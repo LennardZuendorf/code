@@ -998,7 +998,9 @@ for (const fixture of GATE_FIXTURES) {
               // behaviour is still asserted, against the fail-safe contract
               // (return early, rc 0, no output, nothing queued to the relay)
               // instead of against a leg this platform cannot execute.
-              if (mode === 'no-jq' && !SED_HAS_BRE_ALTERNATION && shapeName === REENTRY_TRUE_SHAPE) {
+              // Only the frozen oracle keeps the GNU-only read; the live fallback was
+              // fixed (portable BRE) and must byte-compare like every other case.
+              if (leg === 'frozen oracle' && mode === 'no-jq' && !SED_HAS_BRE_ALTERNATION && shapeName === REENTRY_TRUE_SHAPE) {
                 assertEqual(engineRun.code, 0, `${label}: ${BSD_SED_WHY}. The engine must return early — a Stop gate that blocks its own re-invocation is a block loop`);
                 assertEqual(engineRun.stdout, '', `${label}: ${BSD_SED_WHY}. A re-entrant Stop must emit nothing on stdout`);
                 assertEqual(engineRun.stderr, '', `${label}: ${BSD_SED_WHY}. A re-entrant Stop must emit nothing on stderr`);
@@ -1077,7 +1079,7 @@ for (const fixture of GATE_FIXTURES) {
             );
           }
           // Same anti-inertness bar for the platform carve-out.
-          if (mode === 'no-jq' && fixture.cursor && fixture.cursor.flow !== 'idle' && !SED_HAS_BRE_ALTERNATION) {
+          if (leg === 'frozen oracle' && mode === 'no-jq' && fixture.cursor && fixture.cursor.flow !== 'idle' && !SED_HAS_BRE_ALTERNATION) {
             assert(
               legFlags.bsdSed,
               `${leg}: BSD-sed carve-out is INERT for ${fixture.name}: the bash leg agreed with the engine on every ` +
