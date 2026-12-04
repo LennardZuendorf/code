@@ -57,6 +57,82 @@ fn an_unrecorded_absence_is_also_spec_less() {
     assert_eq!(stdout, IDLE_SPEC_LESS);
 }
 
+/// A root nested under a parent, carrying the shipped machine, so discovery can
+/// walk past it.
+fn root_under(parent: &Path, name: &str) -> std::path::PathBuf {
+    let root = parent.join(name);
+    let data = root.join(".agents").join("flow");
+    fs::create_dir_all(&data).expect("data home");
+    fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/state-machine.json"),
+        data.join("state-machine.json"),
+    )
+    .expect("copy machine");
+    root
+}
+
+#[test]
+fn an_env_backed_spec_root_wins_over_spec_less() {
+    let root = support::root("idle-env-root");
+    let store = support::scratch("env-spec-store");
+    fs::create_dir_all(store.join("docs").join("spec")).expect("env root");
+    let env = MapEnv::new(&[("VIBE_SPEC_ROOT", store.to_str().expect("utf8"))]);
+    let (code, stdout, stderr) = run_with(&root, &["orders"], &env);
+    assert_eq!(code, 0);
+    assert_eq!(stdout, IDLE_FULL, "an env-backed root must route fully");
+    assert!(stderr.is_empty(), "{stderr}");
+    let (code, rendered, _) = run_with(&root, &["render", "agents-md"], &env);
+    assert_eq!(code, 0);
+    assert!(
+        !rendered.contains("## Spec mode"),
+        "the env-backed root must suppress the spec-less block: {rendered}"
+    );
+}
+
+#[test]
+fn an_ancestor_spec_root_is_not_spec_less() {
+    let repo = support::scratch("ancestor-repo");
+    fs::create_dir_all(repo.join(".git")).expect("git marker");
+    fs::create_dir_all(repo.join("docs").join("spec")).expect("ancestor root");
+    let root = root_under(&repo, "sub");
+    let (code, stdout, _) = run(&root, &["orders"]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        stdout, IDLE_FULL,
+        "an ancestor root must win over the absence"
+    );
+}
+
+#[test]
+fn a_config_named_root_is_not_spec_less() {
+    let root = support::root("config-root");
+    fs::create_dir_all(root.join("custom-spec")).expect("config root");
+    fs::create_dir_all(root.join(".vibe")).expect("config dir");
+    fs::write(
+        root.join(".vibe/spec.json"),
+        "{\"root\": \"custom-spec\"}\n",
+    )
+    .expect("config");
+    let (code, stdout, _) = run(&root, &["orders"]);
+    assert_eq!(code, 0);
+    assert_eq!(stdout, IDLE_FULL);
+}
+
+#[test]
+fn a_broken_config_is_not_reported_as_healthy_spec_less() {
+    let root = support::root("broken-config");
+    fs::create_dir_all(root.join(".vibe")).expect("config dir");
+    fs::write(root.join(".vibe/spec.json"), "{ nope\n").expect("config");
+    let (code, stdout, _) = run(&root, &["orders"]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        stdout, IDLE_FULL,
+        "a malformed config is an error, never a healthy spec-less repo"
+    );
+    let (_, rendered, _) = run(&root, &["render", "agents-md"]);
+    assert!(!rendered.contains("## Spec mode"), "{rendered}");
+}
+
 #[test]
 fn the_rendered_block_names_spec_less_when_no_root() {
     let root = support::root("render-spec-less");

@@ -43,7 +43,7 @@ pub fn body(paths: &FlowPaths) -> String {
     let loaded = load_policy_paths(paths);
     let invariants = render_invariants(&loaded.policy);
     let mut text = String::new();
-    if crate::orders::spec_less(paths.root()) {
+    if crate::orders::spec_less(paths) {
         text.push_str(
             "## Spec mode\n\n\
              This repository is spec-less (`\"specMode\": \"spec-less\"`). The setup and quick\n\
