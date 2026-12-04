@@ -7,12 +7,6 @@ members = [
     "crates/vibe-parity",
     "crates/vibe-flow",
 ]
-# vibe-logo is an asset generator, not shipped code: it carries a font
-# rasteriser (and that crate's own transitive graph) only to produce
-# docs/img/logo.svg once in a while. Keeping it out of the workspace keeps the
-# reviewed dependency set that cargo-deny and the parity graph guard pin intact,
-# and keeps the shipped binary free of any font dependency.
-exclude = ["crates/vibe-logo"]
 
 [workspace.package]
 version = "0.4.0"
