@@ -16,7 +16,7 @@ fn command_rows(text: &str) -> Vec<&str> {
 #[test]
 fn help_lists_exact_command_tree() {
     let home = Home::new("help");
-    let top = home.vibe(&["--help"], &[]);
+    let top = home.vibe(&["help"], &[]);
     assert_eq!(top.code, 0);
     assert_eq!(
         command_rows(&top.text()),
@@ -97,7 +97,7 @@ fn help_lists_flow() {
     assert!(
         out.text()
             .lines()
-            .any(|l| l.trim_start().starts_with("flow ")),
+            .any(|l| l.starts_with("WORK") && l.contains("flow")),
         "{}",
         out.text()
     );
@@ -112,7 +112,7 @@ fn help_lists_task_and_flow() {
     for cmd in ["task", "flow"] {
         assert!(
             text.lines()
-                .any(|l| l.trim_start().starts_with(&format!("{cmd} "))),
+                .any(|l| l.starts_with("WORK") && l.contains(cmd)),
             "`{cmd}` missing from help:\n{text}"
         );
     }

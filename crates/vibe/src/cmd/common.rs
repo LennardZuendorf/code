@@ -11,6 +11,7 @@ use crate::paths::{Harness, Paths};
 use crate::plan::{Note, Projection, Stamp};
 use crate::state::{self, State};
 use crate::store::{self, Store, read_optional};
+use crate::ui::style::Style;
 
 /// The state and the store, read together while the lock is held.
 pub struct Loaded {
@@ -189,11 +190,29 @@ pub fn render_with(
         let _ = writeln!(out, "{}", vibe_core::json::to_pretty(&Value::Object(o)));
         return code;
     }
-    for line in &changes {
-        let _ = writeln!(out, "{line}");
-    }
-    for line in &notes {
-        let _ = writeln!(out, "{line}");
+    let style = Style::stdout();
+    if style.rich() {
+        for line in &changes {
+            let _ = writeln!(
+                out,
+                "{}",
+                if dry_run {
+                    style.mute(line)
+                } else {
+                    style.ok(line)
+                }
+            );
+        }
+        for note in &outcome.notes {
+            let _ = writeln!(out, "{}", rich_note(&style, note));
+        }
+    } else {
+        for line in &changes {
+            let _ = writeln!(out, "{line}");
+        }
+        for line in &notes {
+            let _ = writeln!(out, "{line}");
+        }
     }
     if say_idle && changes.is_empty() && code == 0 && !dry_run {
         let _ = writeln!(out, "nothing to do");
@@ -202,6 +221,17 @@ pub fn render_with(
         let _ = writeln!(err, "vibe: {}", one_line(line));
     }
     code
+}
+
+/// A note in the glyph layout: refusals are errors, hints that need an action are warnings,
+/// everything else is muted.
+fn rich_note(style: &Style, note: &Note) -> String {
+    match note {
+        Note::Refused(t) => style.err(t),
+        Note::Kept(t) | Note::Skipped(t) => style.mute(t),
+        Note::Info(t) if t.contains("not detected") => style.mute(t),
+        Note::Info(t) => style.warn(t),
+    }
 }
 
 /// `text` with line breaks flattened, for single-line diagnostics.

@@ -28,13 +28,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Manage shared agent configuration.
+    /// Global store: skills, MCPs, instructions.
     #[command(arg_required_else_help = true)]
     Config {
         #[command(subcommand)]
         action: ConfigAction,
     },
-    /// Wire vibe into the agents.
+    /// Wire vibe into your agents.
     Install {
         #[command(flatten)]
         hosts: HostArgs,
@@ -57,7 +57,7 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Check the wiring.
+    /// Check every host, say what to fix.
     Doctor {
         #[command(flatten)]
         hosts: HostArgs,
@@ -72,18 +72,18 @@ enum Command {
         #[command(subcommand)]
         event: HookEvent,
     },
-    /// The spec tool.
+    /// Project memory in docs/spec/.
     Spec {
         /// Arguments passed to the spec tool.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Task workspaces: one folder with a worktree per repository.
+    /// One worktree per feature.
     Task {
         #[command(subcommand)]
         action: TaskAction,
     },
-    /// The flow tool.
+    /// Phases and gates for a feature.
     Flow {
         /// Arguments passed to the flow tool.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -565,6 +565,20 @@ fn main() -> ExitCode {
     }
     if argv.get(1).is_some_and(|arg| arg == "flow") {
         return code(cmd::flow::flow(&argv[2..]));
+    }
+    if argv.len() == 1 {
+        eprint!(
+            "{}",
+            vibe::ui::help(&vibe::ui::style::Style::stderr(), env!("CARGO_PKG_VERSION"))
+        );
+        return ExitCode::from(exit::USAGE);
+    }
+    if argv.len() == 2 && (argv[1] == "--help" || argv[1] == "-h") {
+        print!(
+            "{}",
+            vibe::ui::help(&vibe::ui::style::Style::stdout(), env!("CARGO_PKG_VERSION"))
+        );
+        return ExitCode::SUCCESS;
     }
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
