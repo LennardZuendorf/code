@@ -13,6 +13,7 @@ use vibe_core::lock::STALE;
 use super::common;
 use crate::localstate;
 use crate::paths::{Harness, Paths};
+use crate::ui::style::Style;
 use crate::workspace::git;
 use crate::{state, store};
 use checks::{Finding, Severity};
@@ -360,6 +361,23 @@ pub fn doctor(paths: &Paths, opts: &DoctorOpts, out: &mut dyn Write, _err: &mut 
         let _ = writeln!(out, "{}", json::to_pretty(&Value::Object(doc)));
         return u8::from(failed);
     }
+    let style = Style::stdout();
+    if style.rich() {
+        return render_rich(
+            &style,
+            path_var,
+            &RichReport {
+                store_error: store_error.as_deref(),
+                state_error: state_error.as_deref(),
+                findings: &findings,
+                misrouted: &misrouted,
+                lock: &lock,
+                workspace_locks: workspace_lock_lines(&paths.store),
+                failed,
+            },
+            out,
+        );
+    }
     for name in [
         "claude",
         "codex",
@@ -408,4 +426,111 @@ pub fn doctor(paths: &Paths, opts: &DoctorOpts, out: &mut dyn Write, _err: &mut 
         let _ = writeln!(out, "{line}");
     }
     u8::from(failed)
+}
+
+struct RichReport<'a> {
+    store_error: Option<&'a str>,
+    state_error: Option<&'a str>,
+    findings: &'a [Finding],
+    misrouted: &'a [String],
+    lock: &'a str,
+    workspace_locks: Vec<String>,
+    failed: bool,
+}
+
+/// The glyph layout of the text report: one row per tool and check, then a summary.
+fn render_rich(style: &Style, path_var: Option<&str>, r: &RichReport, out: &mut dyn Write) -> u8 {
+    let tools = [
+        "claude",
+        "codex",
+        "opencode",
+        "droid",
+        "hermes",
+        "omp",
+        "vibe-spec",
+    ];
+    for name in tools {
+        match find_on_path(name, path_var) {
+            Some(p) => {
+                let _ = writeln!(
+                    out,
+                    "{}",
+                    style.ok(&format!(
+                        "{name:<10}{}",
+                        style.smoke(&p.display().to_string())
+                    ))
+                );
+            }
+            None => {
+                let _ = writeln!(out, "{}", style.mute(&format!("{name:<10}not found")));
+            }
+        }
+    }
+    let mut errors = r.misrouted.len();
+    let mut warnings = 0;
+    match r.store_error {
+        None => {
+            let _ = writeln!(out, "{}", style.ok("store"));
+        }
+        Some(e) => {
+            errors += 1;
+            let _ = writeln!(out, "{}", style.err(&format!("store: {e}")));
+        }
+    }
+    match r.state_error {
+        None => {
+            let _ = writeln!(out, "{}", style.ok("state"));
+        }
+        Some(e) => {
+            errors += 1;
+            let _ = writeln!(out, "{}", style.err(&format!("state: {e}")));
+        }
+    }
+    for f in r
+        .findings
+        .iter()
+        .filter(|f| !matches!(f.name, "store-invalid" | "state-invalid"))
+    {
+        let who = f.host.map_or(String::new(), |h| format!("{}: ", h.id()));
+        let line = format!(
+            "{who}{} {}",
+            f.message,
+            style.smoke(&format!("[{}]", f.name))
+        );
+        let _ = writeln!(
+            out,
+            "{}",
+            match f.severity {
+                Severity::Failure => {
+                    errors += 1;
+                    style.err(&line)
+                }
+                Severity::Warning => {
+                    warnings += 1;
+                    style.warn(&line)
+                }
+                Severity::Note => style.mute(&line),
+            }
+        );
+    }
+    for m in r.misrouted {
+        let _ = writeln!(out, "{}", style.err(m));
+    }
+    let _ = writeln!(out, "{}", style.mute(r.lock));
+    for line in &r.workspace_locks {
+        let _ = writeln!(out, "{}", style.mute(line));
+    }
+    if errors + warnings > 0 {
+        let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
+        let _ = writeln!(
+            out,
+            "\n{}",
+            style.smoke(&format!(
+                "{}, {}",
+                plural(errors, "error"),
+                plural(warnings, "warning")
+            ))
+        );
+    }
+    u8::from(r.failed)
 }

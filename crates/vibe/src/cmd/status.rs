@@ -13,6 +13,7 @@ use crate::paths::{Harness, Paths};
 use crate::plan::Note;
 use crate::state::{self, State};
 use crate::store::{self, Store};
+use crate::ui::style::Style as Term;
 
 struct Row {
     mcp: &'static str,
@@ -230,6 +231,9 @@ pub fn status(paths: &Paths, json: bool, out: &mut dyn Write, _err: &mut dyn Wri
         Err(e) => (State::default(), Some(common::one_line(&e))),
     };
     let rows = rows(paths, &store, &state);
+    let rows_need_sync = rows
+        .iter()
+        .any(|(h, r)| *h == Harness::Claude && r.enabled && r.mcp == "out-of-date");
     if json {
         let mut harnesses = Object::new();
         for (h, r) in &rows {
@@ -259,6 +263,36 @@ pub fn status(paths: &Paths, json: bool, out: &mut dyn Write, _err: &mut dyn Wri
         doc.insert("store", Value::Object(s));
         doc.insert("harnesses", Value::Object(harnesses));
         let _ = writeln!(out, "{}", json::to_pretty(&Value::Object(doc)));
+        return 0;
+    }
+    let style = Term::stdout();
+    if style.rich() {
+        let _ = writeln!(out, "{}", style.ok("store"));
+        for n in &store.notes {
+            let _ = writeln!(out, "{}", style.mute(n));
+        }
+        if let Some(e) = state_error {
+            let _ = writeln!(out, "{}", style.err(&format!("state invalid: {e}")));
+        }
+        for (h, r) in rows {
+            let detail = format!(
+                "block {} \u{b7} hook {} \u{b7} drift {} \u{b7} skips {} \u{b7} conflicts {} \u{b7} mcp {}",
+                r.block, r.hook, r.drift, r.skips, r.conflicts, r.mcp
+            );
+            let line = if r.enabled {
+                style.ok(&format!("{:<10}{}", h.id(), style.smoke(&detail)))
+            } else {
+                style.mute(&format!("{:<10}not enabled", h.id()))
+            };
+            let _ = writeln!(out, "{line}");
+        }
+        if rows_need_sync {
+            let _ = writeln!(
+                out,
+                "{}",
+                style.warn("claude mcp is out of date \u{2014} run `vibe config sync`")
+            );
+        }
         return 0;
     }
     let _ = writeln!(out, "store ok");

@@ -15,6 +15,7 @@ pub mod repoinit;
 pub mod state;
 pub mod store;
 pub mod translate;
+pub mod ui;
 pub mod workspace;
 
 use std::ffi::OsStr;

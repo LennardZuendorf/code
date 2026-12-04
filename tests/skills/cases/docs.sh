@@ -64,10 +64,11 @@ node "$_ENGINE" render --check >/dev/null 2>&1; assert_rc "skill-revision/26" "r
 
 # --- skill-revision/27 — repo docs -------------------------------------------
 _README="$REPO_ROOT/README.md"
+_CLI="$REPO_ROOT/docs/cli.md"
 _AGENTS="$REPO_ROOT/AGENTS.md"
 _FREADME="$REPO_ROOT/flow/README.md"
 _FAGENTS="$REPO_ROOT/flow/AGENTS.md"
-_flat() { tr -s '[:space:]' ' ' < "$1"; }
+_flat() { cat "$@" | tr -s '[:space:]' ' '; }
 _has() { grep -Eq -- "$2" "$1"; }
 _section() { awk -v h="$2" '$0 == h { f = 1; next } /^## / && f { exit } f' "$1"; }
 
@@ -93,10 +94,10 @@ _has "$_README" 'F1–F24|create-issues\.sh' && _r=1 || _r=0
 assert_eq "skill-revision/27" "README has no F1–F24 count and no create-issues.sh" "0" "$_r"
 _has "$_README" 'cargo install --locked' && _r=0 || _r=1
 assert_eq "skill-revision/27" "README installs vibe-spec with cargo install --locked" "0" "$_r"
-assert_contains "skill-revision/27" "README tells how to check the binary" "$(_flat "$_README")" 'vibe-spec --version'
-assert_contains "skill-revision/27" "README says the bootstrapper links vibe-spec" "$(_flat "$_README")" 'links `vibe-spec` and `vibe-flow` beside it'
-assert_contains "skill-revision/27" "README shipped section names what works today" "$(cat "$_README")" '## Shipped and working today'
-assert_contains "skill-revision/27" "README names the first release" "$(_flat "$_README")" 'The first release is `v0.4.0`'
+assert_contains "skill-revision/27" "README tells how to check the binary" "$(_flat "$_README" "$_CLI")" 'vibe-spec --version'
+assert_contains "skill-revision/27" "README says the bootstrapper links vibe-spec" "$(_flat "$_README" "$_CLI")" 'links `vibe-spec` and `vibe-flow` beside it'
+assert_contains "skill-revision/27" "README shipped section names what works today" "$(cat "$_README" "$_CLI")" '## Shipped and working today'
+assert_contains "skill-revision/27" "README names the first release" "$(_flat "$_README" "$_CLI")" 'The first release is `v0.4.0`'
 _has "$_README" '^#+ Install' && _r=0 || _r=1
 assert_eq "skill-revision/27" "README has an Install section" "0" "$_r"
 
@@ -116,7 +117,7 @@ for _d in 'content/' 'engine/' 'hooks-fallback/'; do
 done
 
 # Orders arrive on the turn after the cursor moves; orders.sh recovers them.
-for _f in "$_README" "$_FREADME"; do
+for _f in "$_CLI" "$_FREADME"; do
   assert_contains "skill-revision/27" "${_f#"$REPO_ROOT"/} says when orders arrive" "$(_flat "$_f")" 'on the turn after the cursor moves'
   assert_contains "skill-revision/27" "${_f#"$REPO_ROOT"/} says orders.sh recovers them" "$(_flat "$_f")" 'recovers them'
 done
@@ -126,7 +127,7 @@ _matcher="$(sed -n 's/^#.*PreToolUse .*(matcher \([A-Za-z|]*\)).*/\1/p' "$REPO_R
 _want="($(printf '%s' "$_matcher" | tr '|' '/'))"
 assert_eq "skill-revision/27" "matcher read from merge-settings.sh" "(Edit/Write/MultiEdit/NotebookEdit/Bash)" "$_want"
 _lists=0; _bad=""
-for _f in "$_README" "$_AGENTS" "$_FREADME" "$_FAGENTS"; do
+for _f in "$_README" "$_CLI" "$_AGENTS" "$_FREADME" "$_FAGENTS"; do
   while IFS= read -r _l; do
     [[ -z "$_l" ]] && continue
     _lists=$((_lists + 1))
