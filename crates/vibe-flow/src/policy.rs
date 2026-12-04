@@ -585,19 +585,9 @@ mod tests {
     use super::{Verdict, decide, glob_match, load_policy, normalize_path, render_invariants};
     use std::fs;
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicU64, Ordering};
 
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-
-    fn scratch(name: &str) -> PathBuf {
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "vibe-flow-policy-{name}-{}-{n}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("create scratch");
-        dir
+    fn scratch(name: &str) -> vibe_core::testscratch::Scratch {
+        vibe_core::testscratch::scratch("vibe-flow", name)
     }
 
     fn shipped() -> PathBuf {

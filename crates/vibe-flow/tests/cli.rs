@@ -398,7 +398,7 @@ mod conductor {
         fs::read_to_string(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()))
     }
 
-    fn sandbox(name: &str) -> std::path::PathBuf {
+    fn sandbox(name: &str) -> vibe_core::testscratch::Scratch {
         let root = support::root(name);
         let skill = root.join(".agents").join("skills").join("vibe");
         fs::create_dir_all(&skill).expect("skill dir");

@@ -547,8 +547,7 @@ mod tests {
     }
     #[test] // Task 5: an abandoned owner cannot publish through its former lock.
     fn lost_lock_rejects_publication() {
-        let root = std::env::temp_dir().join(format!("flow-lock-loss-{}", std::process::id()));
-        fs::create_dir_all(&root).unwrap();
+        let root = vibe_core::testscratch::scratch("vibe-flow", "lock-loss");
         let paths = FlowPaths::resolve(Some(&root), None, &root, &Empty);
         let (_held, path) = locked(&paths).unwrap();
         fs::remove_file(&path).unwrap();
@@ -561,6 +560,5 @@ mod tests {
         );
         assert!(!paths.cursor_path().exists());
         drop(_held);
-        fs::remove_dir_all(root).unwrap();
     }
 }
