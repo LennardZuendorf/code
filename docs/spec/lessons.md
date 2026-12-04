@@ -1213,3 +1213,9 @@ Tags make entries retrievable — scan for tags matching the work in hand.
 **Rule:** Give baseline and candidate source trees distinct `CARGO_TARGET_DIR` paths. Run candidate verification again in its own target after a baseline comparison.
 **Tags:** cargo, verification, baseline, tests
 **Date:** 2026-12-02
+
+### Pin a designed divergence per cell, never by skipping it
+**Pattern:** A policy change made the engine and the frozen bash fallback disagree on root-hub cells. The fix skipped those cells in one differential and asserted a substring that the old reason already contained in the other, so a block→allow regression in ten states would have passed. Review caught it.
+**Rule:** When a differential must tolerate a designed divergence, state the expected value of each divergent cell on both sides (engine warn, bash allow) and keep every other cell compared. Never skip a cell, and never assert a string the pre-change output already carries.
+**Tags:** tests, parity, differential, policy
+**Date:** 2026-12-04
