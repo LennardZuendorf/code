@@ -72,10 +72,22 @@ fn listing(id: &str) -> String {
     listing_scoped(id, "user")
 }
 
-/// What the host's `plugin list` prints for vibe installed at `scope` (Claude's block shows
-/// it as `Scope:`).
-fn listing_scoped(id: &str, scope: &str) -> String {
+/// The official marketplace's plugins a healthy install leaves on `id`.
+fn extras_listing(id: &str) -> &'static [&'static str] {
     match id {
+        "claude" => &[
+            "feature-dev@claude-plugins-official",
+            "superpowers@claude-plugins-official",
+        ],
+        "codex" | "droid" | "omp" => &["superpowers@claude-plugins-official"],
+        _ => &[],
+    }
+}
+
+/// What the host's `plugin list` prints for vibe installed at `scope` (Claude's block shows
+/// it as `Scope:`), with the marketplace's plugins when `extras` is set.
+fn listing_text(id: &str, scope: &str, extras: bool) -> String {
+    let vibe = match id {
         "claude" => format!(
             "Installed plugins:\n\n  \u{276f} vibe@vibe\n    Version: {VERSION}\n    Scope: {scope}\n    Status: \u{2714} enabled\n"
         ),
@@ -84,7 +96,32 @@ fn listing_scoped(id: &str, scope: &str) -> String {
         ),
         "droid" => format!("Installed plugins:\nActive:\n  vibe@{VERSION}  [user]  abc\n"),
         _ => format!("Marketplace Plugins:\n\n  vibe@vibe ({VERSION}) (user)\n"),
+    };
+    if !extras {
+        return vibe;
     }
+    let mut text = vibe;
+    for id in extras_listing(id) {
+        text.push_str(&format!("  {id}\n"));
+    }
+    text
+}
+
+fn listing_scoped(id: &str, scope: &str) -> String {
+    listing_text(id, scope, true)
+}
+
+/// The same listing with the marketplace plugins gone: the plugin a user removed by hand.
+fn listing_bare(id: &str) -> String {
+    listing_text(id, "user", false)
+}
+
+/// Only the marketplace plugins: vibe's own plugin is not listed.
+fn listing_extras_only(id: &str) -> String {
+    extras_listing(id)
+        .iter()
+        .map(|id| format!("  {id}\n"))
+        .collect()
 }
 
 struct Fx {
@@ -215,7 +252,9 @@ fn clean_names() -> BTreeSet<String> {
         "hook-cwd-may-differ",
         "omp-duplicate-skills",
         "opencode-no-stop-continue",
+        "plugin-installed",
         "plugin-scope",
+        "plugin-unsupported",
     ])
 }
 
@@ -254,7 +293,8 @@ fn broken_fixtures() -> Vec<(&'static str, Mutate, &'static [&'static str])> {
         (
             "plugin not listed by the host CLI",
             |fx| {
-                fx.home.write("claude-list.txt", "Installed plugins:\n");
+                fx.home
+                    .write("claude-list.txt", &listing_extras_only("claude"));
             },
             &["plugin-not-listed"],
         ),
@@ -263,7 +303,10 @@ fn broken_fixtures() -> Vec<(&'static str, Mutate, &'static [&'static str])> {
             |fx| {
                 fx.home.write(
                     "codex-list.txt",
-                    "PLUGIN     STATUS\nvibe@vibe  installed, disabled\n",
+                    &format!(
+                        "PLUGIN     STATUS\nvibe@vibe  installed, disabled\n  {}\n",
+                        extras_listing("codex").join("\n  ")
+                    ),
                 );
             },
             &["plugin-disabled"],
@@ -362,6 +405,13 @@ fn broken_fixtures() -> Vec<(&'static str, Mutate, &'static [&'static str])> {
                     .write(".config/vibe/AGENTS.md", &"word ".repeat(2100));
             },
             &["hermes-context-spill"],
+        ),
+        (
+            "marketplace plugin removed by hand",
+            |fx| {
+                fx.home.write("claude-list.txt", &listing_bare("claude"));
+            },
+            &["plugin-missing"],
         ),
         (
             "opencode plugin file replaced by the user's",
@@ -505,6 +555,7 @@ fn doctor_names_each_broken_wiring_fixture() {
             matches!(
                 *n,
                 "host-cli-missing"
+                    | "plugin-missing"
                     | "hermes-hooks-not-approved"
                     | "hermes-duplicate-hook-keys"
                     | "hermes-context-spill"
@@ -537,6 +588,7 @@ fn doctor_names_each_broken_wiring_fixture() {
             "plugin-disabled",
             "plugin-install-incomplete",
             "plugin-list-failed",
+            "plugin-missing",
             "plugin-not-listed",
             "plugin-scope-mismatch",
             "state-invalid",

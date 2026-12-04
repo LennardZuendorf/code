@@ -15,6 +15,9 @@ pub struct StoreConfig {
     /// Extra skill source directories in file order: `~` expanded, relative entries resolved
     /// against the store directory.
     pub skill_sources: Vec<PathBuf>,
+    /// `plugins.install`: the plugins `vibe install` adds from the official marketplace. `None`
+    /// when the key is absent (the per-host default applies); `[]` installs none.
+    pub plugin_install: Option<Vec<String>>,
 }
 
 /// Expands a leading `~` against `home`.
@@ -75,7 +78,33 @@ pub fn parse(root: &Value, paths: &Paths) -> Result<StoreConfig, String> {
             }
         }
     }
+    config.plugin_install = plugin_install(root)?;
     Ok(config)
+}
+
+/// Reads `plugins.install`; a bare plugin id, never empty.
+fn plugin_install(root: &Value) -> Result<Option<Vec<String>>, String> {
+    let Some(plugins) = root.path(&["plugins"]) else {
+        return Ok(None);
+    };
+    let plugins = plugins.as_object().ok_or("\"plugins\" must be an object")?;
+    let Some(list) = plugins.get("install") else {
+        return Ok(None);
+    };
+    let list = list
+        .as_array()
+        .ok_or("\"plugins.install\" must be an array of plugin ids")?;
+    let mut ids = Vec::with_capacity(list.len());
+    for id in list {
+        let id = id
+            .as_str()
+            .ok_or("\"plugins.install\" must be an array of plugin ids")?;
+        if id.trim().is_empty() {
+            return Err("\"plugins.install\" must not hold an empty id".to_string());
+        }
+        ids.push(id.to_string());
+    }
+    Ok(Some(ids))
 }
 
 #[cfg(test)]

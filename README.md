@@ -122,6 +122,8 @@ vibe config status           # drift, skips and conflicts, per host
 
 One task gets one folder: a git worktree per repository, all on one branch, a task-level `AGENTS.md`, and a single flow cursor. Work that is interrupted resumes instead of restarting, and the main checkout is never half-finished.
 
+**The plugins the flow delegates to.** `vibe install` also adds `feature-dev` and `superpowers` from Anthropic's `claude-plugins-official` marketplace — both on Claude, `superpowers` on Codex, Droid and OMP — because the flow delegates to them by name, and a fresh container has neither. Pick your own set with `--plugin <id>` (repeatable) or `--no-plugins`, or pin it in `store.json` as `{"plugins": {"install": ["superpowers"]}}`: the CLI wins over the store, which wins over the per-host default. `vibe doctor` names each expected plugin as installed or missing, and `vibe uninstall` removes only what it installed, never the marketplace itself. The host-by-host table, and why OpenCode and Hermes legitimately get none, are in [`docs/spec/tech/`](docs/spec/tech/).
+
 ```bash
 vibe task start login-fix --repo api --repo web --brief "Fix the login redirect"
 vibe task list

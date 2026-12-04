@@ -62,6 +62,7 @@ fn installed_state_matches_contract() {
         "links",
         "created",
         "plugin_actions",
+        "extra_plugins",
     ];
     for key in keys(owned) {
         assert!(allowed.contains(&key.as_str()), "unexpected owned.{key}");

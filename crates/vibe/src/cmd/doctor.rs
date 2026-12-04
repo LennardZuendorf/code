@@ -243,7 +243,10 @@ pub fn doctor(paths: &Paths, opts: &DoctorOpts, out: &mut dyn Write, _err: &mut 
         host: None,
         message,
     };
-    let store_error = store::load(paths).err().map(|e| common::one_line(&e));
+    let (store, store_error) = match store::load(paths) {
+        Ok(s) => (s, None),
+        Err(e) => (store::Store::empty(), Some(common::one_line(&e))),
+    };
     if let Some(e) = &store_error {
         findings.push(general("store-invalid", Severity::Failure, e.clone()));
     }
@@ -273,6 +276,7 @@ pub fn doctor(paths: &Paths, opts: &DoctorOpts, out: &mut dyn Write, _err: &mut 
             repo: opts.local,
             named: opts.hosts,
             path_var,
+            store: &store,
         };
         findings.extend(checks::check(&inputs, &hosts));
     }

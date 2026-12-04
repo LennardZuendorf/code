@@ -3,6 +3,7 @@ pub mod claude;
 pub mod codex;
 pub mod factory;
 pub mod hermes;
+pub mod marketplace;
 pub mod omp;
 pub mod opencode;
 pub mod plugin;

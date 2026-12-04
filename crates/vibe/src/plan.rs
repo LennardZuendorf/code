@@ -238,6 +238,14 @@ pub enum OwnedEdit {
         /// What was installed.
         action: Option<PluginAction>,
     },
+    /// The plugins vibe installed from the official marketplace for `host`, as
+    /// `<id>@<marketplace>`; empty removes the record.
+    ExtraPlugins {
+        /// The host.
+        host: Harness,
+        /// What was installed.
+        plugins: Vec<String>,
+    },
     /// A link vibe owns (`present`) or no longer owns.
     Link {
         /// The link path.
@@ -298,6 +306,11 @@ impl fmt::Debug for OwnedEdit {
                 .debug_struct("PluginAction")
                 .field("key", key)
                 .field("action", action)
+                .finish(),
+            OwnedEdit::ExtraPlugins { host, plugins } => f
+                .debug_struct("ExtraPlugins")
+                .field("host", host)
+                .field("plugins", plugins)
                 .finish(),
             OwnedEdit::Created { path } => f.debug_struct("Created").field("path", path).finish(),
             OwnedEdit::Target { key, hash } => f

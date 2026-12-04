@@ -24,6 +24,9 @@ pub struct Owned {
     pub created: Vec<String>,
     /// The plugin installs vibe ran through a host's own plugin CLI, by [`plugin_key`].
     pub plugin_actions: BTreeMap<String, PluginAction>,
+    /// Plugins vibe installed from the official marketplace, by harness id, as
+    /// `<id>@<marketplace>` sorted.
+    pub extra_plugins: BTreeMap<String, Vec<String>>,
 }
 
 /// One plugin install vibe ran through a host's plugin CLI; uninstall and upgrade reverse it.
@@ -64,6 +67,7 @@ impl std::fmt::Debug for Owned {
             .field("links", &self.links)
             .field("created", &self.created)
             .field("plugin_actions", &self.plugin_actions)
+            .field("extra_plugins", &self.extra_plugins)
             .finish()
     }
 }
@@ -219,6 +223,17 @@ fn parse(root: &Value) -> Result<State, String> {
     if let Some(a) = owned.get("plugin_actions") {
         state.owned.plugin_actions = plugin_actions(a)?;
     }
+    if let Some(x) = owned.get("extra_plugins") {
+        let obj = x
+            .as_object()
+            .ok_or("\"owned.extra_plugins\" must be an object")?;
+        for (host, list) in obj.iter() {
+            state
+                .owned
+                .extra_plugins
+                .insert(host.to_string(), strings(list, "owned.extra_plugins")?);
+        }
+    }
     Ok(state)
 }
 
@@ -303,6 +318,15 @@ pub fn to_value(state: &State) -> Value {
             .collect());
         owned_fields.push(("plugin_actions", actions));
     }
+    if !state.owned.extra_plugins.is_empty() {
+        let extras = obj(state
+            .owned
+            .extra_plugins
+            .iter()
+            .map(|(h, ids)| (h.as_str(), string_array(ids)))
+            .collect());
+        owned_fields.push(("extra_plugins", extras));
+    }
     let owned = obj(owned_fields);
     obj(vec![
         ("v", json::parse("1").unwrap_or(Value::Null)),
@@ -378,6 +402,15 @@ impl State {
                     self.owned.plugin_actions.remove(&key);
                 }
             },
+            OwnedEdit::ExtraPlugins { host, plugins } => {
+                if plugins.is_empty() {
+                    self.owned.extra_plugins.remove(host.id());
+                } else {
+                    self.owned
+                        .extra_plugins
+                        .insert(host.id().to_string(), plugins);
+                }
+            }
             OwnedEdit::Target { key, hash } => match hash {
                 Some(h) => {
                     self.targets.insert(key, h);
@@ -410,6 +443,7 @@ impl State {
             || o.hooks.contains_key(id)
             || (h == Harness::Claude && !o.mcp_claude.is_empty())
             || o.mcp_names.get(id).is_some_and(|n| !n.is_empty())
+            || o.extra_plugins.get(id).is_some_and(|l| !l.is_empty())
             || self
                 .targets
                 .keys()
@@ -426,6 +460,7 @@ impl State {
             + o.links.len()
             + o.created.len()
             + o.plugin_actions.len()
+            + o.extra_plugins.values().map(Vec::len).sum::<usize>()
             + self.targets.len()
     }
 }
