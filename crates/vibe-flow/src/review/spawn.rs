@@ -137,16 +137,30 @@ pub fn spawn(req: &SpawnRequest) -> Result<Answer, SpawnError> {
     let env = scrubbed(&req.parent_env, &req.auth_env);
     let program = resolve_program(&req.program, &env)
         .ok_or_else(|| SpawnError::NotFound(req.program.clone()))?;
-    let mut child = Command::new(&program)
-        .args(&req.args)
-        .current_dir(&req.cwd)
-        .env_clear()
-        .envs(env)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| SpawnError::Io(format!("{}: {e}", program.display())))?;
+    // ETXTBSY (os error 26): another thread's fork briefly holds a write handle
+    // to a just-written binary. It clears within milliseconds; retry a bounded
+    // number of times instead of failing the stage.
+    let mut attempt = 0u64;
+    let mut child = loop {
+        let spawned = Command::new(&program)
+            .args(&req.args)
+            .current_dir(&req.cwd)
+            .env_clear()
+            .envs(env.clone())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn();
+        match spawned {
+            Err(e) if e.raw_os_error() == Some(26) && attempt < 8 => {
+                attempt += 1;
+                std::thread::sleep(Duration::from_millis(10 * attempt));
+            }
+            other => {
+                break other.map_err(|e| SpawnError::Io(format!("{}: {e}", program.display())))?;
+            }
+        }
+    };
     let out = child.stdout.take().map(drain);
     let err = child.stderr.take().map(drain);
     let started = Instant::now();

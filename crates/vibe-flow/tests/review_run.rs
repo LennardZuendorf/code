@@ -995,10 +995,17 @@ fn run_writes_each_stage_report_and_progress_marks_findings_pending() {
         "no verdict while findings are pending"
     );
     assert_eq!(st["findings"][0]["verdict"], "pending");
-    assert_eq!(
-        st["stages"].as_array().unwrap().len(),
-        3,
-        "stages done so far"
+    // Progress is published as soon as S-2 raises its finding, so the poll may
+    // land before S-3's skip is recorded: S-1 and S-2 must be there, S-3 may be.
+    let ids: Vec<&str> = st["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["id"].as_str().unwrap())
+        .collect();
+    assert!(
+        ids == ["S-1", "S-2"] || ids == ["S-1", "S-2", "S-3"],
+        "stages done so far, in order: {ids:?}"
     );
     let r = handle.join().unwrap();
     for id in ["S-1", "S-2", "S-3"] {
