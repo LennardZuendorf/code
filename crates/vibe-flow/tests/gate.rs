@@ -365,6 +365,29 @@ mod review_binding {
         dir
     }
 
+    /// The no-jq farm with `sed` replaced by GNU sed in `--posix` mode, which
+    /// rejects GNU-only BRE (`\|`) the way BSD sed on macOS does. `None` when the
+    /// host sed is not GNU (then the plain farm already runs a non-GNU sed).
+    fn posix_sed_farm() -> Option<Scratch> {
+        let farm = no_jq_path();
+        let real = fs::read_link(farm.join("sed")).ok()?;
+        let gnu = Command::new(&real)
+            .args(["--posix", "-n", "p"])
+            .stdin(Stdio::null())
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !gnu {
+            return None;
+        }
+        fs::remove_file(farm.join("sed")).expect("unshim sed");
+        let wrapper = format!("#!/bin/sh\nexec '{}' --posix \"$@\"\n", real.display());
+        fs::write(farm.join("sed"), wrapper).expect("posix sed");
+        let mut mode = fs::metadata(farm.join("sed")).expect("mode").permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut mode, 0o755);
+        fs::set_permissions(farm.join("sed"), mode).expect("chmod");
+        Some(farm)
+    }
+
     /// Strips the frozen predicate-3 nudge the live fallback still emits with jq;
     /// the Rust port deleted it with the engine (R6).
     fn without_pred3(text: &str, prefix: &str) -> String {
@@ -451,6 +474,26 @@ mod review_binding {
             Store::File(record("passed", &c)),
         );
         assert_eq!(three_way(&case, "{}"), (0, String::new(), String::new()));
+    }
+
+    /// macOS CI found it: without jq the fallback read `stop_hook_active` with a
+    /// GNU-only `\|`, so BSD sed never matched and every re-entrant stop blocked.
+    #[test]
+    fn the_re_entrant_stop_passes_without_jq_on_a_posix_only_sed() {
+        let c = cand('0');
+        let case = bound(
+            "posix-sed",
+            "feature.verify",
+            &front("gaps_found", RUN_ID, &c),
+            Store::File(record("gaps_found", &c)),
+        );
+        let farm = posix_sed_farm().unwrap_or_else(no_jq_path);
+        let first = stop_bash(&case.root, "{}", Some(&farm));
+        assert_eq!(first.0, 2, "the first stop blocks: {first:?}");
+        assert_eq!(
+            stop_bash(&case.root, "{\"stop_hook_active\":true}", Some(&farm)),
+            (0, String::new(), String::new())
+        );
     }
 
     #[test]

@@ -103,7 +103,8 @@ have_jq() { command -v jq >/dev/null 2>&1; }
 if have_jq; then
   STOP_ACTIVE="$(printf '%s' "$STDIN" | jq -r '.stop_hook_active // false' 2>/dev/null || echo false)"
 else
-  STOP_ACTIVE="$(printf '%s' "$STDIN" | sed -n 's/.*"stop_hook_active"[[:space:]]*:[[:space:]]*\(true\|false\).*/\1/p' | head -n1)"
+  # Portable BRE: BSD sed (macOS) has no \| alternation, so match only the true case.
+  STOP_ACTIVE="$(printf '%s' "$STDIN" | sed -n 's/.*"stop_hook_active"[[:space:]]*:[[:space:]]*true.*/true/p' | head -n1)"
   [[ -n "$STOP_ACTIVE" ]] || STOP_ACTIVE=false
 fi
 [[ "$STOP_ACTIVE" == "true" ]] && exit 0
