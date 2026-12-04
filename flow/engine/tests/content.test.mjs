@@ -628,7 +628,7 @@ test('content: {{transition}} on a state with ONE legal next renders exactly tha
 });
 
 test('content: {{transition}} renders a GATED edge as its /flow … confirm form, never as the bare writer', () => {
-  // feature.plan > feature.impl is one of the machine's two human gates.
+  // feature.plan > feature.impl is one of the machine's human gates.
   const rendered = transitionIn({ flow: 'feature', phase: 'plan', feature: 'demo', updated: '2026-01-01T00:00:00Z' });
   assertIncludes(rendered, '/flow feature.impl confirm');
   assert(

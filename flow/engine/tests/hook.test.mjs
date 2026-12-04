@@ -858,6 +858,7 @@ test('guard: in-process and bash-branch verdicts agree on every guarded path x e
 
   const sb = makeHookSandbox();
   const divergences = [];
+  const cellResults = new Map();
   let compared = 0;
   try {
     for (const key of states) {
@@ -875,6 +876,7 @@ test('guard: in-process and bash-branch verdicts agree on every guarded path x e
         const bashLog = readRelay(sb);
 
         compared += 1;
+        cellResults.set(`${key} x ${p}`, { inproc, bash });
         if (inproc.code !== bash.code || inproc.stderr !== bash.stderr || inprocLog !== bashLog) {
           divergences.push(
             `${key} x ${p}: in-process rc=${inproc.code} ${JSON.stringify(inproc.stderr)} ${JSON.stringify(inprocLog)} ` +
@@ -902,7 +904,23 @@ test('guard: in-process and bash-branch verdicts agree on every guarded path x e
     assertEqual(unexpected, [], `the controller ruling changed a verdict:\n${unexpected.join('\n')}`);
     assertEqual(pinnedSeen.length, pinned.size, 'the actor-blind bash divergence must be present for each pinned cell');
     for (const d of pinnedSeen) {
-      assertIncludes(d, pinnedCompound.has(d.split(': in-process')[0]) ? 'feature.compound' : 'dispatch a delegate');
+      const cell = d.split(': in-process')[0];
+      if (!pinnedCompound.has(cell)) assertIncludes(d, 'dispatch a delegate');
+    }
+    for (const cell of pinnedCompound) {
+      const { inproc, bash } = cellResults.get(cell);
+      if (cell.startsWith('feature.compound x ')) {
+        assertEqual(inproc.code, 0, `${cell}: in-process warns, not blocks`);
+        assertIncludes(inproc.stderr, 'vibe-guard: warn', cell);
+        assertIncludes(inproc.stderr, 'D56', cell);
+        assertEqual(bash.code, 0, `${cell}: bash fallback allows`);
+        assertEqual(bash.stderr, '', `${cell}: bash fallback allows silently`);
+      } else {
+        assert(inproc.code !== 0, `${cell}: in-process must block`);
+        assertEqual(inproc.code, bash.code, `${cell}: in-process and bash block with the same rc`);
+        assertIncludes(inproc.stderr, 'BLOCKED', cell);
+        assertIncludes(bash.stderr, 'BLOCKED', cell);
+      }
     }
     assertEqual(compared, states.length * paths.length, 'every cell was actually compared');
   } finally {
@@ -2367,7 +2385,7 @@ test('conductor/4.1: delegate-returned names the state, the artifact and the dec
     const result = delegateReturned(sb, SYNTHETIC_AGENT_RETURN);
     assertEqual(result.code, 0);
     const lines = contextOf(result).split('\n');
-    assertEqual(lines[0], '[vibe · delegate returned] feature.design · artifact docs/superpowers/specs/*-widget-design.md, docs/spec/questions/tension-widget-*.md');
+    assertEqual(lines[0], '[vibe · delegate returned] feature.design · artifact docs/superpowers/specs/*-widget-design.md, docs/spec/questions/tension-*.md');
     assertEqual(lines[1], DELEGATE_RULE);
     assert(lines.length <= 10, 'event text stays within the 10-line event budget');
     assert(!/\bn of 3\b|\(\d of 3\)/.test(contextOf(result)), 'no counter: returns are not gaps (G8)');

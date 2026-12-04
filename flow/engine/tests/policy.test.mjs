@@ -537,8 +537,8 @@ test('shipped: renderInvariants on content/policy.json produces one line per rul
   assertIncludes(lines[0], 'state.json');
   assertIncludes(lines[1], '.spec/lessons.md'); // literal
   assertIncludes(lines[2], 'docs/spec/lessons.md');
-  assertIncludes(lines[5], 'docs/spec/decisions/*'); // D56 (spec-context/3)
-  assertIncludes(lines[6], '.planning/*');
+  assertIncludes(lines[5], '.planning/*');
+  assertIncludes(lines[6], 'docs/spec/decisions/*'); // D56 (spec-context/3), after gsd-planning
   assertIncludes(lines[9], 'docs/superpowers/specs/*');
   assertIncludes(lines[11], 'src/*');
 });
@@ -661,7 +661,7 @@ test('cli end-to-end: `vibe policy list` against the real repo prints twelve rul
   const result = runCli(['policy', 'list']);
   assertEqual(result.code, 0, `stderr: ${result.stderr}`);
   assertIncludes(result.stdout, '12 rule(s)');
-  for (const id of ['cursor', 'lessons', 'lessons-docs-spec', 'root-specs', 'root-specs-docs-spec', 'spec-rules-docs-spec', 'gsd-planning', 'features-frozen', 'features-frozen-docs-spec', 'superpowers-frozen', 'generated-docs', 'src-tests']) {
+  for (const id of ['cursor', 'lessons', 'lessons-docs-spec', 'root-specs', 'root-specs-docs-spec', 'gsd-planning', 'spec-rules-docs-spec', 'features-frozen', 'features-frozen-docs-spec', 'superpowers-frozen', 'generated-docs', 'src-tests']) {
     assertIncludes(result.stdout, id);
   }
 });
@@ -856,14 +856,27 @@ function guardedPathsFor(rules) {
 
 // D56 (spec-context/3): the bash decide() fallback is a frozen twin that does not
 // model the feature.compound warn arm, the new root-spec block wording, or the
-// spec-rules-docs-spec rule. Cells decided by those rules outside their allow
-// states diverge by design and are excluded from byte-identity; every other
-// cell stays byte-identical.
+// spec-rules-docs-spec rule. Those cells are still compared by verdict kind
+// (the output wording may differ); only cells whose verdict genuinely differs
+// carry an explicit engine/bash pair:
+//   root hubs @ feature.compound      engine warn, bash allow
+//   decisions rule outside its allows engine warn, bash allow
+// Every other D56 cell (root hubs elsewhere) must agree in kind: block/block.
 const D56_RULES = new Set(['root-specs', 'root-specs-docs-spec', 'spec-rules-docs-spec']);
 const D56_ALLOW_STATES = new Set(['strategy.spec', 'setup.apply']);
 function isD56Cell(rules, row) {
   const [p, s] = row.split('\t');
   return D56_RULES.has(decide({ rules }, p, s).ruleId) && !D56_ALLOW_STATES.has(s);
+}
+function d56Kind(row) {
+  const cells = row.split('\t');
+  return [cells[0], cells[1], cells[2], cells[3].split(':')[0]].join('\t');
+}
+function d56Expected(rules, row) {
+  const [p, s] = row.split('\t');
+  const id = decide({ rules }, p, s).ruleId;
+  if (id === 'spec-rules-docs-spec' || s === 'feature.compound') return { engine: 'warn', bash: 'allow' };
+  return { engine: 'block', bash: 'block' };
 }
 
 // Unmatched controls: a matrix of guarded paths alone cannot tell "the two
@@ -883,13 +896,19 @@ test('differential matrix: every guarded path x all 13 states is byte-identical 
     for (let i = 0; i < engineRows.length; i += 1) {
       if (isD56Cell(rules, engineRows[i])) {
         d56Excluded += 1;
+        const want = d56Expected(rules, engineRows[i]);
+        const [ep, es, erc, ek] = d56Kind(engineRows[i]).split('\t');
+        const [, , brc, bk] = d56Kind(bashRows[i]).split('\t');
+        if (ek !== want.engine || bk !== want.bash || erc !== brc) {
+          mismatches.push(`D56 cell ${ep} @ ${es}: engine ${ek}/rc${erc}, bash ${bk}/rc${brc}; want engine ${want.engine}, bash ${want.bash}`);
+        }
         continue;
       }
       if (engineRows[i] !== bashRows[i]) mismatches.push(`engine: ${engineRows[i]}\n  bash: ${bashRows[i]}`);
     }
     assertEqual(mismatches, [], `branches diverged on ${mismatches.length} cell(s):\n${mismatches.join('\n')}`);
 
-    assert(d56Excluded > 0, 'spec-context/3: the D56 exclusion must cover at least one cell');
+    assert(d56Excluded > 0, 'spec-context/3: the D56 set must cover at least one cell');
 
     // --- the matrix asserts its own population -----------------------------
     assertEqual(MACHINE_STATES.length, 13, 'the machine no longer has 13 states — update the matrix, do not shrink it');
@@ -933,7 +952,7 @@ test('review-hardening/6: differential matrix: alias spellings of a guarded path
     const { rules } = loadPolicy(REPO_VIBE_DIR);
     // D56 (spec-context/3): root-spec block wording changed in the engine only.
     // Compare those rows by verdict kind; everything else byte-for-byte.
-    const kind = (row) => (isD56Cell(rules, row) ? row.split('\t').slice(0, 3).concat(row.split('\t')[3].split(':')[0]).join('\t') : row);
+    const kind = (row) => (isD56Cell(rules, row) ? d56Kind(row) : row);
     assertEqual(bashRows.map(kind), engineRows.map(kind), 'branches diverged on an alias spelling');
     for (const alias of aliases) {
       const row = engineRows.find((r) => r.startsWith(`${alias}\t`));

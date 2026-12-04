@@ -147,8 +147,8 @@ pub fn workspace_block(
     md.push_str(
         "## Flow\n\n\
          The flow cursor is at the workspace root, in `.vibe/run/flow/state.json`. It names the \
-         current state. Two gates need the user's explicit approval in this conversation: \
-         plan to implementation, and verify to ship. Move between states only with \
+         current state. Three gates need the user's explicit approval in this conversation: \
+         plan to implementation, verify to ship, and strategy direction. Move between states only with \
          `vibe flow state set <flow.phase> [feature]`; never edit the cursor by hand. \
          `vibe flow state` prints where you are.\n\n",
     );

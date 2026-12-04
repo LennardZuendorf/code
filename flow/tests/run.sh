@@ -439,11 +439,11 @@ assert_not_contains "spec-v04/F25" "skill prose contains no feature.md steps" "$
 assert_not_contains "spec-v04/F25" "skill prose contains no unit ID rules" "$skill_body" "unit IDs"
 assert_not_contains "spec-v04/F25" "skill prose contains no legacy feature path" "$skill_body" "docs/spec/features/"
 assert_contains "spec-v04/F25" "feature.design machine write is superpowers-only" "$(jq -r '.states["feature.design"].writes[]' "$MACHINE")" "docs/superpowers/specs/*-<feature>-design.md"
-assert_eq "spec-v04/F25" "feature.design writes its design doc and tension notes" "$(jq -c '.states["feature.design"].writes' "$MACHINE")" '["docs/superpowers/specs/*-<feature>-design.md","docs/spec/questions/tension-<feature>-*.md"]'
+assert_eq "spec-v04/F25" "feature.design writes its design doc and tension notes" "$(jq -c '.states["feature.design"].writes' "$MACHINE")" '["docs/superpowers/specs/*-<feature>-design.md","docs/spec/questions/tension-*.md"]'
 assert_eq "spec-v04/F25" "feature.plan has one write surface" "$(jq -c '.states["feature.plan"].writes' "$MACHINE")" '["docs/superpowers/plans/*-<feature>.md"]'
 assert_eq "skills-v2" "feature.plan reads only its design doc" "$(jq -c '.states["feature.plan"].reads' "$MACHINE")" '["docs/superpowers/specs/*-<feature>-design.md"]'
 assert_eq "skills-v2" "feature.verify writes its runtime receipt and review notes" "$(jq -c '.states["feature.verify"].writes' "$MACHINE")" '[".vibe/run/flow/evidence/feature-<feature>.md","evidence: review notes"]'
-assert_eq "skills-v2" "quick.verify writes its runtime receipt and lesson file" "$(jq -c '.states["quick.verify"].writes' "$MACHINE")" '[".vibe/run/flow/evidence/quick.md","docs/spec/lessons.md"]'
+assert_eq "skills-v2" "quick.verify writes its runtime receipt and lesson file" "$(jq -c '.states["quick.verify"].writes' "$MACHINE")" '[".vibe/run/flow/evidence/quick.md","docs/spec/lessons.md","AGENTS.md#lessons"]'
 assert_eq "skills-v2" "feature.compound no longer writes an archive" "$(jq -c '.states["feature.compound"].writes | any(test("archive"))' "$MACHINE")" "false"
 assert_not_contains "skills-v2" "feature.compound delegates no spec promotion" "$(jq -r '.states["feature.compound"].delegates[]' "$MACHINE")" "spec"
 assert_contains "skills-v2" "idle inline inject uses the canonical writer" "$(jq -r '.states.idle.inject' "$MACHINE")" "vibe-flow state set"

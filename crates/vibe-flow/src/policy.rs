@@ -766,7 +766,8 @@ mod tests {
     fn spec_context_3_decisions_warn_outside_strategy() {
         let loaded = load_policy(&shipped());
         let policy = &loaded.policy;
-        for path in ["docs/spec/decisions/d57-x.md", ".spec/decisions/d57-x.md"] {
+        let paths = ["docs/spec/decisions/d57-x.md", ".spec/decisions/d57-x.md"]; // literal
+        for path in paths {
             let warned = decide(policy, path, "feature.design");
             assert_eq!(warned.verdict, Verdict::Warn, "{path}");
             assert_eq!(warned.rule_id.as_deref(), Some("spec-rules-docs-spec"));

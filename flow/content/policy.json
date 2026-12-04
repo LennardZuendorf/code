@@ -44,19 +44,19 @@
       ]
     },
     {
-      "id": "spec-rules-docs-spec",
-      "match": ["docs/spec/decisions/*", ".spec/decisions/*"],
-      "arms": [
-        { "states": ["strategy.spec", "setup.apply"], "verdict": "allow", "reason": "" },
-        { "states": "*", "verdict": "warn", "reason": "decisions are rules; only strategy writes them (D56) — raise docs/spec/questions/tension-<slug>.md instead (current: {state})" }
-      ]
-    },
-    {
       "id": "gsd-planning",
       "match": ".planning/*",
       "arms": [
         { "states": ["idle"], "verdict": "allow", "reason": "" },
         { "states": "*", "verdict": "block", "reason": ".planning/ is GSD's state store — vibe reads it as context and never writes it; route edits through GSD's own commands" }
+      ]
+    },
+    {
+      "id": "spec-rules-docs-spec",
+      "match": ["docs/spec/decisions/*", ".spec/decisions/*"],
+      "arms": [
+        { "states": ["strategy.spec", "setup.apply"], "verdict": "allow", "reason": "" },
+        { "states": "*", "verdict": "warn", "reason": "decisions are rules; only strategy writes them (D56) — raise docs/spec/questions/tension-<slug>.md instead (current: {state})" }
       ]
     },
     {

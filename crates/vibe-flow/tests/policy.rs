@@ -228,7 +228,7 @@ fn a_glob_that_must_span_an_extra_segment_changes_the_verdict() {
     // `.planning/*` matches `.planning/a` only because `*` crosses `/`; the
     // mutation requires a second `/`, so the rule stops matching.
     let mut mutated = base();
-    mutated["rules"][6]["match"] = serde_json::json!([".planning/*/*"]);
+    mutated["rules"][5]["match"] = serde_json::json!([".planning/*/*"]);
     let (path, state) = (".planning/a", "setup.apply");
     assert_eq!(
         verdict_text(&fixture_text(), "base", path, state),
@@ -627,6 +627,20 @@ fn spec_context_3_decisions_warn_outside_strategy() {
     assert_eq!(
         decide(policy, path, "strategy.spec").verdict,
         Verdict::Allow
+    );
+    let suffixed = "x/docs/spec/decisions/d.md";
+    assert_eq!(
+        decide(policy, suffixed, "feature.design").verdict,
+        Verdict::Warn
+    );
+    assert_eq!(
+        decide(
+            policy,
+            ".planning/x/docs/spec/decisions/y.md",
+            "feature.design"
+        )
+        .verdict,
+        Verdict::Block
     );
 }
 
