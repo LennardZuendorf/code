@@ -5,8 +5,10 @@ use serde_json::{Value, json};
 
 /// The one reason S-3 may be skipped.
 pub const REASON_ONE_WORKTREE: &str = "one worktree";
-/// The one reason S-1 may be skipped, and only when the settings allow it.
+/// The reason S-1 may be skipped, and only when the settings allow it.
 pub const REASON_NO_REQUIREMENTS: &str = "no requirements";
+/// The reason S-1 is skipped when the review has no feature at all.
+pub const REASON_NO_FEATURE: &str = "no feature";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -112,7 +114,10 @@ fn human(reason: impl Into<String>) -> Derived {
 fn skip_allowed(id: StageId, reason: &str, allow_no_requirements: bool) -> bool {
     match id {
         StageId::S3 => reason == REASON_ONE_WORKTREE,
-        StageId::S1 => allow_no_requirements && reason == REASON_NO_REQUIREMENTS,
+        StageId::S1 => {
+            reason == REASON_NO_FEATURE
+                || (allow_no_requirements && reason == REASON_NO_REQUIREMENTS)
+        }
         StageId::S2 => false,
     }
 }

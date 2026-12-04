@@ -9,7 +9,7 @@ use super::brief::{
     self, Brief, BriefContext, ChangeDiff, FILE_LINE_CAP, Instructions, Role, TOTAL_LINE_CAP,
 };
 use super::finding::{Finding, Rejection, StageId, id_ok, parse_finding, worse_flag};
-use super::gate::{Outcome, REASON_NO_REQUIREMENTS, REASON_ONE_WORKTREE, Stage};
+use super::gate::{Outcome, REASON_NO_FEATURE, REASON_NO_REQUIREMENTS, REASON_ONE_WORKTREE, Stage};
 use super::host::{self, HostRun, Profile};
 use super::scratch::Scratch;
 use super::settings::{Settings, git};
@@ -45,6 +45,9 @@ pub struct Worktree {
     /// The change against the branch point, paths prefixed with the label when
     /// several worktrees are reviewed.
     pub diff: ChangeDiff,
+    /// The same change with plain paths, for a stage that works inside this
+    /// worktree's own scratch copy.
+    pub plain_diff: ChangeDiff,
     /// Commit messages since the branch point: untrusted text.
     pub commits: String,
 }
@@ -90,6 +93,8 @@ pub struct StageResult {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Requirements {
     Text(String),
+    /// The review has no feature: there is nothing to check against.
+    NoFeature,
     Missing(String),
 }
 
@@ -392,7 +397,12 @@ pub(crate) fn changed_for(sh: &Shared, idxs: &[usize]) -> (Vec<String>, Vec<Stri
     (changed, sensitive)
 }
 
+/// One worktree is reviewed from its own scratch copy, so its diff and changed
+/// files carry plain paths; several are seen from the run directory, labelled.
 pub(crate) fn diff_for(sh: &Shared, idxs: &[usize]) -> ChangeDiff {
+    if let [i] = idxs {
+        return ChangeDiff::merge(&[&sh.wts[*i].plain_diff]);
+    }
     let parts: Vec<&ChangeDiff> = idxs.iter().map(|i| &sh.wts[*i].diff).collect();
     ChangeDiff::merge(&parts)
 }
@@ -435,7 +445,7 @@ pub fn resolve_requirements(
 ) -> Requirements {
     let missing = |why: &str| Requirements::Missing(why.to_string());
     let Some(feature) = feature else {
-        return missing("no feature to resolve requirements for");
+        return Requirements::NoFeature;
     };
     if !id_ok(feature) || feature.starts_with('-') {
         return missing("the feature name is not usable");
@@ -640,6 +650,15 @@ const S3_TASK: &str = "Check the shared contracts across the worktrees: response
 pub fn s1(sh: &Shared, req: &Requirements) -> StageResult {
     let text = match req {
         Requirements::Text(t) => t,
+        Requirements::NoFeature => {
+            return finished(
+                StageId::S1,
+                Outcome::Skipped(REASON_NO_FEATURE.into()),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            );
+        }
         Requirements::Missing(why) => {
             let outcome = if sh.settings.skip_without_requirements {
                 Outcome::Skipped(REASON_NO_REQUIREMENTS.into())

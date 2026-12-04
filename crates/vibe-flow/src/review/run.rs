@@ -150,6 +150,11 @@ fn prepare(roots: &[PathBuf], base: &str, loaded: &Loaded) -> Result<Vec<Worktre
             String::new()
         };
         let diff = brief::change_diff(root, &bp, &prefix).map_err(RunError::Failed)?;
+        let plain_diff = if prefix.is_empty() {
+            diff.clone()
+        } else {
+            brief::change_diff(root, &bp, "").map_err(RunError::Failed)?
+        };
         out.push(Worktree {
             root: root.clone(),
             label: labels[i].clone(),
@@ -159,6 +164,7 @@ fn prepare(roots: &[PathBuf], base: &str, loaded: &Loaded) -> Result<Vec<Worktre
             instructions,
             sensitive,
             diff,
+            plain_diff,
         });
     }
     Ok(out)

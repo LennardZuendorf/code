@@ -350,6 +350,94 @@ fn stage_two_worktrees_mismatch_gives_s3_finding_citing_both_sides() {
 }
 
 #[test]
+fn stage_no_feature_skips_s1_and_can_pass_but_a_named_feature_does_not() {
+    // No feature, default settings: S-1 is skipped with its own reason.
+    let fx = Fx::new("no-feature");
+    let r = fx.run();
+    let s1 = stage(&r, "S-1");
+    assert_eq!(s1["outcome"], "skipped", "{s1}");
+    assert_eq!(s1["reason"], "no feature");
+    assert_eq!(fx.calls("s1"), 0, "no agent for a skipped stage");
+    assert_eq!(verdict_of(&r), "passed", "{}", r.result);
+    assert_eq!(r.exit, 0);
+
+    // A named feature whose requirements cannot be resolved is not skipped.
+    let fx = Fx::new("named-unresolved");
+    let r = fx
+        .run_with(&Opts {
+            feature: Some("login"),
+            ..Opts::default()
+        })
+        .unwrap();
+    let s1 = stage(&r, "S-1");
+    assert_eq!(s1["outcome"], "could_not_run", "{s1}");
+    assert_eq!(verdict_of(&r), "human_needed");
+}
+
+fn evidence_files(r: &Executed, id: &str) -> Vec<String> {
+    finding(r, id)["evidence"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["file"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn stage_paths_are_prefixed_with_the_worktree_label_exactly_once() {
+    let fx = Fx::new("prefix-once");
+    let consumer = make_repo(&fx.base, "consumer", &[]);
+    // Each S-2 reviewer cites `src/lib.rs` exactly as its own diff shows it.
+    fx.script(
+        "s2.1",
+        &answer(vec![fnd("f-one", "should_fix", "src/lib.rs", 1)]),
+    );
+    fx.script(
+        "s2.2",
+        &answer(vec![fnd("f-two", "should_fix", "src/lib.rs", 1)]),
+    );
+    // The S-3 reviewer cites the labelled path exactly as the joint diff shows it.
+    let contract = json!({
+        "id": "f-three", "severity": "should_fix", "category": "contract",
+        "summary": "mismatch",
+        "evidence": [
+            {"file": "repo/src/lib.rs", "line": 1},
+            {"file": "consumer/src/lib.rs", "line": 1}
+        ]
+    });
+    fx.script("s3", &answer(vec![contract]));
+    fx.script("verify", &verdict("confirmed"));
+    let r = fx
+        .run_with(&Opts {
+            worktrees: vec![fx.repo.clone(), consumer],
+            ..Opts::default()
+        })
+        .unwrap();
+    assert_eq!(evidence_files(&r, "f-one"), ["repo/src/lib.rs"]);
+    assert_eq!(evidence_files(&r, "f-two"), ["consumer/src/lib.rs"]);
+    assert_eq!(
+        evidence_files(&r, "f-three"),
+        ["repo/src/lib.rs", "consumer/src/lib.rs"]
+    );
+    // S-2 sees plain diff paths, S-3 sees labelled ones.
+    for n in [1, 2] {
+        let p = fx.prompt("s2", n);
+        assert!(p.contains("+++ b/src/lib.rs"), "S-2 diff is plain: {p}");
+        assert!(
+            !p.contains("b/repo/src") && !p.contains("b/consumer/src"),
+            "{p}"
+        );
+    }
+    let p = fx.prompt("s3", 1);
+    assert!(p.contains("+++ b/repo/src/lib.rs"), "{p}");
+    assert!(p.contains("+++ b/consumer/src/lib.rs"), "{p}");
+    assert!(
+        !p.contains("repo/repo/") && !p.contains("consumer/consumer/"),
+        "{p}"
+    );
+}
+
+#[test]
 fn stage_s2_runs_one_reviewer_per_worktree() {
     let fx = Fx::new("per-wt");
     fx.skip_s1();
@@ -576,10 +664,10 @@ fn stage_s1_vibe_spec_refusal_is_no_requirements() {
         Requirements::Missing(why) => assert!(why.contains("no such feature"), "{why}"),
         other => panic!("{other:?}"),
     }
-    assert!(matches!(
+    assert_eq!(
         resolve_requirements(&fx.repo, None, &fx.vars()),
-        Requirements::Missing(_)
-    ));
+        Requirements::NoFeature
+    );
     assert!(matches!(
         resolve_requirements(&fx.repo, Some("-rf"), &fx.vars()),
         Requirements::Missing(_)

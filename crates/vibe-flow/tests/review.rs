@@ -12,8 +12,8 @@ use vibe_flow::review::finding::{
     Category, Finding, FindingVerdict, Rejection, Severity, StageId, assign_id, parse_finding,
 };
 use vibe_flow::review::gate::{
-    Derived, Facts, Outcome, REASON_NO_REQUIREMENTS, REASON_ONE_WORKTREE, Stage, Verdict, derive,
-    exit_status,
+    Derived, Facts, Outcome, REASON_NO_FEATURE, REASON_NO_REQUIREMENTS, REASON_ONE_WORKTREE, Stage,
+    Verdict, derive, exit_status,
 };
 use vibe_flow::review::settings::{Settings, branch_point, load, read_repo_review};
 use vibe_flow::review::store::{MAX_WAIT, NewRun, PriorState, RunState, Store, clamp_wait};
@@ -292,6 +292,28 @@ fn gate_a_skip_passes_only_for_an_allowed_reason() {
     let mut allowed = facts(&s1, &[]);
     allowed.allow_skip_without_requirements = true;
     assert_eq!(derive(&allowed).verdict, Verdict::Passed);
+}
+
+#[test]
+fn gate_a_skip_for_no_feature_is_allowed_for_s1_only() {
+    let mut s1 = ran();
+    s1[0].outcome = Outcome::Skipped(REASON_NO_FEATURE.into());
+    assert_eq!(
+        derive(&facts(&s1, &[])).verdict,
+        Verdict::Passed,
+        "S-1 may skip without a feature, whatever the settings say"
+    );
+    for (i, name) in [(1, "S-2"), (2, "S-3")] {
+        let mut s = ran();
+        s[i].outcome = Outcome::Skipped(REASON_NO_FEATURE.into());
+        let mut f = facts(&s, &[]);
+        f.allow_skip_without_requirements = true;
+        assert_eq!(
+            derive(&f).verdict,
+            Verdict::HumanNeeded,
+            "{name} may not skip for no feature"
+        );
+    }
 }
 
 #[test]

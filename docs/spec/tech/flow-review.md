@@ -26,7 +26,7 @@ Parent: [tech](../tech.md). Related: [trusted verification receipts](flow-truste
 Profiles for `claude`, `opencode`, `codex`, `droid` live in `review/host.rs`. Only `claude` claims capabilities (tool restriction, structured answer, turn limit, no auto-loaded instructions). A host missing one is `could_not_run`, naming it. Inference order: `--host`, host environment marker, usage error listing the ids.
 
 ## Stages, findings, verdict
-- S-1 checks requirements (through `vibe-spec`), S-2 reviews each worktree, S-3 checks shared contracts across two or more worktrees; S-3 may be skipped only for one worktree, S-1 only when settings allow.
+- S-1 checks requirements (through `vibe-spec`), S-2 reviews each worktree, S-3 checks shared contracts across two or more worktrees; S-3 may be skipped only for one worktree, S-1 when no feature is given (reason `no feature`) or, for unresolvable requirements, when settings allow.
 - Each finding gets a fresh verifier (at most 4 at once, highest severity first): `confirmed`, `disputed` or rejected. Rejected findings leave the report. A finding no verifier judged is `disputed` and its stage cannot count as run.
 - `review/gate.rs` derives the verdict; no caller supplies one. Stale (`current` false) gives `human_needed`; a confirmed, non-pre-existing, unacknowledged finding in a blocking tier gives `gaps_found`; otherwise an incomplete stage, a pending finding or a human-check requirement gives `human_needed`; else `passed`.
 - Settings: global `review` object in `<store>/store.json`, then the `review` key of `vibe.json` read at the branch point, which may only tighten; loosening is ignored and listed in `settings_ignored`.
