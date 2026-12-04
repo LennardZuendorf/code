@@ -18,7 +18,8 @@
         "findings": { "type": "array", "items": { "$ref": "#/$defs/review-finding" } },
         "rejected": { "type": "array", "items": { "$ref": "#/$defs/review-finding" } },
         "settings_ignored": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Repository settings that tried to loosen a global setting and were ignored." },
-        "ignored_files_not_copied": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+        "ignored_files_not_copied": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "nested_repositories": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Untracked or ignored nested Git repositories and worktrees the candidate digest skips." }
       }
     },
     "review-candidate": {

@@ -583,3 +583,35 @@ fn command_feature_defaults_to_the_cursor_and_a_flag_overrides_it() {
         "other"
     );
 }
+
+// ------------------------------------------------------ nested repositories
+
+#[test]
+fn command_review_skips_a_nested_worktree_and_lists_it() {
+    let fx = Fx::new("nested");
+    let wt = fx.repo.join(".claude/worktrees/agent-x");
+    fs::create_dir_all(wt.parent().unwrap()).unwrap();
+    git(
+        &fx.repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            &wt.display().to_string(),
+        ],
+    );
+    fs::create_dir_all(fx.repo.join("vendor/other")).unwrap();
+    git(&fx.repo.join("vendor/other"), &["init", "-q", "-b", "main"]);
+    let o = fx.review(&["--json"]);
+    assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
+    let v = json_of(&o);
+    assert_eq!(v["verdict"], "passed", "{v}");
+    assert_eq!(
+        v["nested_repositories"],
+        json!([".claude/worktrees/agent-x", "vendor/other"]),
+        "{v}"
+    );
+    let report = fs::read_to_string(fx.repo.join(v["report"].as_str().unwrap())).unwrap();
+    assert!(report.contains("  - .claude/worktrees/agent-x"), "{report}");
+}

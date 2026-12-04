@@ -28,6 +28,8 @@ pub struct Outcome<'a> {
     pub rejected: &'a [Finding],
     pub settings_ignored: &'a [String],
     pub ignored_files_not_copied: &'a [String],
+    /// Nested Git repositories and worktrees the candidate digest skips.
+    pub nested_repositories: &'a [String],
     pub derived: &'a Derived,
 }
 
@@ -87,6 +89,9 @@ pub fn result_json(o: &Outcome) -> Value {
             "ignored_files_not_copied".into(),
             strings(o.ignored_files_not_copied),
         );
+    }
+    if !o.nested_repositories.is_empty() {
+        m.insert("nested_repositories".into(), strings(o.nested_repositories));
     }
     Value::Object(m)
 }
@@ -260,6 +265,11 @@ pub fn report_md(o: &Outcome) -> String {
     list(
         "Ignored files not copied",
         o.ignored_files_not_copied,
+        &mut out,
+    );
+    list(
+        "Nested repositories skipped",
+        o.nested_repositories,
         &mut out,
     );
     out.push(String::new());

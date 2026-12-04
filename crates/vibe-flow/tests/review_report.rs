@@ -59,6 +59,7 @@ struct Fx {
     rejected: Vec<Finding>,
     ignored: Vec<String>,
     not_copied: Vec<String>,
+    nested: Vec<String>,
     derived: Derived,
 }
 
@@ -88,6 +89,7 @@ impl Fx {
             rejected,
             ignored: Vec::new(),
             not_copied: Vec::new(),
+            nested: Vec::new(),
             derived,
         }
     }
@@ -103,6 +105,7 @@ impl Fx {
             rejected: &self.rejected,
             settings_ignored: &self.ignored,
             ignored_files_not_copied: &self.not_copied,
+            nested_repositories: &self.nested,
             derived: &self.derived,
         }
     }
@@ -254,6 +257,7 @@ fn report_result_json_omits_empty_optionals_and_carries_the_reason() {
         "rejected",
         "settings_ignored",
         "ignored_files_not_copied",
+        "nested_repositories",
     ] {
         assert!(v.get(key).is_none(), "{key} should be absent");
     }
@@ -265,11 +269,16 @@ fn report_result_json_omits_empty_optionals_and_carries_the_reason() {
     };
     fx.ignored = vec!["review.blocking".into()];
     fx.not_copied = vec![".env".into()];
+    fx.nested = vec![".claude/worktrees/agent-x".into()];
     let v = report::result_json(&fx.outcome());
     assert_eq!(v["verdict"], "human_needed");
     assert_eq!(v["reason"], "stale: the candidate changed after the review");
     assert_eq!(v["settings_ignored"], json!(["review.blocking"]));
     assert_eq!(v["ignored_files_not_copied"], json!([".env"]));
+    assert_eq!(
+        v["nested_repositories"],
+        json!([".claude/worktrees/agent-x"])
+    );
     assert_eq!(node_errors(&v), Vec::<String>::new());
 }
 

@@ -357,6 +357,17 @@ pub fn execute(
             .iter()
             .cloned()
             .collect();
+        let mut nested: Vec<String> = Vec::new();
+        for wt in &wts {
+            for n in candidate::nested_repositories(&wt.root)? {
+                nested.push(if wts.len() > 1 {
+                    format!("{}/{n}", wt.label)
+                } else {
+                    n
+                });
+            }
+        }
+        nested.sort_unstable();
         let closed = report::close(
             &handle,
             cx.paths,
@@ -370,6 +381,7 @@ pub fn execute(
                 rejected: &verified.rejected,
                 settings_ignored: &loaded.ignored,
                 ignored_files_not_copied: &ignored_copy,
+                nested_repositories: &nested,
                 derived: &derived,
             },
             opts.record,

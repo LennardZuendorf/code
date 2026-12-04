@@ -48,26 +48,58 @@ fn path(bytes: &[u8]) -> Result<PathBuf, String> {
         .map(PathBuf::from)
         .map_err(|e| e.to_string())
 }
+const ALL: &[&str] = &["ls-files", "--cached", "--others", "-z"];
+const NOT_IGNORED: &[&str] = &[
+    "ls-files",
+    "--cached",
+    "--others",
+    "--exclude-standard",
+    "-z",
+];
 /// Include tracked deletions, file modes, symlink targets and every untracked path, including ignored paths.
-/// Only the declared `.vibe/run/flow` and Cargo `target` output trees are excluded.
+/// Only the declared `.vibe/run/flow` and Cargo `target` output trees, and nested Git repositories, are excluded.
 pub fn snapshot(root: &Path) -> Result<String, String> {
-    snapshot_listing(root, &["ls-files", "--cached", "--others", "-z"])
+    snapshot_listing(root, ALL)
 }
 /// The same identity as [`snapshot`] over tracked and untracked files that Git does not ignore.
 /// A scratch copy never holds ignored files, so this is the digest it can reproduce.
 pub fn snapshot_tracked_untracked(root: &Path) -> Result<String, String> {
-    snapshot_listing(
-        root,
-        &[
-            "ls-files",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "-z",
-        ],
-    )
+    snapshot_listing(root, NOT_IGNORED)
 }
-fn snapshot_listing(root: &Path, listing: &[&str]) -> Result<String, String> {
+/// Untracked or ignored directories that are Git repositories or worktrees, which the digest skips.
+/// Paths are relative to `root`, without a trailing slash, sorted.
+pub fn nested_repositories(root: &Path) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for name in listing(root, ALL)? {
+        let rel = path(&name)?;
+        if excluded(&rel) || rel.is_absolute() || !is_nested_repository(root, &name) {
+            continue;
+        }
+        out.push(
+            String::from_utf8_lossy(&name)
+                .trim_end_matches('/')
+                .to_string(),
+        );
+    }
+    Ok(out)
+}
+/// An untracked or ignored listing entry (`dir/`) whose directory holds its own `.git` file or directory.
+/// A tracked gitlink is listed without the slash and stays an unsupported entry.
+pub(crate) fn is_nested_repository(root: &Path, name: &[u8]) -> bool {
+    if name.last() != Some(&b'/') {
+        return false;
+    }
+    let Ok(rel) = path(name) else {
+        return false;
+    };
+    let dir = root.join(&rel);
+    fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir())
+        && fs::symlink_metadata(dir.join(".git")).is_ok()
+}
+fn excluded(rel: &Path) -> bool {
+    rel.starts_with(".vibe/run/flow") || rel.starts_with("target")
+}
+fn listing(root: &Path, listing: &[&str]) -> Result<Vec<Vec<u8>>, String> {
     let top = Command::new("git")
         .current_dir(root)
         .args(["rev-parse", "--show-toplevel"])
@@ -90,17 +122,22 @@ fn snapshot_listing(root: &Path, listing: &[&str]) -> Result<String, String> {
     if !output.status.success() {
         return Err("cannot enumerate candidate files".into());
     }
-    let mut names: Vec<&[u8]> = output
+    let mut names: Vec<Vec<u8>> = output
         .stdout
         .split(|b| *b == 0)
         .filter(|p| !p.is_empty())
+        .map(<[u8]>::to_vec)
         .collect();
     names.sort_unstable();
     names.dedup();
+    Ok(names)
+}
+fn snapshot_listing(root: &Path, args: &[&str]) -> Result<String, String> {
+    let names = listing(root, args)?;
     let mut bytes = b"flow-candidate-v1\0".to_vec();
-    for name in names {
+    for name in &names {
         let rel = path(name)?;
-        if rel.starts_with(".vibe/run/flow") || rel.starts_with("target") {
+        if excluded(&rel) {
             continue;
         }
         if rel.is_absolute()
@@ -109,6 +146,9 @@ fn snapshot_listing(root: &Path, listing: &[&str]) -> Result<String, String> {
                 .any(|c| matches!(c, std::path::Component::ParentDir))
         {
             return Err("unsafe candidate path".into());
+        }
+        if is_nested_repository(root, name) {
+            continue;
         }
         let full = root.join(&rel);
         frame(&mut bytes, name);

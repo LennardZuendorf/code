@@ -263,3 +263,35 @@ fn scratch_excludes_flow_runtime_and_target() {
             .all(|f| !f.starts_with("target") && !f.starts_with(".vibe/run/flow"))
     );
 }
+
+#[test]
+fn scratch_leaves_nested_repositories_out_and_still_reproduces() {
+    let sb = sandbox();
+    dirty(&sb);
+    fs::create_dir_all(sb.root.join("other")).unwrap();
+    git(&sb.root.join("other"), &["init", "-q", "-b", "main"]);
+    fs::write(sb.root.join("other/inner.txt"), "x\n").unwrap();
+    let wt = sb.root.join(".claude/worktrees/agent-x");
+    fs::create_dir_all(wt.parent().unwrap()).unwrap();
+    git(
+        &sb.root,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            &wt.display().to_string(),
+        ],
+    );
+    let s = Scratch::create(&sb.root, "run1", "r", &sb.env).unwrap();
+    assert!(!s.path().join("other").exists());
+    assert!(!s.path().join(".claude/worktrees").exists());
+    assert_eq!(
+        fs::read_to_string(s.path().join("fresh.txt")).unwrap(),
+        "fresh\n"
+    );
+    assert_eq!(
+        candidate::snapshot_tracked_untracked(&sb.root).unwrap(),
+        candidate::snapshot_tracked_untracked(s.path()).unwrap()
+    );
+}

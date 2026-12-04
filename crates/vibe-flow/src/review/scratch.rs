@@ -3,7 +3,7 @@
 //!
 //! It lives under the vibe state directory, never inside the builder's tree, and
 //! is only handed out after its tracked-and-untracked digest equals the live one.
-use crate::candidate::snapshot_tracked_untracked;
+use crate::candidate::{is_nested_repository, snapshot_tracked_untracked};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -59,7 +59,7 @@ fn repo_key(root: &Path) -> String {
     format!("{h:016x}")
 }
 
-/// The digest excludes these; the scratch copy neither copies nor reports them.
+/// The digest excludes these, and nested repositories; the scratch copy neither copies nor reports them.
 fn excluded(rel: &Path) -> bool {
     rel.starts_with(".vibe/run/flow") || rel.starts_with("target")
 }
@@ -165,7 +165,7 @@ impl Scratch {
         let mut writes = Vec::new();
         for name in &names {
             safe_rel(name)?;
-            if excluded(Path::new(name)) {
+            if excluded(Path::new(name)) || is_nested_repository(root, name.as_bytes()) {
                 continue;
             }
             if fs::symlink_metadata(root.join(name)).is_err() {
