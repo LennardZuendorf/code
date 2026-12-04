@@ -306,6 +306,28 @@ pub fn doctor(paths: &Paths, opts: &DoctorOpts, out: &mut dyn Write, _err: &mut 
             ));
         }
     }
+    let spec_repo = opts.local.map(Path::to_path_buf).or_else(|| {
+        std::env::current_dir()
+            .ok()
+            .and_then(|cwd| worktree_root(&cwd))
+    });
+    if let Some(repo) = spec_repo {
+        let env = std::env::var_os("VIBE_SPEC_ROOT");
+        match vibe_spec::discover_root(&repo, None, env.as_deref()) {
+            Ok(_) => {}
+            Err(vibe_spec::RootMiss::NotFound) => findings.push(general(
+                "spec-less",
+                Severity::Note,
+                "no spec root — spec-less mode: setup and quick flows work; strategy and feature need `vibe spec init`"
+                    .to_string(),
+            )),
+            Err(miss) => findings.push(general(
+                "spec-root",
+                Severity::Failure,
+                miss.message(),
+            )),
+        }
+    }
     let misrouted = std::env::current_dir()
         .map(|cwd| misrouted_context(&env, &cwd))
         .unwrap_or_default();

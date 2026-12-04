@@ -58,6 +58,9 @@ pub struct FlowPaths {
     /// `--vibe-dir` named the data home: it is used as given, never replaced.
     pinned: bool,
     embedded: Option<Embedded>,
+    /// `$VIBE_SPEC_ROOT` as resolved against the project root: the spec half's
+    /// explicit root, kept so flow's spec-less check sees the same authority.
+    spec_root: Option<PathBuf>,
 }
 
 impl FlowPaths {
@@ -73,6 +76,9 @@ impl FlowPaths {
             Some(path) => absolute(cwd, path),
             None => resolve_root(cwd, env),
         };
+        let spec_root = env
+            .get("VIBE_SPEC_ROOT")
+            .map(|value| absolute(&root, Path::new(&value)));
         let legacy_data = root.join(".agents").join("skills").join("vibe");
         let data = match vibe_dir_override {
             Some(path) => absolute(cwd, path),
@@ -91,7 +97,13 @@ impl FlowPaths {
             legacy_data,
             pinned: vibe_dir_override.is_some(),
             embedded: None,
+            spec_root,
         }
+    }
+
+    /// `$VIBE_SPEC_ROOT` resolved against the project root, when set.
+    pub fn spec_root_env(&self) -> Option<&Path> {
+        self.spec_root.as_deref()
     }
 
     /// The same layout, with `embedded` as the data home of a repository that has none.

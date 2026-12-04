@@ -14,6 +14,7 @@
 //! - `lines`: the exact lines vibe appended to `.gitignore`.
 //! - `cursor`: the flow cursor vibe seeded. Reported at uninstall, never removed: it is the
 //!   user's runtime state from the first transition on.
+//! - `spec-mode`: the `specMode` key vibe added to `.vibe/spec.json`; reversed at uninstall.
 //!
 //! Links (the `vibe-spec` and `vibe-flow` multicall links beside the binary) and MCP servers
 //! are user-level effects with their own records in the global state, so they are not repeated
@@ -53,6 +54,8 @@ pub enum Kind {
     Lines,
     /// The seeded flow cursor.
     Cursor,
+    /// The `specMode` key added to `.vibe/spec.json`.
+    SpecMode,
 }
 
 impl Kind {
@@ -64,6 +67,7 @@ impl Kind {
             Kind::Block => "block",
             Kind::Lines => "lines",
             Kind::Cursor => "cursor",
+            Kind::SpecMode => "spec-mode",
         }
     }
 
@@ -75,6 +79,7 @@ impl Kind {
             Kind::Block,
             Kind::Lines,
             Kind::Cursor,
+            Kind::SpecMode,
         ]
         .into_iter()
         .find(|k| k.id() == s)
@@ -146,6 +151,15 @@ impl Record {
         }
     }
 
+    /// The `specMode` key vibe added to `path`; `created` says vibe made the file too.
+    pub fn spec_mode(created: bool) -> Record {
+        Record {
+            path: Some(".vibe/spec.json".to_string()),
+            created,
+            ..Record::blank(Kind::SpecMode)
+        }
+    }
+
     fn to_value(&self) -> Value {
         let mut o = Object::new();
         o.insert("kind", Value::str(self.kind.id()));
@@ -206,7 +220,7 @@ impl Record {
         };
         let complete = match kind {
             Kind::Plugin | Kind::File | Kind::Config => rec.host.is_some() && rec.key.is_some(),
-            Kind::Block | Kind::Cursor => rec.path.is_some(),
+            Kind::Block | Kind::Cursor | Kind::SpecMode => rec.path.is_some(),
             Kind::Lines => rec.path.is_some() && !rec.lines.is_empty(),
         };
         if complete {
@@ -228,7 +242,7 @@ impl LocalState {
     /// Adds `record` unless an equal one is there. A `lines` record of the same file extends
     /// the earlier one.
     pub fn add(&mut self, record: Record) {
-        if matches!(record.kind, Kind::Block | Kind::Cursor)
+        if matches!(record.kind, Kind::Block | Kind::Cursor | Kind::SpecMode)
             && let Some(old) = self
                 .records
                 .iter_mut()

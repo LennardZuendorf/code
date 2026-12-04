@@ -44,46 +44,49 @@ work. Routing is not optional. A reply to the user is not routing.
 1. Invoke this skill before you act on any change to behaviour, structure, or docs.
 2. Run `vibe-spec lessons-for <area tags>` for the area you touch, and read that
    area's hub. Read the whole `<root>/lessons.md` only at strategy and wrap-up.
-   No spec root (`vibe-spec root` exits 3) → run `/spec setup` first.
+   No root (exit 3) → spec-less: create none unasked; a config error (exit 2/3)
+   is reported, not routed.
 3. Route the work by the table below. Announce the route in one line.
 4. Write only where the route says. Nowhere else.
 5. Finish: bump `updated:` on every spec you edited, then run `vibe-spec validate`.
+   Spec-less: skip.
 
 ## Routing
 
 | Work | Do this | Writes |
 |---|---|---|
 | Strategy: product direction, architecture, decisions, the Feature Sequence, design language, topic docs | Load [strategy.md](strategy.md). Edit the root spec yourself (dialogue via `superpowers:brainstorming` allowed) | `<root>` root docs only |
-| Feature, new or structural | Invoke `superpowers:brainstorming`, then `superpowers:writing-plans`. Topic = feature name. | `docs/superpowers/specs/`, `docs/superpowers/plans/` |
-| Feature, bounded (one file, no new requirement) | Invoke `superpowers:brainstorming` and ask for a short in-chat design, no design doc | code; root-doc drift goes through the Strategy row |
-| Bug | Invoke `superpowers:systematic-debugging`; fix in place | code; root-doc drift goes through the Strategy row |
+| Feature, new or structural | `superpowers:brainstorming`, then `superpowers:writing-plans`; topic = feature name. | `docs/superpowers/specs/`, `docs/superpowers/plans/` |
+| Feature, bounded (one file, no new requirement) | `superpowers:brainstorming`; short in-chat design, no doc | code; root-doc drift goes through the Strategy row |
+| Bug | `superpowers:systematic-debugging`; fix in place | code; root-doc drift goes through the Strategy row |
 | Typo, rename, new flag (no behaviour question) | Edit directly; run `vibe-spec validate` if a spec changed | code |
-| Implementing an approved plan | Follow the plan task by task. The design doc is frozen. | code and tests |
+| Implementing an approved plan | Follow the plan; the design doc is frozen. | code and tests |
 | Question or investigation (not design: "how should we build X" is a feature) | Answer from the spec and the code | nothing |
 | Feature wrap-up | Follow § Wrap-up | `<root>` root docs, `lessons.md` |
 | Fallback | Load [feature.md](feature.md) and run it | `<root>/features/<feature>/` |
+| No spec root (spec-less) | Create none; setup and quick work, strategy and feature need `vibe spec init` — offer it, then stop | code; receipt in `.vibe/run/flow/evidence/` |
 
 **Not for:** explaining code with no change planned, running tests, git housekeeping, formatting data.
 
 Fallback only when: superpowers is not installed, your human partner says *self*,
 `.vibe/spec.json` sets `"featureLayer": "vibe"`, or OpenSpec interchange is
-required. No other trigger exists.
+required.
 
 One named buildable unit → feature. Spans every feature → strategy. Two rows fit → the heavier one.
 
-A wrapped-up feature has no folder: route to its live surface, never restore the folder.
+A wrapped-up feature has no folder: route to its live surface, never restore it.
 
 **$ARGUMENTS:**
 
 | Argument | Action |
 |---|---|
-| `interview [<feature>]` | Fallback only: run [feature.md](feature.md) steps 1–2 yourself (the WHAT interview) |
+| `interview [<feature>]` | Fallback only: run [feature.md](feature.md) steps 1–2 yourself |
 | `research <feature>` | Fallback only: open `<root>/features/<feature>/research.md` |
 | `promote <feature>` | Run § Wrap-up step 1 |
 | `diff <feature>` · `lessons-for <tag>` · `validate` | Run `vibe-spec scan-merges <feature>` · `vibe-spec lessons-for <tag>` · `vibe-spec validate` |
 | `health` | Run the spec-health agent (`vibe-spec validate` + `vibe-spec check-drift`) |
 | `product` · `tech` · `design` · `plan` · `lessons` | Load that root doc and follow its links |
-| `setup` | Run the setup interview in [reference/setup.md](reference/setup.md) |
+| `setup` | Run [reference/setup.md](reference/setup.md) |
 | `strategy` · `feature [<feature>]` · _(none)_ | Route by the table above |
 
 ## Red Flags
@@ -125,13 +128,13 @@ only what the task needs.
 
 ## Wrap-up
 
-Create a todo for EACH step before starting; mark one done only after its check passes.
-1. Preview: `vibe-spec promote <feature> --dry-run`. Show the output to your human
-   partner and get their yes. Apply through spec-promoter (§ Roles and dispatch).
+Todo each step; mark done once its check passes.
+1. Preview: `vibe-spec promote <feature> --dry-run`. Show it and get a yes, then
+   apply through spec-promoter (§ Roles and dispatch).
 2. Lesson: append one tagged entry to `<root>/lessons.md` only when a durable rule
    surfaced (format: [strategy.md](strategy.md) § Lessons).
-3. Row: mark the feature DONE in the root Feature Sequence (the `plan.md` hub or the
-   sequence note it links), one line, linking the live surface.
+3. Row: mark the feature DONE in the root Feature Sequence (`plan.md` hub or the
+   note it links), one line, linking the live surface.
 4. Remove the feature layer: superpowers → `vibe-spec promote <feature> --done`;
    fallback → `git mv <root>/features/<feature> <root>/archive/<feature>`.
 5. Check: `vibe-spec validate` and `vibe-spec check-drift --pre-merge`. Fix and

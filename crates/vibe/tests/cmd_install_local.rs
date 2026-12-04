@@ -164,11 +164,59 @@ fn local_install_never_touches_docs_spec() {
     assert_ok(&out);
     let legacy_root = bare.join(".spec"); // literal
     assert!(!bare.join("docs").exists() && !legacy_root.exists());
-    assert!(
-        out.text().contains("run `vibe spec init`"),
-        "{}",
-        out.text()
+    let spec = read(&bare.join(".vibe/spec.json"));
+    assert!(spec.contains("\"specMode\": \"spec-less\""), "{spec}");
+    assert!(out.text().contains("spec-less"), "{}", out.text());
+    let agents = read(&bare.join("AGENTS.md"));
+    assert!(agents.contains("supported spec-less mode"), "{agents}");
+}
+
+#[test]
+fn local_install_preserves_existing_spec_config() {
+    let (home, kit, repo) = setup("local-spec-less-merge");
+    write(
+        &repo.join(".vibe/spec.json"),
+        "{\"featureLayer\": \"vibe\"}\n",
     );
+    assert_ok(&local(&home, &kit, &repo, &["--opencode"]));
+    let doc: serde_json::Value =
+        serde_json::from_str(&read(&repo.join(".vibe/spec.json"))).unwrap();
+    assert_eq!(doc["featureLayer"], "vibe", "{doc}");
+    assert_eq!(doc["specMode"], "spec-less", "{doc}");
+}
+
+#[test]
+fn uninstall_removes_only_the_spec_less_key() {
+    let (home, kit, repo) = setup("local-spec-less-uninstall");
+    write(
+        &repo.join(".vibe/spec.json"),
+        "{\"featureLayer\": \"vibe\"}\n",
+    );
+    assert_ok(&local(&home, &kit, &repo, &["--opencode"]));
+    assert_ok(&uninstall_local(&home, &repo, &[]));
+    let doc: serde_json::Value =
+        serde_json::from_str(&read(&repo.join(".vibe/spec.json"))).unwrap();
+    assert_eq!(doc["featureLayer"], "vibe", "{doc}");
+    assert!(doc.get("specMode").is_none(), "{doc}");
+    // A file install created goes with the install.
+    let bare = home.path("bare-uninstall");
+    fs::create_dir_all(bare.join(".git")).unwrap();
+    assert_ok(&local(&home, &kit, &bare, &["--opencode"]));
+    assert_ok(&uninstall_local(&home, &bare, &[]));
+    assert!(!bare.join(".vibe/spec.json").exists());
+}
+
+#[test]
+fn local_install_does_not_mark_a_repo_with_a_spec_root() {
+    let (home, kit, repo) = setup("local-spec-root");
+    fs::create_dir_all(repo.join("docs/spec")).unwrap();
+    assert_ok(&local(&home, &kit, &repo, &["--opencode"]));
+    assert!(!repo.join(".vibe/spec.json").exists());
+    let agents = read(&repo.join("AGENTS.md"));
+    assert!(!agents.contains("supported spec-less mode"), "{agents}");
+    let out = local(&home, &kit, &repo, &["--opencode"]);
+    assert_ok(&out);
+    assert!(!out.text().contains("spec-less"), "{}", out.text());
 }
 
 #[test]
