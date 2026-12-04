@@ -97,7 +97,7 @@ fn strings(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|s| (*s).to_string()).collect()
 }
 
-fn push_cli(
+pub(crate) fn push_cli(
     p: &mut Projection,
     host: Harness,
     args: Vec<String>,
@@ -115,14 +115,14 @@ fn push_cli(
     p.items.len() - 1
 }
 
-fn add_marketplace_args(h: Harness, dir: &str, flag: &str) -> Vec<String> {
+pub(crate) fn add_marketplace_args(h: Harness, dir: &str, flag: &str) -> Vec<String> {
     match h {
         Harness::Claude => strings(&["marketplace", "add", dir, "--scope", flag]),
         _ => strings(&["marketplace", "add", dir]),
     }
 }
 
-fn install_args(h: Harness, plugin: &str, flag: &str) -> Vec<String> {
+pub(crate) fn install_args(h: Harness, plugin: &str, flag: &str) -> Vec<String> {
     match h {
         Harness::Claude => strings(&["install", plugin, "-s", flag, "-y"]),
         Harness::Codex => strings(&["add", plugin]),
@@ -130,7 +130,7 @@ fn install_args(h: Harness, plugin: &str, flag: &str) -> Vec<String> {
     }
 }
 
-fn uninstall_args(h: Harness, plugin: &str, flag: &str) -> Vec<String> {
+pub(crate) fn uninstall_args(h: Harness, plugin: &str, flag: &str) -> Vec<String> {
     match h {
         Harness::Claude => strings(&["uninstall", plugin, "-s", flag]),
         Harness::Codex => strings(&["remove", plugin]),
@@ -440,6 +440,7 @@ pub fn plan_uninstall(ctx: &Ctx, h: Harness) -> Projection {
             }));
         }
     }
+    p.merge(super::marketplace::plan_uninstall(ctx, h));
     p
 }
 

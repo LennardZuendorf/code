@@ -45,6 +45,7 @@
         "hooks": { "type": "object", "description": "Harness id to the hook command vibe wrote." },
         "plugin_actions": { "type": "object", "description": "Plugin install vibe ran through a host's own plugin CLI, keyed by the host id (a project scope appends @<repository>). Present only when one is recorded. Each value holds the strings marketplace_dir, marketplace, plugin, version, vibe_bin and scope (user, or project:<repository>), plus the boolean installed (false while only the marketplace is registered)." },
         "plugins": { "type": "object", "description": "Harness id to the plugin path vibe wrote." },
+        "extra_plugins": { "type": "object", "description": "Harness id to the official marketplace's plugins vibe installed, as <id>@<marketplace>, sorted. Present only when one is recorded. Values are validated on read (a non-array is an error), not in the schema: this dialect does not type maps with dynamic keys.", "additionalProperties": true },
         "links": { "type": "array", "items": { "$ref": "#/$defs/owned-link" } },
         "created": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Paths vibe created, sorted." }
       }

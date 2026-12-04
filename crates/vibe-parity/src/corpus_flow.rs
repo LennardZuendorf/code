@@ -62,6 +62,8 @@ fn glob_query(pattern: &str) -> Option<&'static str> {
         ".planning/*" => Some(".planning/STATE.md"),
         ".spec/features/*" => Some(".spec/features/auth/tech.md"),
         "docs/spec/features/*" => Some("docs/spec/features/auth/tech.md"),
+        ".spec/decisions/*" => Some(".spec/decisions/d1-x.md"),
+        "docs/spec/decisions/*" => Some("docs/spec/decisions/d1-x.md"),
         "docs/superpowers/specs/*" => Some("docs/superpowers/specs/auth-design.md"),
         "src/*" => Some("src/a.rs"),
         "tests/*" => Some("tests/b.rs"),

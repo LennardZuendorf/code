@@ -62,7 +62,26 @@ The flow is a state machine. Most edges advance on their own; `⇒` marks a gate
 idle → feature.design → feature.plan ⇒ feature.impl → feature.verify ⇒ feature.compound → idle
 ```
 
-| Part | What it does | Status |
+### Tasks — `vibe task`
+
+One task gets one folder: a git worktree per repository, all on one branch, a task-level `AGENTS.md`, and a single flow cursor. Work that is interrupted resumes instead of restarting, and the main checkout is never half-finished.
+
+**The plugins the flow delegates to.** `vibe install` also adds `feature-dev` and `superpowers` from Anthropic's `claude-plugins-official` marketplace — both on Claude, `superpowers` on Codex, Droid and OMP — because the flow delegates to them by name, and a fresh container has neither. Pick your own set with `--plugin <id>` (repeatable) or `--no-plugins`, or pin it in `store.json` as `{"plugins": {"install": ["superpowers"]}}`: the CLI wins over the store, which wins over the per-host default. `vibe doctor` names each expected plugin as installed or missing, and `vibe uninstall` removes only what it installed, never the marketplace itself. The host-by-host table, and why OpenCode and Hermes legitimately get none, are in [`docs/spec/tech/`](docs/spec/tech/).
+
+```bash
+vibe task start login-fix --repo api --repo web --brief "Fix the login redirect"
+vibe task list
+vibe task status login-fix
+vibe task archive login-fix   # keep the spec files, remove the workspace
+```
+
+Workspaces live under `~/vibe-tasks`. `vibe task remove` refuses a workspace that is mid-flow and names every unsaved file before it deletes anything.
+
+## Works with your agents
+
+`vibe install` wires the hosts it finds and skips the rest with a note.
+
+| Host | Wired by | Start the flow |
 |---|---|---|
 | spec | Project memory in `docs/spec/`: hubs, lessons, strict validation, MCP server | shipped |
 | flow | Phases, gates, per-turn orders and write policy enforced by hooks | shipped |

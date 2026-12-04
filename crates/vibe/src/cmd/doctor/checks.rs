@@ -13,10 +13,13 @@ use vibe_core::json::{self, Value};
 use vibe_core::markers::{self, Style};
 
 use super::find_on_path;
+use crate::adapters::marketplace::{self, SetChoice};
 use crate::adapters::{hermes, opencode};
 use crate::cmd::common;
 use crate::paths::{Harness, Paths};
+use crate::plan::Note;
 use crate::state::{PluginAction, State, plugin_key};
+use crate::store::Store;
 
 /// How bad a finding is. Only a failure makes `vibe doctor` exit non-zero.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +68,8 @@ pub struct Inputs<'a> {
     pub named: &'a [Harness],
     /// The `PATH` host CLIs are looked up in.
     pub path_var: Option<&'a str>,
+    /// The loaded store: `plugins.install` decides which marketplace plugins to expect.
+    pub store: &'a Store,
 }
 
 struct Out {
@@ -879,6 +884,79 @@ fn declaration_checks(repo: &Path, o: &mut Out) {
     }
 }
 
+// --- marketplace plugins vibe did not write -----------------------------------------------
+
+/// True when `o` already holds a finding called `name` for `h`.
+fn reported(o: &Out, name: &str, h: Harness) -> bool {
+    o.list.iter().any(|f| f.name == name && f.host == Some(h))
+}
+
+/// The official marketplace's plugins, per host: installed or missing, from the host's own
+/// `plugin list`. A host that cannot take them gets one note with the reason, so the omission
+/// is never silent.
+fn extras_checks(c: &Inputs, h: Harness, o: &mut Out) {
+    if !marketplace::supports(h) {
+        if let Some(Note::Skipped(why)) = marketplace::skip_note(h) {
+            o.note("plugin-unsupported", h, why);
+        }
+        return;
+    }
+    let want = marketplace::resolve(
+        &SetChoice::Default,
+        c.store.config.plugin_install.as_deref(),
+        h,
+    );
+    if want.is_empty() {
+        return;
+    }
+    if find_on_path(program(h), c.path_var).is_none() {
+        if !reported(o, "host-cli-missing", h) {
+            o.warn(
+                "host-cli-missing",
+                h,
+                format!(
+                    "`{}` is not on PATH: the marketplace plugins cannot be checked",
+                    program(h)
+                ),
+            );
+        }
+        return;
+    }
+    let mut cmd = Command::new(program(h));
+    cmd.args(["plugin", "list"]);
+    env_for(c.paths, h, &mut cmd);
+    match run(&mut cmd, limit(LIST_TIMEOUT)) {
+        Ok(ran) if ran.ok => {
+            for id in want {
+                let plugin = format!("{id}@{}", marketplace::MARKETPLACE);
+                if ran.text.contains(&plugin) {
+                    o.note("plugin-installed", h, format!("{plugin} is installed"));
+                } else {
+                    o.warn(
+                        "plugin-missing",
+                        h,
+                        format!(
+                            "`{} plugin list` does not show {plugin} \u{2014} run `vibe install --{}`",
+                            program(h),
+                            h.id()
+                        ),
+                    );
+                }
+            }
+        }
+        Ok(ran) => o.warn(
+            "plugin-list-failed",
+            h,
+            format!("`{} plugin list` {}", program(h), failed_line(&ran)),
+        ),
+        Err(e) => o.warn(
+            "plugin-list-failed",
+            h,
+            format!("`{} plugin list`: {e}", program(h)),
+        ),
+    }
+}
+
 // --- one host ---------------------------------------------------------------------------
 
 fn host_checks(c: &Inputs, h: Harness, o: &mut Out) {
@@ -1035,6 +1113,7 @@ pub fn check(c: &Inputs, hosts: &[Harness]) -> Vec<Finding> {
     };
     for h in hosts {
         host_checks(c, *h, &mut o);
+        extras_checks(c, *h, &mut o);
     }
     let bins = std::mem::take(&mut o.bins);
     for (h, bin) in &bins {

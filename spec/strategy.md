@@ -1,48 +1,69 @@
-# Strategy layer — global / long-living specs
+# Strategy layer — the project's context
 
-Root-layer files in the spec root (`<root>`; `vibe-spec root` prints it) are **persistent in role, current in content**. They describe the whole product and architecture. They never hold one feature's implementation detail. The files persist. Keep their content current: reduce delivered work in `plan.md` to a one-line note, and keep no long-horizon backlog (an external tracker holds it). Feature-level detail lives in the feature layer: by default `docs/superpowers/specs/` and `docs/superpowers/plans/`; on a fallback trigger, `<root>/features/<feature>/` ([feature.md](feature.md)).
+The spec root (`<root>`; `vibe-spec root` prints it) is **context**, not a backlog. It records what an agent needs to change the code in line with the project's goals: the architectural shape, requirements, concepts and principles, and the long-horizon lifecycle milestones that keep work from heading the wrong way. This is context-driven engineering. Features are delivered plan-driven against this context; a feature reads the spec and is checked against it, and **never changes it** (D56). Feature-level detail lives in the feature layer: by default `docs/superpowers/specs/` and `docs/superpowers/plans/`; on a fallback trigger, `<root>/features/<feature>/` ([feature.md](feature.md)).
 
 Config: spec reference/setup.md § Config.
 
 Wrap-up: spec SKILL.md § Wrap-up.
 
+## Rules and description
+
+| Kind | Holds | Written by |
+|---|---|---|
+| **Rules** | Principles, requirements, decisions, milestones | Strategy only (and setup) |
+| **Description of the code** | Architecture shape, contracts, components | Strategy; compound writes only the shape changes the approved design declared |
+
+Rules constrain the next change. A feature that conflicts with a rule conforms, or raises a spec tension (below). Description follows the code: when the merged code changes the shape, the description changes with it. CODE IS TRUTH.
+
 ## What lives at root
 
 | File | Purpose | Lifetime |
 |---|---|---|
-| `product.md` | Mini PRD — story, requirements, principles, features index | Persistent |
-| `tech.md` | Architecture summary — stack, principles, contracts, features index | Persistent |
+| `product.md` | Story, requirements, principles, milestones | Persistent |
+| `tech.md` | Architecture shape, stack, principles, contracts | Persistent |
 | `design.md` | Cross-cutting design language, UX principles, interaction conventions | Persistent |
-| `plan.md` | Feature sequence (binary gates), feature map, current focus | Persistent file, current content |
+| `plan.md` | Lifecycle milestones with completion evidence, current focus | Persistent file, current content |
 | `lessons.md` | Mistakes and rules — read at session start | Persistent, append-only |
 | `product-{topic}.md` | Topic doc: cross-cutting product (design system, conventions) | Persistent |
 | `tech-{topic}.md` | Topic doc: cross-cutting tech (infra, observability, deployment) | Persistent |
 | `plan-{topic}.md` | Topic doc: cross-cutting sub-plan when main `plan.md` grows large | Persistent |
 
-**Root `product.md` / `tech.md`:** stay high-level. Boundary: [SKILL.md](SKILL.md) § Layers (Rule 2).
+**Root `product.md` / `tech.md`:** stay high-level. Boundary: [SKILL.md](SKILL.md) § Layers (Rule 2). The root holds milestones, never a per-feature status table or an item backlog; feature status comes from the feature layer (`vibe-spec feature status`), and an external tracker holds the backlog.
+
+## When to edit
+
+| Artifact | Edit in | Trigger |
+|---|---|---|
+| Rules | Strategy session | The human changes direction; a spec tension waits; a milestone closes; a periodic review distils lessons into principles or decisions |
+| Description of the code | Strategy session, or compound for declared shape changes | Merged code changed the shape; `vibe-spec check-drift` reports drift |
+| Feature design and plan | Feature design and plan | A new feature; verify routes a gap back to plan. Frozen during implementation |
+| `lessons.md` | Wrap-up, quick verify, strategy | A durable mistake surfaced |
+
+A strategy session starts from the current direction: read the four hubs, the decisions index, open tension notes and the lessons added since the last review. The human approves the direction before rules change.
+
+## Spec tension
+
+A feature never edits a rule. When its design conflicts with one, write `<root>/questions/tension-<slug>.md` (`type: question`; `check-drift` tracks it, no hub link needed): the rule, the conflict, the options. The note is **branch-local**. Before a pull request, strategy resolves it, or its text moves into the PR description or an issue; then delete the note. `vibe-spec check-drift --pre-merge` fails while a tension note remains.
+
+## No spec root
+
+A repo without a spec root runs in spec-less mode: setup and quick only, with quick lessons kept in the receipt. Strategy and feature need `vibe spec init` first. Never create a root unasked.
 
 ## Writing order
 
 ```
-Step 1: product.md     — story / requirements / principles. Stay high-level.
-        tech.md        — architecture / stack / basic implementation. Stay high-level.
+Step 1: product.md     — story / requirements / principles / milestones. Stay high-level.
+        tech.md        — architecture shape / stack / contracts. Stay high-level.
         design.md      — shared UX/design language. Stay high-level.
 
-Step 2: For each feature (a closed, deliverable, testable box), in the feature layer —
-        superpowers specs and plans by default; fallback folders per feature.md:
-        features/<feature>/product.md   (include Scope: Owns / Does not own)
-        features/<feature>/tech.md
-        features/<feature>/plan.md      (stable `<feature>/n` units; same-feature deps only)
-        features/<feature>/design.md    (optional)
-
-Step 3: Topic docs, cross-cutting only — when a concern truly spans every feature:
+Step 2: Topic docs, cross-cutting only — when a concern truly spans every feature:
         product-{topic}.md
         tech-{topic}.md
 
-Step 4: plan.md        — feature table, Feature Sequence (binary gates), current focus
+Step 3: plan.md        — milestones with completion evidence, current focus
 ```
 
-**Order matters.** Root entrypoints constrain everything. Feature work follows. Write topic docs last, and only for a **real** cross-cutting concern, never an anticipated one. Write windows (which state may write which file) are in the rendered `vibe:rules` block of `AGENTS.md`.
+**Order matters.** Root entrypoints constrain everything. Feature work happens in the feature layer, outside this writing order: superpowers specs and plans by default; fallback folders per feature.md. Write topic docs last, and only for a **real** cross-cutting concern, never an anticipated one. Write windows (which state may write which file) are in the rendered `vibe:rules` block of `AGENTS.md`.
 
 Shape the product direction with `superpowers:brainstorming` before writing root specs when it is installed and `suggest` is not false. Give it the root `product.md` and `tech.md` templates as the format constraint, and get your human partner's yes first.
 
@@ -84,7 +105,7 @@ Full guides: [reference/product.md](reference/product.md), [reference/tech.md](r
 
 ## Plans and sub-plans
 
-**Two-tier planning:** root `plan.md` = feature boundaries, Feature Sequence with **binary whole-feature gates** (upstream DONE before downstream starts), current focus. `features/<feature>/plan.md` = unit tables (`<feature>/n`), **same-feature** dependencies, verification. Never duplicate unit tables in the root plan; cross-feature order lives only in the root Feature Sequence.
+**Two-tier planning:** root `plan.md` = lifecycle milestones, their completion evidence and gates, current focus. The feature layer's plan = tasks or unit tables (`<feature>/n`), **same-feature** dependencies, verification. Never copy feature tasks or feature status into the root plan.
 
 Unit IDs are `<feature>/n` — assigned once, never renumbered on reorder (add a new `<feature>/n` for new work). Cite in commits and tests during `impl`.
 
@@ -116,15 +137,13 @@ Guide: [reference/plan.md](reference/plan.md).
 
 ## Promotion from feature layer (wrap-up)
 
-At wrap-up, cross-cutting decisions from `features/<feature>/tech.md` merge into root `tech.md` (or a topic doc `tech-{topic}.md`). Feature-specific detail does **not** merge. Never read `archive/` for active work (CODE IS TRUTH).
+At wrap-up, promote only **declared shape changes**: the architecture, contract or component changes the approved design named. They update the description of the code in root `tech.md` (or a topic doc `tech-{topic}.md`). Rules never promote from a feature; a rule change is a strategy session. Feature-specific detail does **not** merge. Never read `archive/` for active work (CODE IS TRUTH).
 
 Wrap-up: spec SKILL.md § Wrap-up.
 
 **How to mark promotable blocks** in feature `tech.md`: wrap sections in `<!-- merge -->` … `<!-- /merge -->` on their own lines; `vibe-spec promote <feature>` appends them to root `tech.md`.
 
-**What typically promotes:** invariants that every feature must respect (single routing contract, global state file format, "all hooks call keystone script"). **What stays in the archive:** file-specific exit codes, one hook's matcher list, feature-only file paths.
-
-If content in a feature folder applies to **every** future feature, stop. Extract it to a topic doc or root (see the [feature.md](feature.md) ↔ [strategy.md](strategy.md) handoff).
+**What promotes:** a new component, contract or file layout the merged code now has. **What does not:** a new principle, requirement or decision (raise a spec tension instead), file-specific exit codes, one hook's matcher list, feature-only file paths.
 
 ## Deep dives and validation
 

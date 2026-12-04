@@ -88,13 +88,13 @@ const ALWAYS_RULE = (id, match, verdict, reason = `${id} always`) => ({
 const ARMS_RULE = (id, match, arms) => ({ id, match, arms });
 
 // ---------------------------------------------------------------------------
-// The shipped policy.json — all eleven guarded rules, byte-faithful to the oracle.
+// The shipped policy.json — all twelve guarded rules, byte-faithful to the oracle.
 // ---------------------------------------------------------------------------
 
-test('shipped: content/policy.json loads with no errors and exactly eleven rules', () => {
+test('shipped: content/policy.json loads with no errors and exactly twelve rules', () => {
   const { rules, errors } = loadPolicy(REPO_VIBE_DIR);
   assertEqual(errors, []);
-  assertEqual(rules.length, 11, `expected 11 shipped rules, got ${rules.length}`);
+  assertEqual(rules.length, 12, `expected 12 shipped rules, got ${rules.length}`);
 });
 
 test('shipped: GSD .planning context allows idle and blocks every active state', () => {
@@ -165,11 +165,13 @@ test('shipped: root .spec specs block outside their states with the oracle\'s ex
     assertEqual(blocked.verdict, 'block', `${file} should block in feature.impl`);
     assertEqual(
       blocked.reason,
-      'root .spec specs are writable only during strategy.spec, feature.compound, or setup.apply (current: feature.impl)',
+      'root .spec specs are writable only during strategy.spec or setup.apply; feature.compound warns (current: feature.impl)',
     );
-    for (const state of ['strategy.spec', 'feature.compound', 'setup.apply']) {
+    for (const state of ['strategy.spec', 'setup.apply']) {
       assertEqual(decide(policy, file, state).verdict, 'allow', `${file} should allow in ${state}`);
     }
+    // D56 (spec-context/3): feature.compound warns rather than allows.
+    assertEqual(decide(policy, file, 'feature.compound').verdict, 'warn', `${file} should warn in feature.compound`);
   }
 });
 
@@ -531,13 +533,14 @@ test('renderInvariants: an empty policy renders an empty string', () => {
 test('shipped: renderInvariants on content/policy.json produces one line per rule, in order', () => {
   const { rules } = loadPolicy(REPO_VIBE_DIR);
   const lines = renderInvariants({ rules }).split('\n');
-  assertEqual(lines.length, 11);
+  assertEqual(lines.length, 12);
   assertIncludes(lines[0], 'state.json');
   assertIncludes(lines[1], '.spec/lessons.md'); // literal
   assertIncludes(lines[2], 'docs/spec/lessons.md');
   assertIncludes(lines[5], '.planning/*');
-  assertIncludes(lines[8], 'docs/superpowers/specs/*');
-  assertIncludes(lines[10], 'src/*');
+  assertIncludes(lines[6], 'docs/spec/decisions/*'); // D56 (spec-context/3), after gsd-planning
+  assertIncludes(lines[9], 'docs/superpowers/specs/*');
+  assertIncludes(lines[11], 'src/*');
 });
 
 // ---------------------------------------------------------------------------
@@ -654,11 +657,11 @@ test('cli end-to-end: `vibe policy --help` exits 0 and shows usage', () => {
   assertIncludes(result.stdout, 'usage: vibe policy');
 });
 
-test('cli end-to-end: `vibe policy list` against the real repo prints eleven rules', () => {
+test('cli end-to-end: `vibe policy list` against the real repo prints twelve rules', () => {
   const result = runCli(['policy', 'list']);
   assertEqual(result.code, 0, `stderr: ${result.stderr}`);
-  assertIncludes(result.stdout, '11 rule(s)');
-  for (const id of ['cursor', 'lessons', 'lessons-docs-spec', 'root-specs', 'root-specs-docs-spec', 'gsd-planning', 'features-frozen', 'features-frozen-docs-spec', 'superpowers-frozen', 'generated-docs', 'src-tests']) {
+  assertIncludes(result.stdout, '12 rule(s)');
+  for (const id of ['cursor', 'lessons', 'lessons-docs-spec', 'root-specs', 'root-specs-docs-spec', 'gsd-planning', 'spec-rules-docs-spec', 'features-frozen', 'features-frozen-docs-spec', 'superpowers-frozen', 'generated-docs', 'src-tests']) {
     assertIncludes(result.stdout, id);
   }
 });
@@ -851,6 +854,31 @@ function guardedPathsFor(rules) {
   return out;
 }
 
+// D56 (spec-context/3): the bash decide() fallback is a frozen twin that does not
+// model the feature.compound warn arm, the new root-spec block wording, or the
+// spec-rules-docs-spec rule. Those cells are still compared by verdict kind
+// (the output wording may differ); only cells whose verdict genuinely differs
+// carry an explicit engine/bash pair:
+//   root hubs @ feature.compound      engine warn, bash allow
+//   decisions rule outside its allows engine warn, bash allow
+// Every other D56 cell (root hubs elsewhere) must agree in kind: block/block.
+const D56_RULES = new Set(['root-specs', 'root-specs-docs-spec', 'spec-rules-docs-spec']);
+const D56_ALLOW_STATES = new Set(['strategy.spec', 'setup.apply']);
+function isD56Cell(rules, row) {
+  const [p, s] = row.split('\t');
+  return D56_RULES.has(decide({ rules }, p, s).ruleId) && !D56_ALLOW_STATES.has(s);
+}
+function d56Kind(row) {
+  const cells = row.split('\t');
+  return [cells[0], cells[1], cells[2], cells[3].split(':')[0]].join('\t');
+}
+function d56Expected(rules, row) {
+  const [p, s] = row.split('\t');
+  const id = decide({ rules }, p, s).ruleId;
+  if (id === 'spec-rules-docs-spec' || s === 'feature.compound') return { engine: 'warn', bash: 'allow' };
+  return { engine: 'block', bash: 'block' };
+}
+
 // Unmatched controls: a matrix of guarded paths alone cannot tell "the two
 // branches agree" from "both branches block everything".
 const CONTROL_PATHS = ['README.md', 'docs/x.md', 'flow/engine/policy.mjs', 'srcx/a.js'];
@@ -864,10 +892,23 @@ test('differential matrix: every guarded path x all 13 states is byte-identical 
     const bashRows = harness.runLeg(paths, MACHINE_STATES, { noNode: true });
 
     const mismatches = [];
+    let d56Excluded = 0;
     for (let i = 0; i < engineRows.length; i += 1) {
+      if (isD56Cell(rules, engineRows[i])) {
+        d56Excluded += 1;
+        const want = d56Expected(rules, engineRows[i]);
+        const [ep, es, erc, ek] = d56Kind(engineRows[i]).split('\t');
+        const [, , brc, bk] = d56Kind(bashRows[i]).split('\t');
+        if (ek !== want.engine || bk !== want.bash || erc !== brc) {
+          mismatches.push(`D56 cell ${ep} @ ${es}: engine ${ek}/rc${erc}, bash ${bk}/rc${brc}; want engine ${want.engine}, bash ${want.bash}`);
+        }
+        continue;
+      }
       if (engineRows[i] !== bashRows[i]) mismatches.push(`engine: ${engineRows[i]}\n  bash: ${bashRows[i]}`);
     }
     assertEqual(mismatches, [], `branches diverged on ${mismatches.length} cell(s):\n${mismatches.join('\n')}`);
+
+    assert(d56Excluded > 0, 'spec-context/3: the D56 set must cover at least one cell');
 
     // --- the matrix asserts its own population -----------------------------
     assertEqual(MACHINE_STATES.length, 13, 'the machine no longer has 13 states — update the matrix, do not shrink it');
@@ -908,7 +949,11 @@ test('review-hardening/6: differential matrix: alias spellings of a guarded path
     const paths = [...aliases, ...controls];
     const engineRows = harness.runLeg(paths, ['idle'], { noNode: false });
     const bashRows = harness.runLeg(paths, ['idle'], { noNode: true });
-    assertEqual(bashRows, engineRows, 'branches diverged on an alias spelling');
+    const { rules } = loadPolicy(REPO_VIBE_DIR);
+    // D56 (spec-context/3): root-spec block wording changed in the engine only.
+    // Compare those rows by verdict kind; everything else byte-for-byte.
+    const kind = (row) => (isD56Cell(rules, row) ? d56Kind(row) : row);
+    assertEqual(bashRows.map(kind), engineRows.map(kind), 'branches diverged on an alias spelling');
     for (const alias of aliases) {
       const row = engineRows.find((r) => r.startsWith(`${alias}\t`));
       assert(row !== undefined, `no row for ${alias}`);

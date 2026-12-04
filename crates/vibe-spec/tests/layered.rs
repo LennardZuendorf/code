@@ -854,3 +854,59 @@ fn a_link_that_leaves_the_project_is_broken() {
         findings(&p)
     );
 }
+
+#[test]
+fn spec_context_8_tension_note_is_exempt_from_sf34_under_strict() {
+    let p = layered_tree("ly-ctx8-tension");
+    write(
+        &p,
+        "docs/spec/questions/tension-x.md",
+        "---\ntype: question\nupdated: 2026-01-15\n---\n\nA feature hit a tension.\n",
+    );
+    let out = spec(&p, &["validate", "--strict"], &[]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(!out.text().contains("SF34"), "{}{}", out.text(), out.stderr);
+    assert_eq!(of(&p, &["SF34"]), Vec::<String>::new());
+}
+
+#[test]
+fn spec_context_8_unlinked_non_tension_note_still_fails_sf34() {
+    let p = layered_tree("ly-ctx8-other");
+    write(
+        &p,
+        "docs/spec/questions/other.md",
+        "---\ntype: question\nupdated: 2026-01-15\n---\n\nx\n",
+    );
+    assert_eq!(
+        of(&p, &["SF34"]),
+        [
+            "SF34 questions/other.md: not reachable from a hub (link it from a hub or its folder README.md)"
+        ]
+    );
+    let out = spec(&p, &["validate", "--strict"], &[]);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert!(
+        out.text()
+            .contains("questions/other.md: not reachable from a hub"),
+        "{}{}",
+        out.text(),
+        out.stderr
+    );
+}
+
+#[test]
+fn spec_context_8_tension_note_under_a_part_is_not_exempt() {
+    let p = layered_tree("ly-ctx8-part");
+    write(
+        &p,
+        "docs/spec/parts/cli/questions/tension-x.md",
+        "---\ntype: question\nupdated: 2026-01-15\n---\n\nx\n",
+    );
+    assert!(
+        of(&p, &["SF34"])
+            .iter()
+            .any(|line| line.contains("parts/cli/questions/tension-x.md: not reachable")),
+        "{:?}",
+        of(&p, &["SF34"])
+    );
+}

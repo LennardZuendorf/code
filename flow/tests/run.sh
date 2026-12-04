@@ -224,7 +224,7 @@ assert_eq "vibe-flow/core" "every linked skill has a SKILL.md" "$missing_skill" 
 # gates keys parse as <state>><state> with both states known and the target
 # present in the source state's `next` array.
 gate_count="$(jq -r '(.gates // {}) | keys | length' "$MACHINE")"
-assert_eq "flow-mvp/3" "gates field carries the two gated edges" "$gate_count" "2"
+assert_eq "flow-mvp/3" "gates field carries the three gated edges" "$gate_count" "3"
 bad_gates="$(jq -r '
   .states as $s
   | (.gates // {}) | keys[]
@@ -439,7 +439,7 @@ assert_not_contains "spec-v04/F25" "skill prose contains no feature.md steps" "$
 assert_not_contains "spec-v04/F25" "skill prose contains no unit ID rules" "$skill_body" "unit IDs"
 assert_not_contains "spec-v04/F25" "skill prose contains no legacy feature path" "$skill_body" "docs/spec/features/"
 assert_contains "spec-v04/F25" "feature.design machine write is superpowers-only" "$(jq -r '.states["feature.design"].writes[]' "$MACHINE")" "docs/superpowers/specs/*-<feature>-design.md"
-assert_eq "spec-v04/F25" "feature.design has one write surface" "$(jq -c '.states["feature.design"].writes' "$MACHINE")" '["docs/superpowers/specs/*-<feature>-design.md"]'
+assert_eq "spec-v04/F25" "feature.design writes its design doc and tension notes" "$(jq -c '.states["feature.design"].writes' "$MACHINE")" '["docs/superpowers/specs/*-<feature>-design.md","docs/spec/questions/tension-*.md"]'
 assert_eq "spec-v04/F25" "feature.plan has one write surface" "$(jq -c '.states["feature.plan"].writes' "$MACHINE")" '["docs/superpowers/plans/*-<feature>.md"]'
 assert_eq "skills-v2" "feature.plan reads only its design doc" "$(jq -c '.states["feature.plan"].reads' "$MACHINE")" '["docs/superpowers/specs/*-<feature>-design.md"]'
 assert_eq "skills-v2" "feature.verify writes its runtime receipt and review notes" "$(jq -c '.states["feature.verify"].writes' "$MACHINE")" '[".vibe/run/flow/evidence/feature-<feature>.md","evidence: review notes"]'
@@ -490,6 +490,7 @@ rm -f "$STATE"
 doc="$(bash "$SCRIPTS/doctrine.sh")"
 assert_contains "flow-legibility/4" "doctrine names the plan gate" "$doc" "feature.plan>feature.impl"
 assert_contains "flow-legibility/4" "doctrine names the ship gate" "$doc" "feature.verify>feature.compound"
+assert_contains "spec-context/2" "doctrine names the strategy direction gate" "$doc" "strategy.brainstorm>strategy.spec"
 assert_contains "flow-legibility/4" "doctrine names session-start lessons" "$doc" "lessons.md"
 assert_contains "flow-legibility/4" "doctrine names the runtime cursor" "$doc" ".vibe/run/flow/state.json"
 assert_contains "flow-legibility/4" "doctrine names the canonical writer" "$doc" "vibe-flow state set"
@@ -851,9 +852,9 @@ if [[ -f "$FLOWCMD" ]]; then
 else
   fail "flow-mvp/3" "/flow command file present at .claude/commands/flow.md"
 fi
-# The machine still declares exactly the two gated edges the binary enforces.
+# The machine still declares exactly the three gated edges the binary enforces.
 gate_edge_count="$(jq -r '(.gates // {}) | keys | length' "$MACHINE")"
-assert_eq "flow-mvp/3" "machine declares exactly the two gated edges the writer enforces" "$gate_edge_count" "2"
+assert_eq "flow-mvp/3" "machine declares exactly the three gated edges the writer enforces" "$gate_edge_count" "3"
 # SKILL.md precedence documents the same confirm token (fix 5c).
 assert_contains "flow-mvp/3" "SKILL.md precedence documents the /flow confirm token" "$(cat "$FLOW/SKILL.md")" "confirm"
 

@@ -1,6 +1,6 @@
 {
   "v": 1,
-  "$comment": "GSD compatibility aliases (additive). vibe's state machine and two human gates stay authoritative; .planning/ is read-only context. Unknown GSD flags are accepted-and-ignored with a one-line note, never reinterpreted.",
+  "$comment": "GSD compatibility aliases (additive). vibe's state machine and human gates stay authoritative; .planning/ is read-only context. Unknown GSD flags are accepted-and-ignored with a one-line note, never reinterpreted.",
   "aliases": [
     { "alias": "gsd-new-project", "action": "transition", "target": "setup.detect", "feature_arg": null, "gate": null },
     { "alias": "gsd-onboard", "action": "transition", "target": "setup.detect", "feature_arg": null, "gate": null },

@@ -1,4 +1,4 @@
 orders:
-skill=vibe · delegate superpowers:brainstorming (opus, topic=widget) · read lessons.md + root product/tech · write docs/superpowers/specs/*-widget-design.md only · accept: that design doc exists · done → vibe-flow state set feature.plan
+skill=vibe · delegate superpowers:brainstorming (opus, topic=widget) · read lessons + hubs · write docs/superpowers/specs/*-widget-design.md + ## Context (Serves, Constrained-by) · rule conflict → conform or questions/tension-<slug>.md · accept: design exists · done → vibe-flow state set feature.plan
 model: opus
-write surface: docs/superpowers/specs/*-widget-design.md
+write surface: docs/superpowers/specs/*-widget-design.md, docs/spec/questions/tension-*.md

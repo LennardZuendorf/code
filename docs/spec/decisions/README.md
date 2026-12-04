@@ -1,6 +1,6 @@
 ---
 type: hub
-updated: 2026-11-29
+updated: 2026-12-04
 ---
 
 # Decisions
@@ -52,3 +52,4 @@ Index of the architecture decisions; each decision is its own note in this folde
 - [D53 — One orchestrator session, guided not replaced](d53-one-orchestrator-session-guided.md)
 - [D54 — Task workspaces: the shipped `vibe task` (v0.5)](d54-task-workspaces-and-the-full-vibe-cli.md)
 - [D55 — Two spec tools with an `op` discriminator, closed by `close`](d55-two-spec-tools-with-ops.md)
+- [D56 — The spec is context; features conform to it](d56-the-spec-is-context.md)

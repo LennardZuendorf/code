@@ -26,7 +26,9 @@ If any condition fails, stay in this flow.
 
 ### 1. Locate & name
 
-Confirm the feature name with your human partner. Read the spec root's `product.md`, `tech.md`, and `lessons.md` before writing anything. The root Feature Sequence row exists with status `IN PROGRESS` before design; add it in strategy. If it is missing, stop and route to strategy. Create `<root>/features/<feature>/` when the name is settled.
+Confirm the feature name with your human partner. Read the spec root's `product.md`, `tech.md`, and `lessons.md` before writing anything. The root Feature Sequence row exists with status `IN PROGRESS` before design; add it in strategy (`check-drift` requires it for a live fallback folder until D56's carried clause retires). If it is missing, stop and route to strategy.
+
+The feature conforms to the spec and never edits its rules (D56). Start `product.md` with a `## Context` section: `Serves:` (milestone or requirement) and `Constrained-by:` (decisions or principles), or `none`. A conflict with a rule becomes `<root>/questions/tension-<slug>.md` (`type: question`) for strategy; it is branch-local and leaves before the pull request. Create `<root>/features/<feature>/` when the name is settled.
 
 ### 2. Interview for WHAT
 

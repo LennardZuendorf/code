@@ -12,6 +12,17 @@ fn assert_ok(out: &Out) {
     assert_eq!(out.code, 0, "{}\n{}", out.text(), out.stderr);
 }
 
+/// A store home with the official marketplace's plugins switched off: these fixtures pin the
+/// reversal of vibe's own plugin. `uninstall_removes_the_marketplace_plugins` covers the rest.
+fn store_home(name: &str) -> Home {
+    let home = Home::with_store(name);
+    home.write_json(
+        ".config/vibe/store.json",
+        r#"{"v":1,"harnesses":{"codex":{"enabled":true}},"skills":{"sources":[]},"plugins":{"install":[]}}"#,
+    );
+    home
+}
+
 fn is_link(home: &Home, rel: &str) -> bool {
     fs::symlink_metadata(home.path(rel)).is_ok_and(|m| m.file_type().is_symlink())
 }
@@ -49,7 +60,7 @@ fn uninstall_restores_pre_install_bytes() {
 
 #[test]
 fn uninstall_removes_created_directories_and_links() {
-    let home = Home::with_store("uninstall-fresh");
+    let home = store_home("uninstall-fresh");
     common::fake_claude(&home);
     let kit = toolkit(&home);
     let before = snapshot(&home);
@@ -82,7 +93,7 @@ fn uninstall_removes_created_directories_and_links() {
 
 #[test]
 fn uninstall_keeps_edited_claude_mcp() {
-    let home = Home::with_store("uninstall-edited");
+    let home = store_home("uninstall-edited");
     common::fake_claude(&home);
     let kit = toolkit(&home);
     assert_ok(&install(&home, &kit, &[]));
@@ -111,7 +122,7 @@ fn uninstall_keeps_edited_claude_mcp() {
 
 #[test]
 fn uninstall_keeps_replaced_links() {
-    let home = Home::with_store("uninstall-links");
+    let home = store_home("uninstall-links");
     common::fake_claude(&home);
     let kit = toolkit(&home);
     assert_ok(&install(&home, &kit, &[]));
@@ -135,7 +146,7 @@ fn uninstall_keeps_replaced_links() {
 
 #[test]
 fn uninstall_without_state_is_noop() {
-    let home = Home::with_store("uninstall-nostate");
+    let home = store_home("uninstall-nostate");
     common::fake_claude(&home);
     let before = snapshot(&home);
     let out = home.vibe(&["uninstall"], &[]);
@@ -146,7 +157,7 @@ fn uninstall_without_state_is_noop() {
 
 #[test]
 fn uninstall_dry_run_changes_nothing() {
-    let home = Home::with_store("uninstall-dry");
+    let home = store_home("uninstall-dry");
     common::fake_claude(&home);
     let kit = toolkit(&home);
     assert_ok(&install(&home, &kit, &[]));
@@ -168,7 +179,7 @@ fn uninstall_dry_run_changes_nothing() {
 
 #[test]
 fn uninstall_refused_target_keeps_state_and_rerun_finishes() {
-    let home = Home::with_store("uninstall-refused");
+    let home = store_home("uninstall-refused");
     common::fake_all(&home);
     let kit = toolkit(&home);
     assert_ok(&install(
@@ -201,7 +212,7 @@ fn uninstall_refused_target_keeps_state_and_rerun_finishes() {
 
 #[test]
 fn uninstall_keeps_preexisting_empty_config_dir() {
-    let home = Home::with_store("uninstall-empty-dir");
+    let home = store_home("uninstall-empty-dir");
     common::fake_claude(&home);
     fs::create_dir_all(home.path(".factory")).unwrap();
     let kit = toolkit(&home);
@@ -217,7 +228,7 @@ fn uninstall_keeps_preexisting_empty_config_dir() {
 #[test]
 fn uninstall_refuses_plugin_parent_escape() {
     use std::os::unix::fs::symlink;
-    let home = Home::with_store("uninstall-plugin-escape");
+    let home = store_home("uninstall-plugin-escape");
     let kit = toolkit(&home);
     assert_ok(&install(&home, &kit, &["--harness", "opencode"]));
     fs::rename(home.path(".config/opencode/plugins"), home.path("outside")).unwrap();
@@ -231,7 +242,7 @@ fn uninstall_refuses_plugin_parent_escape() {
 
 #[test]
 fn uninstall_removes_recorded_plugins_through_the_host_clis() {
-    let home = Home::with_store("uninstall-plugins");
+    let home = store_home("uninstall-plugins");
     common::fake_all(&home);
     let kit = toolkit(&home);
     assert_ok(&install(&home, &kit, &["--codex", "--droid"]));
@@ -260,7 +271,7 @@ fn repo(home: &Home) -> std::path::PathBuf {
 
 #[test]
 fn uninstall_drops_the_record_and_says_so_when_a_plugin_cli_is_missing() {
-    let home = Home::with_store("uninstall-plugin-nocli");
+    let home = store_home("uninstall-plugin-nocli");
     common::fake_all(&home);
     let kit = toolkit(&home);
     assert_ok(&install(&home, &kit, &["--codex"]));
@@ -280,7 +291,7 @@ fn uninstall_drops_the_record_and_says_so_when_a_plugin_cli_is_missing() {
 #[test]
 fn two_scope_uninstall_removes_the_marketplace_once() {
     for host in ["claude", "droid"] {
-        let home = Home::with_store(&format!("uninstall-two-scope-{host}"));
+        let home = store_home(&format!("uninstall-two-scope-{host}"));
         common::fake_host(&home, host);
         let kit = toolkit(&home);
         let repo = repo(&home);
@@ -327,7 +338,7 @@ fn two_scope_uninstall_removes_the_marketplace_once() {
 
 #[test]
 fn a_real_plugin_uninstall_failure_keeps_the_record_and_exits_1() {
-    let home = Home::with_store("uninstall-plugin-fails");
+    let home = store_home("uninstall-plugin-fails");
     common::fake_host(&home, "claude");
     let kit = toolkit(&home);
     assert_ok(&install(&home, &kit, &["--claude"]));
@@ -361,7 +372,7 @@ fn a_real_plugin_uninstall_failure_keeps_the_record_and_exits_1() {
 
 #[test]
 fn a_deleted_project_repository_is_dropped_alone() {
-    let home = Home::with_store("uninstall-deleted-project");
+    let home = store_home("uninstall-deleted-project");
     common::fake_host(&home, "claude");
     let kit = toolkit(&home);
     let a = home.path("repo-a");
@@ -405,7 +416,7 @@ fn a_deleted_project_repository_is_dropped_alone() {
 #[test]
 fn text_that_is_not_about_the_plugin_does_not_drop_a_record() {
     for text in ["node: command not found", "settings file not found", "boom"] {
-        let home = Home::with_store("uninstall-generic-text");
+        let home = store_home("uninstall-generic-text");
         common::fake_host(&home, "claude");
         let kit = toolkit(&home);
         assert_ok(&install(&home, &kit, &["--claude"]));
@@ -425,7 +436,7 @@ fn text_that_is_not_about_the_plugin_does_not_drop_a_record() {
 
 #[test]
 fn a_project_only_claude_uninstall_removes_the_marketplace_from_the_repository() {
-    let home = Home::with_store("uninstall-project-only");
+    let home = store_home("uninstall-project-only");
     common::fake_host(&home, "claude");
     let kit = toolkit(&home);
     let repo = repo(&home);
@@ -515,7 +526,7 @@ fn uninstall_restores_pre_install_bytes_per_host() {
 
 #[test]
 fn uninstall_with_empty_records_fails_loudly() {
-    let home = Home::with_store("uninstall-empty-records");
+    let home = store_home("uninstall-empty-records");
     common::fake_all(&home);
     let empty = "{\"v\":1,\"store_hash\":\"\",\"mcp_hash\":\"\",\"targets\":{},\"owned\":{}}";
     home.write(".local/state/vibe/state.json", empty);
@@ -660,4 +671,30 @@ fn local_uninstall_reverses_only_the_named_hosts() {
     // A host with no pointer here is a note, not a failure.
     let out = home.vibe(&["uninstall", "--omp", "--local", r], &[]);
     assert_ok(&out);
+}
+
+#[test]
+fn uninstall_removes_the_marketplace_plugins() {
+    let home = Home::with_store("uninstall-extras");
+    common::fake_all(&home);
+    let kit = toolkit(&home);
+    assert_ok(&install(&home, &kit, &["--claude"]));
+    let _ = fs::remove_file(home.path("claude-argv.log"));
+    assert_ok(&home.vibe(&["uninstall", "--claude"], &[]));
+    let calls: Vec<String> = home.claude_calls().iter().map(|c| c.join(" ")).collect();
+    assert!(
+        calls.contains(&"plugin uninstall feature-dev@claude-plugins-official -s user".to_string()),
+        "{calls:?}"
+    );
+    assert!(
+        calls.contains(&"plugin uninstall superpowers@claude-plugins-official -s user".to_string()),
+        "{calls:?}"
+    );
+    // The official marketplace is Anthropic's; vibe never removes it.
+    assert!(
+        !calls
+            .iter()
+            .any(|c| c.contains("marketplace remove claude-plugins-official")),
+        "{calls:?}"
+    );
 }

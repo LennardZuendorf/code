@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-11-29
+updated: 2026-12-04
 ---
 
 # Guided Flow execution
@@ -26,7 +26,7 @@ Flow SHALL persist enough state for a new session to resume interrupted work. It
 - **THEN** Flow checks the recorded attempt and candidate, reuses a valid result, and escalates an effect whose status remains uncertain
 
 ### Requirement: MS-FLOW-03 — Enforce verification and approval
-Flow SHALL hold the two human gates. Ship readiness SHALL depend on trusted checks of the exact candidate. Flow SHALL stop on changed scope, exhausted retries, stale evidence or missing approval.
+Flow SHALL hold the feature flow's two human gates, plan and ship. Ship readiness SHALL depend on trusted checks of the exact candidate. Flow SHALL stop on changed scope, exhausted retries, stale evidence or missing approval.
 
 #### Scenario: Candidate changes after verification
 - **GIVEN** a trusted check passed on candidate A

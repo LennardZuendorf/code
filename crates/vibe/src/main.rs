@@ -43,6 +43,12 @@ enum Command {
         /// Directory holding vibe's own skills.
         #[arg(long, value_name = "DIR")]
         toolkit: Option<PathBuf>,
+        /// Install this plugin from the official marketplace; repeatable.
+        #[arg(long = "plugin", value_name = "ID", conflicts_with = "no_plugins")]
+        plugin: Vec<String>,
+        /// Install no plugins from the official marketplace.
+        #[arg(long)]
+        no_plugins: bool,
         /// Show the plan without writing.
         #[arg(long)]
         dry_run: bool,
@@ -420,6 +426,7 @@ fn install_command(
     hosts: &HostArgs,
     scope: &ScopeArgs,
     toolkit: Option<PathBuf>,
+    plugins: (Vec<String>, bool),
     dry_run: bool,
 ) -> ExitCode {
     let named = match hosts.named() {
@@ -438,10 +445,19 @@ fn install_command(
     let sel = install::resolve_hosts(&paths, &named, hosts.all, &|name| {
         find_on_path(name, env.var("PATH")).is_some()
     });
+    let (plugin, no_plugins) = plugins;
+    let plugins = if no_plugins {
+        cmd::install::SetChoice::Set(Vec::new())
+    } else if plugin.is_empty() {
+        cmd::install::SetChoice::Default
+    } else {
+        cmd::install::SetChoice::Set(plugin)
+    };
     let opts = cmd::install::InstallOpts {
         harnesses: (!named.is_empty() || hosts.all).then_some(sel.hosts),
         explicit: sel.explicit,
         toolkit,
+        plugins,
         dry_run,
         scope,
     };
@@ -596,8 +612,10 @@ fn main() -> ExitCode {
             hosts,
             scope,
             toolkit,
+            plugin,
+            no_plugins,
             dry_run,
-        } => install_command(&hosts, &scope, toolkit, dry_run),
+        } => install_command(&hosts, &scope, toolkit, (plugin, no_plugins), dry_run),
         Command::Uninstall {
             hosts,
             scope,

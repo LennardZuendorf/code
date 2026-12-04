@@ -112,7 +112,7 @@ fn prompt_moved_cursor_emits_orders_once() {
     let level = "state=feature.design · transition: vibe flow state set feature.plan | vibe flow state set idle\n";
     assert!(first.starts_with(level), "{first}");
     assert!(
-        first.contains("write docs/superpowers/specs/*-auth-design.md only"),
+        first.contains("write docs/superpowers/specs/*-auth-design.md + "),
         "orders carry the feature: {first}"
     );
     assert!(

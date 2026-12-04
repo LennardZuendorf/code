@@ -2,7 +2,9 @@
   "runs": {
     "state-set": [
       [
-        "strategy.spec"
+        "strategy.spec",
+        "auth",
+        "--confirm"
       ]
     ]
   },

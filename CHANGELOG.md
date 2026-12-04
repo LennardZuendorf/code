@@ -507,6 +507,25 @@ fresh-install stranger-eval pass that hardens the no-git / no-jq / no-awk target
 - Tail (`flow/setup.md`): pending (skill-revision/28, conditional).
 - Close (consistency sweep, final verification, compound): pending (skill-revision/29-31).
 
+### plugin-defaults
+
+- `vibe install` now installs the flow's declared plugins from the official
+  `claude-plugins-official` marketplace: `feature-dev` and `superpowers` on
+  Claude, `superpowers` on Codex, Droid and OMP, at user scope and alongside
+  vibe's own plugin. A cloud or CI container gets them without a manual
+  `/plugin` step, so the flow's `superpowers:` delegations resolve.
+- `--plugin <ID>` (repeatable) picks the set and `--no-plugins` installs none;
+  `store.json` `"plugins": {"install": [...]}` does the same persistently, with
+  an empty array meaning none. CLI beats the store, the store beats the host
+  default.
+- `vibe doctor` reports `plugin-installed`, `plugin-missing` (with the
+  `vibe install --<host>` fix) and `plugin-unsupported` per host, from the
+  host's own `plugin list`. OpenCode and Hermes plan nothing and say why:
+  `opencode plugin add` takes an npm/git JS plugin, and Hermes needs
+  `plugin.yaml` or a portable `plugin.json`.
+- `vibe uninstall` removes the recorded extras and never the official
+  marketplace, which may predate vibe and serve other plugins.
+
 ## [0.1.0] - 2026-07-03
 
 First public release of vibe — a self-hosting bash/Markdown/JSON workflow harness.
