@@ -6,6 +6,7 @@
 
 pub mod finding;
 pub mod gate;
+pub mod scratch;
 pub mod settings;
 pub mod store;
 

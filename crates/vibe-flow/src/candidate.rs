@@ -51,6 +51,23 @@ fn path(bytes: &[u8]) -> Result<PathBuf, String> {
 /// Include tracked deletions, file modes, symlink targets and every untracked path, including ignored paths.
 /// Only the declared `.vibe/run/flow` and Cargo `target` output trees are excluded.
 pub fn snapshot(root: &Path) -> Result<String, String> {
+    snapshot_listing(root, &["ls-files", "--cached", "--others", "-z"])
+}
+/// The same identity as [`snapshot`] over tracked and untracked files that Git does not ignore.
+/// A scratch copy never holds ignored files, so this is the digest it can reproduce.
+pub fn snapshot_tracked_untracked(root: &Path) -> Result<String, String> {
+    snapshot_listing(
+        root,
+        &[
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "-z",
+        ],
+    )
+}
+fn snapshot_listing(root: &Path, listing: &[&str]) -> Result<String, String> {
     let top = Command::new("git")
         .current_dir(root)
         .args(["rev-parse", "--show-toplevel"])
@@ -67,7 +84,7 @@ pub fn snapshot(root: &Path) -> Result<String, String> {
     }
     let output = Command::new("git")
         .current_dir(root)
-        .args(["ls-files", "--cached", "--others", "-z"])
+        .args(listing)
         .output()
         .map_err(|e| e.to_string())?;
     if !output.status.success() {
