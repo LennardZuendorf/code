@@ -95,6 +95,8 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Run the independent review (forwards to `vibe-flow review`).
+    Review,
 }
 
 #[derive(Subcommand)]
@@ -568,7 +570,7 @@ fn config_command(action: ConfigAction) -> ExitCode {
 }
 
 fn main() -> ExitCode {
-    // Preserve the complete spec tail, including help, `--` and OS strings.
+    // Preserve the complete spec and review tails, including help, `--` and OS strings.
     let argv: Vec<OsString> = std::env::args_os().collect();
     // A copy or symlink named after a tool behaves exactly as that tool's own binary.
     match argv.first().and_then(|argv0| vibe::multicall(argv0)) {
@@ -581,6 +583,9 @@ fn main() -> ExitCode {
     }
     if argv.get(1).is_some_and(|arg| arg == "flow") {
         return code(cmd::flow::flow(&argv[2..]));
+    }
+    if argv.get(1).is_some_and(|arg| arg == "review") {
+        return code(cmd::review::review(&argv[2..]));
     }
     if argv.len() == 1 {
         eprint!(
@@ -655,5 +660,6 @@ fn main() -> ExitCode {
             let args: Vec<OsString> = args.into_iter().map(OsString::from).collect();
             code(cmd::flow::flow(&args))
         }
+        Command::Review => code(cmd::review::review(&[])),
     }
 }

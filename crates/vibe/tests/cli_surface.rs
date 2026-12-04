@@ -69,6 +69,7 @@ fn help_lists_exact_command_tree() {
             "spec",
             "task",
             "flow",
+            "review",
             "help"
         ]
     );

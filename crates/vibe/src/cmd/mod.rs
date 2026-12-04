@@ -4,6 +4,7 @@ pub mod doctor;
 pub mod flow;
 pub mod hook;
 pub mod install;
+pub mod review;
 pub mod spec;
 pub mod status;
 pub mod sync;

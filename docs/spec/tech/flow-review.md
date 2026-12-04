@@ -8,6 +8,7 @@ Parent: [tech](../tech.md). Related: [trusted verification receipts](flow-truste
 
 ## Commands and exit codes
 - `vibe-flow review [--host <id>] [--base <ref>] [--worktree <path>]... [--feature <name>] [--record] [--continue]` runs to the end. `start` prints the run id and returns; `fetch <run> --wait <s>` polls `status.json` (wait capped at 120 s); `dismiss <finding_id>... [--feature <f>]` stops a finding being raised again.
+- `vibe review <args>` is the optional front door: it execs `vibe-flow review <args>` unchanged (sibling of `vibe`, else `PATH`) and relays the exit code; `vibe-flow` absent gives exit 1. See [the vibe binary](cli/cli-binary.md).
 - It never moves the cursor and never writes source. The cursor only defaults `--feature` and picks the `--record` target.
 - Exit 0 clean, 1 blocking, 2 usage, 3 incomplete. `review` parses its own arguments because `cli.rs` maps clap errors to 1. Pinned in the `review` context of `contracts/exit-codes.json` and `review/mod.rs`; the result shape is `contracts/review.schema.json`.
 
