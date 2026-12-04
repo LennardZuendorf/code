@@ -49,7 +49,7 @@ Quick works without a spec root. Read `lessons.md` when a spec root exists. Clas
 
 ## verify
 
-Run the real checks and review the change. Record observed commands and output in the state receipt with verdict `passed`, `gaps_found`, or `human_needed`. Write no source. Route targeted findings to the fix state and design drift to planning.
+Run the real checks, then review the change with `vibe-flow review --record`: it spawns headless reviewer and verifier agents and derives the verdict `passed`, `gaps_found`, or `human_needed` into the state receipt. When no host can run headless, fall back to `superpowers:requesting-code-review` with `code-reviewer` and record the verdict yourself. Write no source. Route targeted findings to the fix state and design drift to planning.
 
 ## compound
 
@@ -96,7 +96,7 @@ skill=vibe · delegate executing-plans | subagent-driven-development (sonnet) + 
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:feature.verify -->
-skill=vibe · delegate verification-before-completion + requesting-code-review + code-reviewer (opus; checks Context rules) · evidence → .vibe/run/flow/evidence/feature-<feature>.md (verdict: passed|gaps_found|human_needed) · accept: verdict set · human gate · ship → vibe-flow state set feature.compound --confirm | fix → feature.impl | drift → feature.plan
+skill=vibe · delegate superpowers:verification-before-completion · review: vibe-flow review --record (long run: review start + review fetch <run> --wait 60) · fallback: requesting-code-review + code-reviewer (opus; checks Context rules) · evidence → .vibe/run/flow/evidence/feature-<feature>.md, verdict derived · write no src · accept: verdict set · human gate · ship → vibe-flow state set feature.compound --confirm | fix → feature.impl | drift → feature.plan
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:feature.compound -->
@@ -112,5 +112,5 @@ skill=vibe · superpowers:test-driven-development (sonnet; bug: test first) · w
 <!-- /vibe:orders -->
 
 <!-- vibe:orders:quick.verify -->
-skill=vibe · superpowers:verification-before-completion + code-reviewer (opus) · evidence → .vibe/run/flow/evidence/quick.md (verdict) · accept: verdict set · durable lesson? append tagged lessons.md if root, else in receipt · findings → vibe-flow state set quick.fix | else → vibe-flow state set idle
+skill=vibe · superpowers:verification-before-completion · review: vibe-flow review --record (long run: review start + review fetch <run> --wait 60) · fallback: code-reviewer (opus) · evidence → .vibe/run/flow/evidence/quick.md, verdict derived · accept: verdict set · durable lesson? append tagged lessons.md if root + regen rules, else in receipt · findings → vibe-flow state set quick.fix | else → vibe-flow state set idle
 <!-- /vibe:orders -->
