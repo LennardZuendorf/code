@@ -1,5 +1,5 @@
-//! `vibe-flow review [start|fetch]`: run an independent review, start one in
-//! the background, or fetch a run's status.
+//! `vibe-flow review [start|fetch|dismiss]`: run an independent review, start
+//! one in the background, fetch a run's status, or dismiss findings.
 //!
 //! The command parses its own arguments. `cli.rs` answers 1 for every clap
 //! usage error because the hook platform reads 2 as BLOCK, but this command's
@@ -19,12 +19,13 @@ use vibe_core::fs::write_atomic;
 use crate::cmd::Outcome;
 use crate::cursor::read_cursor;
 use crate::paths::{Env, FlowPaths};
+use crate::review::finding::id_ok;
 use crate::review::report::EvidenceTarget;
 use crate::review::run::{Context, Executed, Options, RunError, execute};
 use crate::review::store::Store;
 use crate::review::{EXIT_INCOMPLETE, EXIT_USAGE};
 
-const USAGE: &str = "usage: vibe-flow review [start] [--host <id>] [--base <ref>] [--worktree <path>]... [--feature <name>] [--record] [--continue] [--json]\n       vibe-flow review fetch <run_id> [--wait <seconds>]\n";
+const USAGE: &str = "usage: vibe-flow review [start] [--host <id>] [--base <ref>] [--worktree <path>]... [--feature <name>] [--record] [--continue] [--json]\n       vibe-flow review fetch <run_id> [--wait <seconds>]\n       vibe-flow review dismiss [<feature>] <finding_id>... [--feature <name>] [--json]\n";
 
 /// How long `start` waits for the background run to create its run.
 const START_WAIT: Duration = Duration::from_secs(120);
@@ -44,6 +45,7 @@ enum Sub {
     Run,
     Start,
     Fetch,
+    Dismiss,
 }
 
 #[derive(Debug, Default)]
@@ -57,6 +59,7 @@ struct Args {
     cont: bool,
     json: bool,
     run_id: Option<String>,
+    positional: Vec<String>,
     wait: Option<u64>,
     handoff: Option<PathBuf>,
     root: Option<PathBuf>,
@@ -90,6 +93,10 @@ fn parse(raw: &[OsString]) -> Result<Parsed, String> {
         }
         Some("fetch") => {
             a.sub = Sub::Fetch;
+            i = 1;
+        }
+        Some("dismiss") => {
+            a.sub = Sub::Dismiss;
             i = 1;
         }
         _ => {}
@@ -130,11 +137,19 @@ fn parse(raw: &[OsString]) -> Result<Parsed, String> {
                         format!("--wait needs a whole number of seconds, got {v:?}")
                     })?);
             }
-            "--host" | "--base" | "--worktree" | "--feature" | "--record" | "--continue"
+            "--host" | "--base" | "--worktree" | "--record" | "--continue"
             | "--internal-handoff"
-                if a.sub == Sub::Fetch =>
+                if matches!(a.sub, Sub::Fetch | Sub::Dismiss) =>
             {
-                return Err(format!("{name} does not apply to `review fetch`"));
+                let sub = if a.sub == Sub::Fetch {
+                    "fetch"
+                } else {
+                    "dismiss"
+                };
+                return Err(format!("{name} does not apply to `review {sub}`"));
+            }
+            "--feature" if a.sub == Sub::Fetch => {
+                return Err("--feature does not apply to `review fetch`".into());
             }
             "--host" => a.host = Some(text(&value("--host")?)),
             "--base" => a.base = Some(text(&value("--base")?)),
@@ -152,6 +167,7 @@ fn parse(raw: &[OsString]) -> Result<Parsed, String> {
                 return Err(format!("unknown flag {other}"));
             }
             _ if a.sub == Sub::Fetch && a.run_id.is_none() => a.run_id = Some(token),
+            _ if a.sub == Sub::Dismiss => a.positional.push(token),
             _ => return Err(format!("unexpected argument {token:?}")),
         }
         if inline.is_some() && matches!(name.as_str(), "--json" | "--record" | "--continue") {
@@ -160,6 +176,9 @@ fn parse(raw: &[OsString]) -> Result<Parsed, String> {
     }
     if a.sub == Sub::Fetch && a.run_id.is_none() {
         return Err("fetch needs a run id".into());
+    }
+    if a.sub == Sub::Dismiss && a.positional.is_empty() {
+        return Err("dismiss needs at least one finding id".into());
     }
     Ok(Parsed::Args(Box::new(a)))
 }
@@ -470,6 +489,51 @@ fn fetch(paths: &FlowPaths, a: &Args) -> Outcome {
     }
 }
 
+/// `review dismiss`: record finding ids as dismissed for a feature. The feature
+/// is `--feature`, else the first of two or more positionals, else the cursor's.
+fn dismiss(paths: &FlowPaths, a: &Args, json: bool, cursor_feature: Option<String>) -> Outcome {
+    let mut words = a.positional.as_slice();
+    let feature = match (&a.feature, words) {
+        (Some(f), _) => f.clone(),
+        (None, [first, rest @ ..]) if !rest.is_empty() => {
+            words = rest;
+            first.clone()
+        }
+        _ => match cursor_feature {
+            Some(f) => f,
+            None => {
+                return usage(
+                    "dismiss needs a feature: name it, pass --feature, or have one on the cursor",
+                );
+            }
+        },
+    };
+    if !id_ok(&feature) || feature.starts_with('-') {
+        return usage(&format!("{feature:?} is not a usable feature name"));
+    }
+    if let Some(bad) = words.iter().find(|w| !id_ok(w)) {
+        return usage(&format!("{bad:?} is not a finding id"));
+    }
+    let store = Store::new(paths);
+    let mut ids: Vec<&str> = Vec::new();
+    for w in words {
+        if !ids.contains(&w.as_str()) {
+            ids.push(w);
+        }
+    }
+    for id in &ids {
+        if let Err(e) = store.dismiss(&feature, id) {
+            return stderr_error(EXIT_INCOMPLETE, &format!("ERROR: {e}"));
+        }
+    }
+    let text = if json {
+        format!("{}\n", json!({"feature": feature, "dismissed": ids}))
+    } else {
+        format!("dismissed for {feature}: {}\n", ids.join(", "))
+    };
+    Outcome::new(0, text, String::new())
+}
+
 /// Run `vibe-flow review` for the arguments that followed the word `review`.
 pub fn run(cwd: &Path, globals: &Globals, raw: &[OsString], env: &dyn Env) -> Outcome {
     let args = match parse(raw) {
@@ -484,6 +548,10 @@ pub fn run(cwd: &Path, globals: &Globals, raw: &[OsString], env: &dyn Env) -> Ou
     match args.sub {
         Sub::Fetch => fetch(&paths, &args),
         Sub::Start => start(&paths, cwd, &args),
+        Sub::Dismiss => {
+            let cursor_feature = cursor_view(&paths).ok().and_then(|(_, f)| f);
+            dismiss(&paths, &args, json, cursor_feature)
+        }
         Sub::Run => {
             let cursor_feature = cursor_view(&paths).ok().and_then(|(_, f)| f);
             run_blocking(&paths, cwd, env, &args, json, cursor_feature)

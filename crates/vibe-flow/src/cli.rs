@@ -73,7 +73,8 @@ enum Command {
     },
     /// Run an independent review of the candidate: `review [start] [--host <id>]
     /// [--base <ref>] [--worktree <path>]... [--feature <name>] [--record]
-    /// [--continue] [--json]`, or `review fetch <run_id> [--wait <s>]`. Exits 0
+    /// [--continue] [--json]`, `review fetch <run_id> [--wait <s>]`, or `review
+    /// dismiss [<feature>] <finding_id>... [--json]`. Exits 0
     /// clean, 1 blocking, 2 usage, 3 incomplete. It parses its own arguments
     /// before clap sees them, so this variant only carries the help text.
     Review {

@@ -8,7 +8,7 @@
 use super::brief::{
     self, Brief, BriefContext, ChangeDiff, FILE_LINE_CAP, Instructions, Role, TOTAL_LINE_CAP,
 };
-use super::finding::{Finding, Rejection, StageId, id_ok, parse_finding};
+use super::finding::{Finding, Rejection, StageId, id_ok, parse_finding, worse_flag};
 use super::gate::{Outcome, REASON_NO_REQUIREMENTS, REASON_ONE_WORKTREE, Stage};
 use super::host::{self, HostRun, Profile};
 use super::scratch::Scratch;
@@ -70,6 +70,8 @@ pub struct Shared<'a> {
 pub struct Raised {
     pub finding: Finding,
     pub wts: Vec<usize>,
+    /// A dismissed finding the reviewer repeated as worse.
+    pub reraised: bool,
 }
 
 #[derive(Debug)]
@@ -214,6 +216,8 @@ pub(crate) fn ask<T>(
 #[derive(Debug, Default)]
 struct Parsed {
     findings: Vec<Finding>,
+    /// Ids the reviewer marked `worse: true`.
+    worse: BTreeSet<String>,
     dropped_no_evidence: usize,
     human_checks: Vec<String>,
 }
@@ -249,11 +253,17 @@ fn parse_reviewer(v: &Value, stage: StageId, prefix: Option<&str>) -> Result<Par
             None => item.clone(),
         };
         match parse_finding(&item, stage) {
-            Ok(f) => {
-                if seen.insert(f.id.clone()) {
-                    parsed.findings.push(f);
+            Ok(f) => match worse_flag(&item) {
+                Ok(worse) => {
+                    if seen.insert(f.id.clone()) {
+                        if worse {
+                            parsed.worse.insert(f.id.clone());
+                        }
+                        parsed.findings.push(f);
+                    }
                 }
-            }
+                Err(m) => errors.push(format!("findings[{i}]: {m}")),
+            },
             Err(Rejection::NoEvidence { .. }) => parsed.dropped_no_evidence += 1,
             Err(Rejection::Invalid(m)) => errors.push(format!("findings[{i}]: {m}")),
         }
@@ -492,6 +502,8 @@ struct Review<'a> {
 struct Reviewed {
     diff_cut: Option<String>,
     parsed: Parsed,
+    /// Dismissed ids kept because the reviewer said the code got worse.
+    reraised: BTreeSet<String>,
     dropped_dismissed: usize,
     retried: bool,
 }
@@ -539,11 +551,23 @@ fn review_once(sh: &Shared, r: &Review) -> Result<Reviewed, String> {
     })?;
     let skip = dismissed(sh);
     let before = parsed.findings.len();
-    parsed.findings.retain(|f| !skip.contains(f.id.as_str()));
+    let worse = std::mem::take(&mut parsed.worse);
+    let mut reraised = BTreeSet::new();
+    parsed.findings.retain(|f| {
+        if !skip.contains(f.id.as_str()) {
+            return true;
+        }
+        let keep = worse.contains(&f.id);
+        if keep {
+            reraised.insert(f.id.clone());
+        }
+        keep
+    });
     let dropped_dismissed = before - parsed.findings.len();
     Ok(Reviewed {
         diff_cut: diff.cut_note(),
         parsed,
+        reraised,
         dropped_dismissed,
         retried,
     })
@@ -633,11 +657,13 @@ pub fn s1(sh: &Shared, req: &Requirements) -> StageResult {
     match review_once(sh, &r) {
         Ok(done) => {
             let extra = counts(&done);
+            let reraised = done.reraised;
             let raised: Vec<Raised> = done
                 .parsed
                 .findings
                 .into_iter()
                 .map(|finding| Raised {
+                    reraised: reraised.contains(&finding.id),
                     finding,
                     wts: all(sh),
                 })
@@ -693,7 +719,9 @@ pub fn s2(sh: &Shared) -> StageResult {
                 per.push(
                     json!({ "worktree": wt.label, "outcome": "ran", "diff_cut": done.diff_cut }),
                 );
+                let reraised = done.reraised;
                 raised.extend(done.parsed.findings.into_iter().map(|finding| Raised {
+                    reraised: reraised.contains(&finding.id),
                     finding,
                     wts: vec![i],
                 }));
@@ -757,11 +785,13 @@ pub fn s3(sh: &Shared, reports: &[Value]) -> StageResult {
     match review_once(sh, &r) {
         Ok(done) => {
             let extra = counts(&done);
+            let reraised = done.reraised;
             let raised = done
                 .parsed
                 .findings
                 .into_iter()
                 .map(|finding| Raised {
+                    reraised: reraised.contains(&finding.id),
                     finding,
                     wts: all(sh),
                 })

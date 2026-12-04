@@ -1236,3 +1236,91 @@ fn run_a_brief_larger_than_arg_max_reaches_the_reviewer_whole() {
     assert!(p.contains("+huge_03899_"), "diff tail missing");
     assert!(p.contains("never pre_existing"), "contract missing");
 }
+
+#[test]
+fn run_dismissed_repeat_marked_worse_is_kept_and_verified() {
+    let fx = Fx::new("worse");
+    fx.skip_s1();
+    raise(&fx, vec![fnd("f-old", "should_fix", "src/lib.rs", 1)]);
+    fx.script("verify", &verdict("confirmed"));
+    let opts = || Opts {
+        feature: Some("login"),
+        ..Opts::default()
+    };
+    let first = fx.run_with(&opts()).unwrap();
+    finding(&first, "f-old");
+    Store::new(&fx.paths).dismiss("login", "f-old").unwrap();
+    fs::write(fx.repo.join("src/lib.rs"), "pub fn one() { /* worse */ }\n").unwrap();
+    let mut worse = fnd("f-old", "should_fix", "src/lib.rs", 1);
+    worse["worse"] = json!(true);
+    raise(
+        &fx,
+        vec![worse, fnd("f-new", "should_fix", "src/lib.rs", 1)],
+    );
+    let second = fx.run_with(&opts()).unwrap();
+    assert_eq!(finding(&second, "f-old")["verdict"], "confirmed");
+    finding(&second, "f-new");
+    let report: Value = serde_json::from_str(
+        &fs::read_to_string(
+            fx.paths
+                .reviews_dir()
+                .join(&second.run_id)
+                .join("stages/S-2.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(report["dropped_dismissed"], 0);
+    let told = |n: usize| fx.prompt("verify", n).contains("Earlier dismissal");
+    let flagged = (1..=4)
+        .filter(|n| fx.host.join(format!("prompt.verify.{n}")).is_file() && told(*n))
+        .count();
+    assert_eq!(
+        flagged, 1,
+        "exactly the re-raised finding's verifier is told"
+    );
+    let o = fx.prompt("s2", 2);
+    assert!(o.contains("`worse`") || o.contains("worse"), "{o}");
+}
+
+#[test]
+fn run_a_worse_flag_on_a_finding_that_was_not_dismissed_changes_nothing() {
+    let fx = Fx::new("worse-undismissed");
+    fx.skip_s1();
+    let mut f = fnd("f-fresh", "should_fix", "src/lib.rs", 1);
+    f["worse"] = json!(true);
+    raise(&fx, vec![f]);
+    fx.script("verify", &verdict("confirmed"));
+    let r = fx.run();
+    finding(&r, "f-fresh");
+    assert!(!fx.prompt("verify", 1).contains("Earlier dismissal"));
+}
+
+#[test]
+fn run_a_non_boolean_worse_is_a_shape_error() {
+    let fx = Fx::new("worse-shape");
+    fx.skip_s1();
+    let mut f = fnd("f-x", "should_fix", "src/lib.rs", 1);
+    f["worse"] = json!("yes");
+    raise(&fx, vec![f]);
+    fx.script("verify", &verdict("confirmed"));
+    let r = fx.run();
+    assert!(
+        r.result["findings"].as_array().unwrap().is_empty(),
+        "{}",
+        r.result
+    );
+}
+
+#[test]
+fn run_reviewer_brief_documents_worse() {
+    let fx = Fx::new("worse-brief");
+    fx.skip_s1();
+    let _ = fx.run();
+    let p = fx.prompt("s2", 1);
+    assert!(p.contains("\"worse\":false"), "{p}");
+    assert!(
+        p.contains("Set worse to true only when you repeat a dismissed finding under its id because the code got worse"),
+        "{p}"
+    );
+}

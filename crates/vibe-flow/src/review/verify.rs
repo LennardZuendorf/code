@@ -96,6 +96,8 @@ fn parse_answer(v: &Value) -> Result<Answer, Vec<String>> {
 
 const TASK: &str = "Try to disprove the finding above. Read the cited code and what it calls. Answer confirmed when the code behaves as claimed, rejected when it does not, disputed when you can neither confirm nor reject it. A disputed answer must name, in check, the one thing a human must check. Re-rate severity only when the rubric says the finding is rated wrongly. Set acknowledged to true only when the ticket or spec already discloses the finding in full.";
 
+const RERAISED: &str = "A person dismissed this finding earlier. The reviewer raised it again and says the code got worse since. Reject it unless the code now shows a worse defect than when it was dismissed.\n";
+
 fn verify_one(sh: &Shared, idx: usize, raised: &Raised) -> Result<Answer, String> {
     let ws = workspace(sh, &raised.wts, &format!("v{idx}"))?;
     let primary = &sh.wts[raised.wts[0]];
@@ -116,6 +118,10 @@ fn verify_one(sh: &Shared, idx: usize, raised: &Raised) -> Result<Answer, String
         },
     );
     let mut prompt = brief.text().to_string();
+    if raised.reraised {
+        prompt.push_str("\n## Earlier dismissal\n");
+        prompt.push_str(RERAISED);
+    }
     prompt.push_str("\n## Your task\n");
     prompt.push_str(&ws.layout);
     prompt.push_str(TASK);

@@ -212,6 +212,12 @@ fn optional_flag(v: &Value, key: &str) -> Result<bool, String> {
     }
 }
 
+/// Whether a reviewer marked a finding as a dismissed one raised again because
+/// the code got worse. Only the stage decides whether the mark is honoured.
+pub fn worse_flag(v: &Value) -> Result<bool, String> {
+    optional_flag(v, "worse")
+}
+
 /// Parse one finding from a reviewer's answer. The reviewer never supplies the
 /// verdict or the acknowledgement: both are decided by the verifier.
 pub fn parse_finding(v: &Value, stage: StageId) -> Result<Finding, Rejection> {

@@ -498,8 +498,9 @@ impl Brief {
 
 const REVIEWER_CONTRACT: &str = "\
 Answer with exactly one JSON document on stdout and nothing else:\n\
-{\"findings\":[{\"severity\":\"must_fix|should_fix|could_fix\",\"category\":\"<category>\",\"summary\":\"...\",\"evidence\":[{\"file\":\"path\",\"line\":1}],\"pre_existing\":false,\"fix_prompt\":\"...\",\"id\":\"...\"}]}\n\
-Every finding needs at least one evidence entry. pre_existing, fix_prompt and id are optional. An empty list is a valid answer.\n";
+{\"findings\":[{\"severity\":\"must_fix|should_fix|could_fix\",\"category\":\"<category>\",\"summary\":\"...\",\"evidence\":[{\"file\":\"path\",\"line\":1}],\"pre_existing\":false,\"fix_prompt\":\"...\",\"id\":\"...\",\"worse\":false}]}\n\
+Every finding needs at least one evidence entry. pre_existing, fix_prompt, id and worse are optional. An empty list is a valid answer.\n\
+Set worse to true only when you repeat a dismissed finding under its id because the code got worse. Without worse: true a dismissed finding is dropped.\n";
 
 const VERIFIER_CONTRACT: &str = "\
 Answer with exactly one JSON document on stdout and nothing else:\n\

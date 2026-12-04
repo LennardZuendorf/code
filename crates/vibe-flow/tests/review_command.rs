@@ -615,3 +615,128 @@ fn command_review_skips_a_nested_worktree_and_lists_it() {
     let report = fs::read_to_string(fx.repo.join(v["report"].as_str().unwrap())).unwrap();
     assert!(report.contains("  - .claude/worktrees/agent-x"), "{report}");
 }
+
+// ---------------------------------------------------------------- dismiss
+
+fn dismissed_file(fx: &Fx, feature: &str) -> PathBuf {
+    fx.reviews().join(format!("dismissed-{feature}.json"))
+}
+
+fn verify_prompts_mentioning(fx: &Fx, needle: &str) -> usize {
+    fs::read_dir(&fx.host)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().starts_with("prompt.verify"))
+        .filter(|e| fs::read_to_string(e.path()).is_ok_and(|t| t.contains(needle)))
+        .count()
+}
+
+#[test]
+fn command_dismiss_records_ids_and_a_repeat_is_dropped() {
+    let fx = Fx::new("dismiss");
+    blocking(&fx);
+    let o = fx.review(&["--feature", "login"]);
+    assert_eq!(code(&o), 1, "{} {}", out(&o), err(&o));
+    let o = fx.flow(&["review", "dismiss", "login", "f-block", "f-extra"]);
+    assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
+    assert_eq!(out(&o), "dismissed for login: f-block, f-extra\n");
+    let doc: Value =
+        serde_json::from_str(&fs::read_to_string(dismissed_file(&fx, "login")).unwrap()).unwrap();
+    assert_eq!(doc["ids"], json!(["f-block", "f-extra"]));
+    fx.touch_source(1);
+    let o = fx.review(&["--feature", "login", "--json"]);
+    assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
+    let v = json_of(&o);
+    assert_eq!(v["verdict"], "passed");
+    assert!(v["findings"].as_array().unwrap().is_empty(), "{v}");
+}
+
+#[test]
+fn command_dismiss_json_lists_what_was_dismissed() {
+    let fx = Fx::new("dismiss-json");
+    let o = fx.flow(&["review", "dismiss", "--json", "login", "f-a", "f-a", "f-b"]);
+    assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
+    assert_eq!(
+        json_of(&o),
+        json!({"feature": "login", "dismissed": ["f-a", "f-b"]})
+    );
+    let o = fx.flow(&["--json", "review", "dismiss", "login", "f-c"]);
+    assert_eq!(json_of(&o)["dismissed"], json!(["f-c"]));
+}
+
+#[test]
+fn command_dismiss_a_repeat_marked_worse_is_kept_and_verified() {
+    let fx = Fx::new("dismiss-worse");
+    blocking(&fx);
+    assert_eq!(code(&fx.review(&["--feature", "login"])), 1);
+    let o = fx.flow(&["review", "dismiss", "login", "f-block"]);
+    assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
+    fx.touch_source(1);
+    let mut worse = finding("f-block", "must_fix");
+    worse["worse"] = json!(true);
+    fx.script("s2", &json!({"findings": [worse]}));
+    assert_eq!(
+        verify_prompts_mentioning(&fx, "dismissed this finding earlier"),
+        0
+    );
+    let o = fx.review(&["--feature", "login", "--json"]);
+    assert_eq!(code(&o), 1, "{} {}", out(&o), err(&o));
+    let v = json_of(&o);
+    assert_eq!(v["findings"][0]["id"], "f-block");
+    assert_eq!(v["findings"][0]["verdict"], "confirmed");
+    assert_eq!(
+        verify_prompts_mentioning(&fx, "dismissed this finding earlier"),
+        1,
+        "the verifier is told the finding was dismissed and re-raised as worse"
+    );
+}
+
+#[test]
+fn command_dismiss_refuses_bad_ids_with_exit_2_and_records_nothing() {
+    let fx = Fx::new("dismiss-bad");
+    for args in [
+        vec!["review", "dismiss", "login", "bad id"],
+        vec!["review", "dismiss", "login", "f-ok", "no/slash"],
+        vec!["review", "dismiss", "login", "f-ok", "semi;colon"],
+        vec!["review", "dismiss", "--feature", "login", "has space"],
+        vec!["review", "dismiss", "bad feature", "f-ok"],
+        vec!["review", "dismiss"],
+        vec!["review", "dismiss", "--bogus", "login", "f-ok"],
+        vec!["review", "dismiss", "login", "f-ok", "--host", "claude"],
+    ] {
+        let o = fx.flow(&args);
+        assert_eq!(code(&o), 2, "{args:?}: {} {}", out(&o), err(&o));
+        assert!(
+            err(&o).contains("vibe-flow review"),
+            "{args:?}: {}",
+            err(&o)
+        );
+    }
+    assert!(!dismissed_file(&fx, "login").exists());
+    assert!(!dismissed_file(&fx, "bad feature").exists());
+}
+
+#[test]
+fn command_dismiss_without_any_feature_exits_2() {
+    let fx = Fx::new("dismiss-nofeature");
+    let o = fx.flow(&["review", "dismiss", "f-one"]);
+    assert_eq!(code(&o), 2, "{} {}", out(&o), err(&o));
+    assert!(err(&o).contains("feature"), "{}", err(&o));
+    fx.cursor("quick", "fix", None);
+    assert_eq!(code(&fx.flow(&["review", "dismiss", "f-one"])), 2);
+    assert!(fs::read_dir(fx.reviews()).map_or(true, |d| d.count() == 0));
+}
+
+#[test]
+fn command_dismiss_feature_defaults_to_the_cursor_and_a_flag_overrides_it() {
+    let fx = Fx::new("dismiss-cursor");
+    fx.cursor("feature", "impl", Some("login"));
+    let o = fx.flow(&["review", "dismiss", "f-one"]);
+    assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
+    assert_eq!(out(&o), "dismissed for login: f-one\n");
+    let o = fx.flow(&["review", "dismiss", "--feature", "other", "f-one", "f-two"]);
+    assert_eq!(code(&o), 0, "{} {}", out(&o), err(&o));
+    assert_eq!(out(&o), "dismissed for other: f-one, f-two\n");
+    assert!(dismissed_file(&fx, "login").is_file());
+    assert!(dismissed_file(&fx, "other").is_file());
+}
