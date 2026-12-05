@@ -6,6 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use vibe_core::testscratch::{Scratch, scratch as scratch_dir};
 use vibe_parity::corpus_flow::{MARKER, generate};
 use vibe_parity::sandbox::snapshot;
 use vibe_parity::suite::Suite;
@@ -14,11 +15,9 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("vibe-parity-flow-{name}-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
+/// Owns the fixture directory: dropping the return value reclaims it.
+fn scratch(name: &str) -> Scratch {
+    scratch_dir("vibe-parity-flow", name)
 }
 
 fn corpus() -> PathBuf {
@@ -38,7 +37,8 @@ fn cases_of(class: &str) -> usize {
 
 #[test]
 fn committed_corpus_matches_the_generator() {
-    let out = scratch("regen").join("flow");
+    let work = scratch("regen");
+    let out = work.join("flow");
     let n = generate(&repo().join("flow"), &out).unwrap();
     assert_eq!(n, 142, "generated only {n} cases");
     let committed = snapshot(&corpus()).unwrap();
@@ -110,4 +110,13 @@ fn every_class_meets_its_floor_and_every_floor_names_a_class() {
             "class {class} has no floor"
         );
     }
+}
+
+#[test]
+fn the_corpus_fixture_is_reclaimed_when_its_owner_drops() {
+    let work = scratch("reclaimed");
+    let path = work.to_path_buf();
+    assert!(path.is_dir(), "fixture must exist while owned");
+    drop(work);
+    assert!(!path.exists(), "fixture directory outlived its owner");
 }
