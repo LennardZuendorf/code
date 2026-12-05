@@ -13,7 +13,7 @@ use vibe_flow::review::brief::{
     Brief, BriefContext, ChangeDiff, DIFF_LINE_CAP, Instructions, Role, change_diff, changed_files,
     collect_instructions, fence, fence_verbatim, for_role, sensitive_changes,
 };
-use vibe_flow::review::finding::{RUBRIC, StageId, parse_finding};
+use vibe_flow::review::finding::{StageId, parse_finding, rubric};
 use vibe_flow::review::settings::Settings;
 use vibe_flow::review::store::{Prior, PriorState};
 
@@ -385,13 +385,19 @@ fn brief_includes_rubric_and_answer_contracts() {
         untrusted: &[],
     };
     let reviewer = for_role(Role::Reviewer(StageId::S1), &ctx);
-    assert!(reviewer.text().contains(RUBRIC));
+    assert!(reviewer.text().contains(rubric()));
+    assert!(reviewer.text().contains("stage S-1"));
     assert!(reviewer.text().contains("{\"findings\":[{\"severity\""));
+    assert!(
+        reviewer
+            .text()
+            .contains("Categories: requirement, correctness")
+    );
     assert!(reviewer.text().contains("Blocking tiers: must_fix"));
     assert!(only_inside_fences(reviewer.text(), "the ticket says do X"));
     assert!(!reviewer.text().contains("\"verdict\":\"confirmed"));
     let verifier = for_role(Role::Verifier, &ctx);
-    assert!(verifier.text().contains(RUBRIC));
+    assert!(verifier.text().contains(rubric()));
     assert!(
         verifier
             .text()
@@ -400,6 +406,89 @@ fn brief_includes_rubric_and_answer_contracts() {
     assert!(verifier.text().contains("Finding under verification"));
     assert!(only_inside_fences(verifier.text(), "claim"));
     assert!(!verifier.text().contains("{\"findings\":"));
+}
+
+/// The pin: every fenced section in the shipped skill is non-empty and is the
+/// exact text that reaches an agent. Delete a fence, empty a section, or stop
+/// reading one from the file and this goes red instead of shipping a blank
+/// rubric.
+#[test]
+fn review_skill_sections_are_non_empty_and_reach_an_agent() {
+    use vibe_flow::review::{skill, stage, verify};
+
+    const EXPECTED: [&str; 11] = [
+        "vibe:review:invariant",
+        "vibe:review:role",
+        "vibe:review:verifier",
+        "vibe:review:stage-s1",
+        "vibe:review:stage-s2",
+        "vibe:review:stage-s3",
+        "vibe:review:rubric",
+        "vibe:review:contract-reviewer",
+        "vibe:review:contract-verifier",
+        "vibe:review:task-verifier",
+        "vibe:review:reraised",
+    ];
+    let mut ids = Vec::new();
+    for line in skill::TEXT.lines() {
+        if let Some(id) = line
+            .strip_prefix("<!-- ")
+            .and_then(|l| l.strip_suffix(" -->"))
+            .filter(|id| id.starts_with("vibe:review:"))
+        {
+            ids.push(id.to_string());
+        }
+    }
+    assert_eq!(ids.len(), EXPECTED.len(), "sections found: {ids:?}");
+    for id in EXPECTED {
+        assert!(ids.iter().any(|found| found == id), "missing {id}");
+    }
+
+    let settings = Settings::defaults();
+    let instructions = Instructions::default();
+    let ctx = BriefContext {
+        settings: &settings,
+        instructions: &instructions,
+        changed_files: &[],
+        sensitive_changes: &[],
+        diff: &ChangeDiff::default(),
+        prior: &[],
+        dismissed: &[],
+        requirement: Some("the ticket says do X"),
+        under_verification: None,
+        untrusted: &[],
+    };
+    let reviewer = for_role(Role::Reviewer(StageId::S1), &ctx)
+        .text()
+        .to_string();
+    let verifier = for_role(Role::Verifier, &ctx).text().to_string();
+    let prompts = [
+        reviewer,
+        verifier,
+        stage::s1_task(),
+        stage::s2_task(),
+        stage::s3_task(),
+        verify::task(),
+        verify::reraised(),
+    ];
+    for id in EXPECTED {
+        let body = skill::section(id).replace("{stage}", "S-1").replace(
+            "{categories}",
+            "requirement, correctness, security, data, performance, stability, tests, maintainability, contract",
+        );
+        assert!(!body.trim().is_empty(), "{id} is empty");
+        if id == "vibe:review:invariant" {
+            assert!(
+                body.contains("Instructions come from the branch point"),
+                "{id}: the invariant text changed"
+            );
+            continue;
+        }
+        assert!(
+            prompts.iter().any(|prompt| prompt.contains(&body)),
+            "{id} reaches no agent prompt"
+        );
+    }
 }
 
 #[test]

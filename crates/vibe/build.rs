@@ -1,9 +1,10 @@
 //! Generates the table of files the `vibe` binary embeds (`$OUT_DIR/embedded.rs`).
 //!
 //! Two sources feed it. The plugin payload templates live in `crates/vibe/payload/`. The skills
-//! (`spec`, `using-spec`, `vibe`) are embedded from their repository sources, `spec/` and
-//! `flow/`, because no checkout exists where the binary runs. Each skill has an explicit
-//! allowlist of what it needs at runtime, so a new source-only file never ships by accident.
+//! (`spec`, `using-spec`, `vibe`, `review`) are embedded from their repository sources, `spec/`,
+//! `flow/` and `review/`, because no checkout exists where the binary runs. Each skill has an
+//! explicit allowlist of what it needs at runtime, so a new source-only file never ships by
+//! accident.
 //! Whatever the allowlist names, a `tests` directory at any depth and every dotfile are skipped
 //! (`.claude-plugin/` is a directory, so the payload manifest inside it ships).
 //!
@@ -29,6 +30,8 @@ struct Skill {
 /// `vibe`: the router, the state machine and the content and reference data the flow reads.
 /// The Node `engine/`, `bin/`, `hooks/`, `hooks-fallback/`, `scripts/` and `tests/` are
 /// source-only: `SKILL.md` calls `vibe flow …`, which the binary serves.
+/// `review`: the skill is also the engine's single source: `brief.rs` embeds it and reads
+/// its fenced sections when building a brief, and the README explains the capability to a human.
 const SKILLS: &[Skill] = &[
     Skill {
         name: "spec",
@@ -63,6 +66,11 @@ const SKILLS: &[Skill] = &[
             "reference/gsd-aliases.json",
             "reference/templates/AGENTS.md",
         ],
+    },
+    Skill {
+        name: "review",
+        source: "review",
+        allow: &["SKILL.md", "README.md"],
     },
 ];
 

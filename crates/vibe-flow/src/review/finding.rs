@@ -1,13 +1,16 @@
 //! The finding model: severity, category, evidence and stable ids.
 use serde_json::{Map, Value, json};
 
-/// How severity is rated. It is given word for word to every agent that rates.
-pub const RUBRIC: &str = "\
-Rate severity by impact on this change, never by a skill's own buckets.\n\
-must_fix: reachable through this change and harmful: data loss, a security hole, a broken core flow, an outage, or a stability risk a real request can hit; also a broken build or test, or an unmet requirement.\n\
-should_fix: a wrong result that does not risk stability, or one reachable only through data nothing creates today; a new branch with no test; docs that contradict the code; a log weakness that hurts debugging.\n\
-could_fix: style or convention only, with no effect on behaviour or debugging.\n\
-A finding on code the change did not touch is pre_existing and never blocks.";
+use std::sync::LazyLock;
+
+static RUBRIC_TEXT: LazyLock<String> =
+    LazyLock::new(|| super::skill::section("vibe:review:rubric"));
+
+/// How severity is rated. It is given word for word to every agent that rates:
+/// the text lives in `review/SKILL.md`, not here.
+pub fn rubric() -> &'static str {
+    RUBRIC_TEXT.as_str()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
