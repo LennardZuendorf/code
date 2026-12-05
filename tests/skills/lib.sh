@@ -106,9 +106,12 @@ md_links() {
 _layout_path() {
   local rel="${1#"$2"/}"
   case "$rel" in
-    spec/using-spec/*) printf '%s/.agents/skills/using-spec/%s\n' "$2" "${rel#spec/using-spec/}" ;;
     spec/*) printf '%s/.agents/skills/spec/%s\n' "$2" "${rel#spec/}" ;;
+    # The flow skill keeps the legacy `vibe` directory; the root `vibe` skill is `vibe-root`.
     flow/*) printf '%s/.agents/skills/vibe/%s\n' "$2" "${rel#flow/}" ;;
+    vibe/*) printf '%s/.agents/skills/vibe-root/%s\n' "$2" "${rel#vibe/}" ;;
+    tasks/*) printf '%s/.agents/skills/task/%s\n' "$2" "${rel#tasks/}" ;;
+    review/*) printf '%s/.agents/skills/review/%s\n' "$2" "${rel#review/}" ;;
     *) printf '%s\n' "$1" ;;
   esac
 }

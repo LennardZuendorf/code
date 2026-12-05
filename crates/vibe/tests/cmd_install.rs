@@ -85,7 +85,7 @@ fn plugin_calls(home: &Home, host: &str) -> Vec<Vec<String>> {
 }
 
 #[test]
-fn install_fresh_home_wires_all_four() {
+fn install_fresh_home_wires_all_five() {
     let home = store_home("install-fresh");
     common::fake_all(&home);
     let kit = toolkit(&home);
@@ -137,8 +137,10 @@ fn install_fresh_home_wires_all_four() {
         ".claude/skills/spec",
         ".claude/skills/a",
         ".agents/skills/vibe",
-        ".agents/skills/using-spec",
+        ".agents/skills/vibe-root",
+        ".agents/skills/spec",
         ".agents/skills/review",
+        ".agents/skills/task",
         ".agents/skills/a",
     ] {
         assert!(is_link(&home, rel), "{rel}");

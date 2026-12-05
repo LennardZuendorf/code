@@ -1,6 +1,6 @@
 {
   "name": "vibe",
-  "description": "Spec-first workflow harness: the spec, using-spec, vibe and review skills, a /flow command and hooks served by the vibe binary.",
+  "description": "Spec-first workflow harness: the vibe, spec, flow, review and task skills, a /flow command and hooks served by the vibe binary.",
   "version": "{{version}}",
   "author": { "name": "Lennard Zuendorf", "url": "https://github.com/LennardZuendorf" },
   "homepage": "https://github.com/LennardZuendorf/vibe",

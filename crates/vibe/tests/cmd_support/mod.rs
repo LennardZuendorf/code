@@ -108,11 +108,18 @@ pub fn snapshot(home: &Home) -> std::collections::BTreeMap<String, Entry> {
     out
 }
 
-/// A valid toolkit (`spec`, `vibe`, `using-spec`, `review`) at `<home>/kit`.
+/// A valid toolkit at `<home>/kit`: the installed directories, whose names are not the skill
+/// names — the flow skill keeps `vibe`, and the root skill sits beside it as `vibe-root`.
 pub fn toolkit(home: &Home) -> PathBuf {
-    for name in ["spec", "vibe", "using-spec", "review"] {
+    for (dir, name) in [
+        ("vibe", "flow"),
+        ("vibe-root", "vibe"),
+        ("spec", "spec"),
+        ("review", "review"),
+        ("task", "task"),
+    ] {
         home.write(
-            &format!("kit/{name}/SKILL.md"),
+            &format!("kit/{dir}/SKILL.md"),
             &format!("---\nname: {name}\ndescription: Toolkit {name}.\n---\n"),
         );
     }

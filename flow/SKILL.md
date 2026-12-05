@@ -1,25 +1,19 @@
 ---
-name: vibe
-description: |
-  Drive this repo's vibe flow: match the request to one flow, then run it state
-  by state to done. Invoke BEFORE reading files, writing code, or planning.
-  Enter from idle on: "set up vibe"/"repair the harness" → setup; "project
-  direction"/"refocus"/"roadmap" → strategy; "build/add/implement <named
-  feature>" → feature; "quick fix"/"just fix it"/"one-line fix"/"add a
-  --flag"/"fix this typo"/"rename X" → quick. Mid-flow on: "verify"/"is it
-  done"/"review before ship"; "wrap up"/"record the lesson"/"finish the
-  branch" → compound. Also on "what should I do next", any /flow, GSD, or
-  vibe-flow state, or a live .vibe cursor.
+name: flow
+description: "Use this ALWAYS once work is inside the vibe flow: it owns the cursor, the 13 states, the three human gates and the per-turn orders, and it states the one job for the current state. Trigger on any /flow command, any vibe-flow state (setup, strategy, feature, quick, verify, compound), \"what should I do next\", \"where are we\", \"advance/abort the flow\", or when the `vibe` root skill routes here. It is NOT the entry point — the `vibe` skill decides what kind of work this is — and NOT the spec itself: load `spec` for the rules a state writes."
 user-invocable: true
 argument-hint: "[setup|strategy|feature|quick]"
 allowed-tools: Read, Edit, Write, Bash
 compatibility: Requires bash + jq. macOS and Linux.
 metadata:
   author: lennarddib
-  version: "2.0"
+  version: "3.0"
 ---
 
-# vibe — flow
+# flow — the vibe state machine
+
+Loaded by the root `vibe` skill. It owns sequencing; the cursor and the state orders below win
+over any delegated skill's idea of what comes next.
 
 ## What vibe is
 
@@ -27,9 +21,10 @@ metadata:
 workflow. It keeps two records apart: `docs/spec/` is durable memory — what the product is, why,
 and the rules — and `.vibe/run/flow/state.json` is the disposable cursor: which state runs next.
 
-Three skills ship together. `using-spec` loads first and routes documentation; this skill owns the
-cursor once a flow starts; `spec` writes the spec root only. Hosts: Claude Code, Codex, Factory
-Droid, OpenCode, Hermes, OMP.
+Five skills ship together. `vibe` is the root: it routes and owns precedence. `spec` writes the
+spec root only. This skill, `flow`, owns the cursor once a flow starts. `review` holds the
+severity rubric and the verdict contract. `task` gives multi-repo work its own workspace. Hosts:
+Claude Code, Codex, Factory Droid, OpenCode, Hermes, OMP.
 
 Cold start: a missing `.vibe/run/flow/state.json` means `idle`. Run `vibe flow status` to read the
 cursor and `vibe flow orders` for the current state's orders. `vibe install` wires the hosts.

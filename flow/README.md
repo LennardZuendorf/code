@@ -4,7 +4,8 @@
 > plugin in v0.4 — see the root [README](../README.md) and [docs/spec/plan.md](../docs/spec/plan.md). Everything below describes what ships today.
 
 > **For humans.** This README is the standalone guide to the flow half of vibe kit.
-> Agents route through [SKILL.md](SKILL.md) — the `vibe` skill router — instead.
+> Agents start at the root `vibe` skill, which routes here; the state machine's own
+> procedures are [SKILL.md](SKILL.md), the `flow` skill.
 
 The **vibe flow** is a state-machine workflow that installs into **Claude Code,
 Codex, Factory Droid, OpenCode, Hermes and OMP**. It turns a loose "coding with an
@@ -38,7 +39,7 @@ vibe install --claude --local   # name hosts with flags: --claude --codex --droi
 `install.sh` is only a bootstrapper: it downloads and checksums the `vibe` release
 for your platform and links `vibe-spec` and `vibe-flow` beside it. `vibe install`
 does the wiring. For Claude Code, Codex and Droid it installs the embedded plugin
-through the agent's own plugin CLI (the plugin carries the hooks and the four
+through the agent's own plugin CLI (the plugin carries the hooks and the five
 skills); OpenCode and OMP get a hook shim; Hermes is config-only. `--local` also
 merges the `AGENTS.md` instructions block and seeds and gitignores the flow cursor.
 Check health any time:
@@ -161,8 +162,8 @@ working-tree activity contradicts the cursor (git-derived), leaving the orders
 block byte-stable on every no-drift turn. Resolve orders manually with:
 
 ```bash
-bash .agents/skills/vibe/scripts/orders.sh            # current state
-bash .agents/skills/vibe/scripts/orders.sh feature.impl  # an explicit state
+bash .agents/skills/flow/scripts/orders.sh            # current state
+bash .agents/skills/flow/scripts/orders.sh feature.impl  # an explicit state
 ```
 
 Only `idle` keeps an inline inject, as the skill-less fallback.
@@ -341,7 +342,7 @@ The *authoritative* state lists are in the file, and `policy render` prints them
 this README deliberately does not copy them.
 
 ```bash
-bash .agents/skills/vibe/scripts/detect-context.sh decide docs/spec/product.md
+bash .agents/skills/flow/scripts/detect-context.sh decide docs/spec/product.md
 ```
 
 **What the teeth actually reach — three honest caveats:**
@@ -365,7 +366,7 @@ bash .agents/skills/vibe/scripts/detect-context.sh decide docs/spec/product.md
 
 ## Scripts
 
-All under `.agents/skills/vibe/scripts/` at runtime.
+All under `.agents/skills/flow/scripts/` at runtime.
 
 | Script | Role |
 |---|---|
@@ -394,11 +395,11 @@ dependency degrades gracefully — a missing one warns, never hard-fails.**
 
 ## File map
 
-The flow half. Addressed at runtime under `.agents/skills/vibe/`.
+The flow half. Addressed at runtime under `.agents/skills/flow/`.
 
 | Path | What it is |
 |---|---|
-| [SKILL.md](SKILL.md) | the `vibe` flow procedures, doctrine, and D12 orders blocks |
+| [SKILL.md](SKILL.md) | the `flow` procedures, doctrine, and D12 orders blocks |
 | [state-machine.json](state-machine.json) | static machine — states, skills, `style`, `next` (data, not prose) |
 | [state.example.json](state.example.json) | cursor template; copy to `state.json` to test transitions |
 | `state.json` | runtime cursor — gitignored; created by `vibe install --local`, moved by `vibe flow state set` |
@@ -416,7 +417,7 @@ The flow half. Addressed at runtime under `.agents/skills/vibe/`.
 
 - [the root README](https://github.com/LennardZuendorf/vibe#readme) — the umbrella: the spec/flow split and install.
 - [`spec/README.md`](https://github.com/LennardZuendorf/vibe/blob/main/spec/README.md) — the other half: the spec framework.
-- [SKILL.md](SKILL.md) — the router agents actually follow.
+- [SKILL.md](SKILL.md) — the flow skill the agents follow once the root `vibe` routes here.
 
 ### Runtime migration compatibility (F5/F6)
 
