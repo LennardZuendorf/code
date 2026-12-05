@@ -24,7 +24,7 @@ fallback, and narrows what the flow offers there.
 
 | | |
 |---|---|
-| **Owns** | `crates/vibe/src/repoinit.rs`, `crates/vibe/src/localstate.rs`, `crates/vibe/src/cmd/uninstall.rs`, `crates/vibe/src/cmd/doctor.rs`, `crates/vibe-flow/src/orders.rs`, `crates/vibe-flow/src/machine.rs`, `crates/vibe-flow/src/agents_md.rs`, the matching tests, `docs/spec/features/spec-less-mode/**`, and the `spec-less-mode` row in `docs/spec/plan.md`; the spec-less clauses in the shared flow/spec prose and machine data are coordinated edits under their current owners |
+| **Owns** | `crates/vibe/src/repoinit.rs`, `crates/vibe/src/localstate.rs`, `crates/vibe-flow/src/orders.rs`, `crates/vibe-flow/src/machine.rs`, `crates/vibe-flow/src/agents_md.rs`, the matching tests, `docs/spec/features/spec-less-mode/**`, and the `spec-less-mode` row in `docs/spec/plan.md`; the `spec-less` note in `cmd/doctor.rs` and the `specMode` key-drop in `cmd/uninstall.rs` are coordinated edits inside `plugin-defaults`' files (SF14: one owner per path), as are the spec-less clauses in the shared flow/spec prose and machine data |
 | **Does not own** | Creating or migrating a spec root, global spec storage, the spec skill's authoring guides, flow policy verdicts, or any other feature's files |
 
 ---
