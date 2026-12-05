@@ -1,6 +1,6 @@
 ---
 name: review
-description: Use when reviewing a change with vibe, or when acting as a review or verification agent: the severity rubric, the three stages and the answer contract.
+description: "Use this ALWAYS when reviewing or verifying a change with vibe, or when you are a review or verification agent: it holds the severity rubric, the three stages, the answer contract, and the rule that a finding must be disproved before it blocks. Trigger on \"review this\", \"verify the change\", \"is it done\", \"what blocks the merge\", the flow's verify state, or any `vibe-flow review` run. NOT for writing the fix — route that to `spec` or `flow` — and NOT a substitute for running the tests: a green suite is evidence, not a verdict."
 ---
 
 # review
