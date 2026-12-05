@@ -4,6 +4,16 @@
 brew install {{TAP_NAME}}/vibe-kit
 ```
 
+## After installing
+
+`brew install` only provides the binary. Wire it into your agents next:
+
+```sh
+vibe install            # the agents it detects; --all for every host
+vibe install --local    # or just the current repository
+vibe doctor             # shows what is connected and what is missing
+```
+
 The formula is `vibe-kit`; the command it installs is `vibe`. It also creates
 `vibekit`, `vibe-spec` and `vibe-flow` as symlinks to the same binary — `vibekit` for
 when another tool already owns the name `vibe`, and the two legacy names so existing

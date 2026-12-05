@@ -40,6 +40,10 @@ class VibeKit < Formula
 
   def caveats
     <<~EOS
+      Next, wire vibe into your agents:
+        vibe install
+        vibe doctor
+
       The product is Vibe Kit; the command is `vibe`. `vibekit` is a symlink to the
       same binary for when another tool already owns the name `vibe`, and `vibe-spec`
       / `vibe-flow` are kept so existing scripts and hooks keep working.
