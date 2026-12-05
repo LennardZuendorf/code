@@ -1,13 +1,13 @@
 # The spec framework
 
 > **For humans.** This README is the standalone guide to the spec half of vibe kit.
-> Agents read [SKILL.md](SKILL.md) instead — it is the router they route through.
+> Agents read [SKILL.md](SKILL.md) instead — the spec layer the root `vibe` skill routes to.
 
 The **spec framework** is a durable planning layer for a codebase. It teaches an
 agent (or a human) to keep design docs that are *current*, not a backlog: what you
 are building (product), how it is built (tech), the visual / interaction language
-(design), and the order of work (plan). It ships as the `spec` skill, the `using-spec` session router, two agents and
-hooks. The central `vibe spec` command and compatibility `vibe-spec` share one
+(design), and the order of work (plan). It ships as the `spec` skill, two agents and hooks; the
+root `vibe` skill routes to it, and the spec SessionStart hook injects that root's routing block. The central `vibe spec` command and compatibility `vibe-spec` share one
 Rust application layer for queries, authoring and validation. The current branch
 also implements registered storage and local stdio MCP; shipping remains gated.
 Installed skills and hooks still need the compatibility binary they invoke.
@@ -290,13 +290,11 @@ the docs, templates, and validator are identical.
 
 ## File map
 
-Everything below is the `spec` skill, addressed at runtime under
-`.agents/skills/spec/` (and `.agents/skills/using-spec/`).
+Everything below is the `spec` skill, addressed at runtime under `.agents/skills/spec/`.
 
 | Path | What it is |
 |---|---|
-| [SKILL.md](SKILL.md) | Skill router: routing table, layers, wrap-up, roles |
-| `using-spec` | Session-start router: source `spec/using-spec/SKILL.md`; packaged/runtime sibling `../using-spec/SKILL.md` |
+| [SKILL.md](SKILL.md) | Spec layer: routing table between `strategy.md` and `feature.md`, layers, wrap-up, roles |
 | [strategy.md](strategy.md) | Root-layer authoring guide |
 | [feature.md](feature.md) | Fallback feature-layer authoring flow |
 | [reference/](reference/) | Per-doc writing guides (`product`, `tech`, `design`, `plan`) and [templates/](reference/templates/) |

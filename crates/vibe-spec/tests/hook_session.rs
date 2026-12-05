@@ -1,4 +1,4 @@
-//! `vibe-spec hook session-start`: the using-spec router (P4-R6).
+//! `vibe-spec hook session-start`: the root `vibe` routing block (P4-R6).
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
 
 mod common;
@@ -38,7 +38,7 @@ fn claude_shape() {
     assert_eq!(h["hookEventName"], "SessionStart");
     let ctx = h["additionalContext"].as_str().unwrap();
     assert!(ctx.starts_with("<EXTREMELY_IMPORTANT>"), "{ctx}");
-    assert!(ctx.contains("using-spec"), "{ctx}");
+    assert!(ctx.contains("vibe is the entry point"), "{ctx}");
     assert!(ctx.ends_with("</EXTREMELY_IMPORTANT>"), "{ctx}");
     let (_, v) = run(&p, &[("CLAUDE_PLUGIN_ROOT", "/x")]);
     assert!(v["hookSpecificOutput"]["additionalContext"].is_string());
@@ -67,8 +67,8 @@ fn writes_the_session_marker() {
 
 #[test]
 fn no_root_is_silent() {
-    // skill-revision/17: using-spec scopes itself to "a repo that keeps a
-    // spec"; the router must not push the spec skill into a foreign repo.
+    // skill-revision/17: the router is scoped to "a repo that keeps a spec";
+    // it must not push the skill set into a foreign repo.
     let p = common::project("session-noroot");
     for env in [
         &[][..],
@@ -99,14 +99,23 @@ fn a_bad_config_still_routes() {
 #[test]
 fn skill_is_within_budget() {
     // A Windows checkout may convert the file to CRLF.
-    let text = fs::read_to_string(common::repo().join("spec/using-spec/SKILL.md"))
+    let text = fs::read_to_string(common::repo().join("vibe/SKILL.md"))
         .unwrap()
         .replace("\r\n", "\n");
     let rest = text.strip_prefix("---\n").unwrap();
-    let (front, body) = rest.split_once("\n---\n").unwrap();
-    assert!(front.lines().any(|l| l == "name: using-spec"), "{front}");
-    let words = body.split_whitespace().count();
+    let (front, _) = rest.split_once("\n---\n").unwrap();
+    assert!(front.lines().any(|l| l == "name: vibe"), "{front}");
+    let block = text
+        .split_once("<!-- vibe:route -->\n")
+        .and_then(|(_, rest)| rest.split_once("\n<!-- /vibe:route -->"))
+        .map(|(block, _)| block)
+        .expect("vibe/SKILL.md carries a vibe:route block");
+    let words = block.split_whitespace().count();
     assert!(words <= 250, "{words} words");
+    assert!(
+        block.contains("Invoke `vibe` before you read files"),
+        "the injected block must carry the invoke-before rule"
+    );
 }
 
 const LINE_SYMLINK: &str = "vibe-spec hook session-start: marker skipped — ";
@@ -114,7 +123,7 @@ const LINE_SYMLINK: &str = "vibe-spec hook session-start: marker skipped — ";
 fn injected(v: &Value) -> bool {
     v["additionalContext"]
         .as_str()
-        .is_some_and(|c| c.contains("using-spec"))
+        .is_some_and(|c| c.contains("vibe is the entry point"))
 }
 
 #[cfg(unix)]
