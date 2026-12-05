@@ -231,9 +231,15 @@ mod review_binding {
     use std::path::PathBuf;
     use std::process::{Command, Stdio};
     use support::{paths_for, scratch};
+    use vibe_core::testscratch::Scratch;
 
     const RUN_ID: &str = "rev-0123456789ab-1";
-    const ABORT: &str =
+    const ABORT: &str = "  not verifying? abort with: vibe flow state set idle\n";
+    /// The frozen fallback still prints the retired `set-state.sh` abort hint; the
+    /// port re-pointed it to `vibe flow state set` (design 7) and the divergence is
+    /// pinned in `tests/parity/flow.json`. Normalise only that line so review
+    /// binding stays a byte-for-byte comparison.
+    const LEGACY_ABORT: &str =
         "  not verifying? abort with: bash .agents/skills/vibe/scripts/set-state.sh idle\n";
     const RERUN: &str = "  re-run the review with: vibe-flow review --record\n";
 
@@ -266,7 +272,7 @@ mod review_binding {
     }
 
     struct Bound {
-        root: PathBuf,
+        root: Scratch,
         receipt: PathBuf,
         verdict_file: PathBuf,
     }
@@ -345,7 +351,7 @@ mod review_binding {
     }
 
     /// A PATH farm of the tools the bash suites' `mkshim` links, minus `jq`.
-    fn no_jq_path() -> PathBuf {
+    fn no_jq_path() -> Scratch {
         let dir = scratch("no-jq-farm");
         let path = std::env::var_os("PATH").unwrap_or_default();
         for tool in [
@@ -426,7 +432,10 @@ mod review_binding {
         assert_eq!(String::from_utf8_lossy(&out.stdout), "");
         (
             u8::try_from(out.status.code().expect("exit code")).expect("u8 code"),
-            without_pred3(&String::from_utf8_lossy(&out.stderr), "vibe-gate: "),
+            without_pred3(
+                &String::from_utf8_lossy(&out.stderr).replace(LEGACY_ABORT, ABORT),
+                "vibe-gate: ",
+            ),
             without_pred3(&relay(root), "gate: "),
         )
     }

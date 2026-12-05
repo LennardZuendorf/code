@@ -5,7 +5,7 @@
 mod support;
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use serde_json::json;
@@ -36,7 +36,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
-fn sandbox(name: &str) -> PathBuf {
+fn sandbox(name: &str) -> vibe_core::testscratch::Scratch {
     let dir = support::scratch(name);
     git(&dir, &["init", "-q", "-b", "main"]);
     for (k, v) in [
@@ -449,7 +449,7 @@ fn brief_sensitive_paths_cover_agent_config_and_settings() {
     assert!(!got.contains(&"src/lib.rs".to_string()));
 }
 
-fn diff_sandbox(name: &str) -> (PathBuf, String) {
+fn diff_sandbox(name: &str) -> (vibe_core::testscratch::Scratch, String) {
     let dir = sandbox(name);
     write(&dir, ".gitignore", "ignored.log\n");
     write(&dir, "src/old.rs", "fn old() {}\nfn keep() {}\n");
@@ -567,7 +567,7 @@ fn diff_is_cut_at_the_cap_and_the_cut_is_reported() {
     assert!(!small.cut && small.cut_note().is_none());
 }
 
-fn sandbox_small() -> PathBuf {
+fn sandbox_small() -> vibe_core::testscratch::Scratch {
     let dir = sandbox("diff-small");
     write(&dir, "a.rs", "x\n");
     commit(&dir, "base");

@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::{
     fs,
     io::Write,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Stdio},
     time::SystemTime,
 };
@@ -145,7 +145,7 @@ fn blocking_fx(run_id: &str) -> Fx {
     )
 }
 
-fn open_run(label: &str) -> (PathBuf, FlowPaths, RunHandle) {
+fn open_run(label: &str) -> (vibe_core::testscratch::Scratch, FlowPaths, RunHandle) {
     let root = support::scratch(label);
     let paths = support::paths_for(&root);
     let run = Store::new(&paths)
