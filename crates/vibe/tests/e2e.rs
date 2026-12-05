@@ -512,7 +512,7 @@ fn e2e_hermes_loads_the_merged_config() {
     assert!(!home.path(".hermes/shell-hooks-allowlist.json").exists());
     let skills = real_cli(&home, "hermes", &["skills", "list"]);
     assert_ok(&skills);
-    assert!(skills.text().contains("using-spec"), "{}", show(&skills));
+    assert!(skills.text().contains("task"), "{}", show(&skills));
     let mcp = real_cli(&home, "hermes", &["mcp", "list"]);
     assert_ok(&mcp);
     let text = mcp.text();

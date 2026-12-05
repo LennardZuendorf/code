@@ -5,11 +5,11 @@ worktree on one shared branch, with a generated instruction block, a task-level 
 outside every repository, and one flow cursor. Work that is interrupted resumes instead of
 restarting, and the main checkout is never left half-finished.
 
-This is a **CLI surface with no agent instructions**. The five verbs are deterministic
-commands; none of them composes a prompt or asks an agent to decide anything. That is why
-`tasks/` ships no `SKILL.md`: there is no agent-facing text to package, and a skill here would
-promise behaviour the binary does not have. The flow skill (`vibe`) already tells an agent when
-to start, inspect, archive or remove a workspace.
+This is a **CLI surface with an agent-facing half**. The five verbs are deterministic commands;
+none of them composes a prompt or asks an agent to decide anything. The agent-facing half is
+[SKILL.md](SKILL.md) (shipped as the `task` skill): when to reach for a workspace, the five
+verbs, where state lives, and the fact that a task carries its own flow cursor. This README is
+the human half: every refusal, destination and caveat the skill only summarises.
 
 Normative design: [docs/spec/tech/cli/cli-worktree.md](../docs/spec/tech/cli/cli-worktree.md)
 and [D54](../docs/spec/decisions/d54-task-workspaces-and-the-full-vibe-cli.md).
