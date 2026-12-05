@@ -24,7 +24,7 @@ install|uninstall|doctor`, `store` and bare `sync` do not exist and exit 2 befor
 Bare `vibe config` shows usage and exits 2 without effects.
 
 `vibe review <args>` forwards the whole tail (help and `--` included) to `vibe-flow review`, preferring the sibling binary and relaying its exit code; with neither on `PATH` it exits 1.
-No new crate edge: `vibe` depends only on `vibe-spec`.
+Review adds no crate edge: `vibe` already links `vibe-spec` and `vibe-flow`.
 
 Embedded `vibe spec`
 needs no peer or Node; `VIBE_SPEC_BIN` is deprecated and ignored. Raw spec arguments preserve OS strings and `--`. Compatibility

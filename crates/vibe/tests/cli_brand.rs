@@ -37,7 +37,7 @@ fn help_is_plain_and_grouped_without_a_tty() {
     for row in [
         "USAGE  vibe <command> [flags]",
         "SET UP   install - uninstall - doctor",
-        "WORK     spec - flow - task",
+        "WORK     spec - flow - review - task",
         "CONFIG   config",
         "Docs and issues: github.com/LennardZuendorf/vibe",
     ] {

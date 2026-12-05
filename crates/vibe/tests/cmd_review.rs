@@ -147,7 +147,7 @@ fn help_lists_review() {
 }
 
 #[test]
-fn vibe_has_no_vibe_flow_dependency() {
+fn review_adds_no_tool_crate_edge() {
     let manifest =
         fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
     let mut in_table = false;
@@ -168,5 +168,11 @@ fn vibe_has_no_vibe_flow_dependency() {
         deps.iter().any(|d| d == "vibe-spec"),
         "population: {deps:?}"
     );
-    assert!(!deps.iter().any(|d| d.contains("vibe-flow")), "{deps:?}");
+    // main already links vibe-flow for the embedded `vibe flow`; the review
+    // forwarder must not add a third tool-crate edge.
+    assert!(
+        deps.iter().any(|d| d == "vibe-flow"),
+        "population: {deps:?}"
+    );
+    assert!(!deps.iter().any(|d| d == "vibe-instruct"), "{deps:?}");
 }
