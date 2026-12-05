@@ -12,6 +12,7 @@ pub mod report;
 pub mod run;
 pub mod scratch;
 pub mod settings;
+pub mod skill;
 pub mod spawn;
 pub mod stage;
 pub mod store;

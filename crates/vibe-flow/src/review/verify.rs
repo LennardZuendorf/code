@@ -13,6 +13,7 @@
 //! that falls past the cap fails closed.
 use super::brief::{self, BriefContext, Role};
 use super::finding::{Finding, FindingVerdict, Severity, StageId};
+use super::skill;
 use super::stage::{Raised, Shared, ask, changed_for, diff_for, tier, workspace};
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -95,9 +96,15 @@ fn parse_answer(v: &Value) -> Result<Answer, Vec<String>> {
     }
 }
 
-const TASK: &str = "Try to disprove the finding above. Read the cited code and what it calls. Answer confirmed when the code behaves as claimed, rejected when it does not, disputed when you can neither confirm nor reject it. A disputed answer must name, in check, the one thing a human must check. Re-rate severity only when the rubric says the finding is rated wrongly. Set acknowledged to true only when the ticket or spec already discloses the finding in full.";
+/// The verifier's order, read from the skill.
+pub fn task() -> String {
+    skill::section("vibe:review:task-verifier")
+}
 
-const RERAISED: &str = "A person dismissed this finding earlier. The reviewer raised it again and says the code got worse since. Reject it unless the code now shows a worse defect than when it was dismissed.\n";
+/// The order for a dismissed finding the reviewer raised again.
+pub fn reraised() -> String {
+    skill::section("vibe:review:reraised")
+}
 
 fn verify_one(sh: &Shared, idx: usize, raised: &Raised) -> Result<Answer, String> {
     let ws = workspace(sh, &raised.wts, &format!("v{idx}"))?;
@@ -122,11 +129,12 @@ fn verify_one(sh: &Shared, idx: usize, raised: &Raised) -> Result<Answer, String
     let mut prompt = brief.text().to_string();
     if raised.reraised {
         prompt.push_str("\n## Earlier dismissal\n");
-        prompt.push_str(RERAISED);
+        prompt.push_str(&reraised());
+        prompt.push('\n');
     }
     prompt.push_str("\n## Your task\n");
     prompt.push_str(&ws.layout);
-    prompt.push_str(TASK);
+    prompt.push_str(&task());
     prompt.push('\n');
     ask(sh, &ws.cwd, &prompt, tier(sh, "sonnet"), &parse_answer).map(|(a, _)| a)
 }
