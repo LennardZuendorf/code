@@ -91,37 +91,29 @@ impl Env for MapEnv {
     }
 }
 
-fn surface_ids() -> Vec<String> {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/reference/host-surfaces.json");
-    let v: serde_json::Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
-    v["hosts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|h| h["id"].as_str().unwrap().to_string())
-        .collect()
-}
+/// The four reviewer hosts and their CLI binaries. `flow/reference/host-surfaces.json`, which
+/// these profiles used to mirror, was retired with plugin generation (#141); this table is
+/// the pin now.
+const HOSTS: [(&str, &str); 4] = [
+    ("claude", "claude"),
+    ("codex", "codex"),
+    ("droid", "droid"),
+    ("opencode", "opencode"),
+];
 
 #[test]
 fn host_profile_ids_match_host_surfaces() {
-    let mut want = surface_ids();
-    assert!(want.len() >= 4, "host-surfaces.json lost hosts: {want:?}");
-    let mut got: Vec<String> = host::ids().iter().map(|s| (*s).to_string()).collect();
-    want.sort();
-    got.sort();
+    let want: Vec<&str> = HOSTS.iter().map(|(id, _)| *id).collect();
+    let mut got: Vec<&str> = host::ids();
+    got.sort_unstable();
     assert_eq!(got, want);
 }
 
 #[test]
 fn host_profiles_name_their_binary_and_source() {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../flow/reference/host-surfaces.json");
-    let v: serde_json::Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
-    for h in v["hosts"].as_array().unwrap() {
-        let id = h["id"].as_str().unwrap();
+    for (id, cli) in HOSTS {
         let p = host::resolve(Some(id), &MapEnv::new(&[])).unwrap();
-        assert_eq!(p.binary, h["cli"].as_str().unwrap(), "{id}");
+        assert_eq!(p.binary, cli, "{id}");
         assert!(!p.verified_against.is_empty(), "{id}");
     }
 }
@@ -220,8 +212,8 @@ fn host_unknown_flag_is_a_usage_error_listing_ids() {
     assert!(matches!(err, ResolveError::Unknown { .. }));
     let msg = err.to_string();
     assert!(msg.contains("nope"), "{msg}");
-    for id in surface_ids() {
-        assert!(msg.contains(&id), "{msg} lacks {id}");
+    for (id, _) in HOSTS {
+        assert!(msg.contains(id), "{msg} lacks {id}");
     }
 }
 
@@ -230,8 +222,8 @@ fn host_no_flag_and_no_marker_is_a_usage_error_listing_ids() {
     let err = host::resolve(None, &MapEnv::new(&[])).unwrap_err();
     assert!(matches!(err, ResolveError::Undetermined { .. }));
     let msg = err.to_string();
-    for id in surface_ids() {
-        assert!(msg.contains(&id), "{msg} lacks {id}");
+    for (id, _) in HOSTS {
+        assert!(msg.contains(id), "{msg} lacks {id}");
     }
 }
 
