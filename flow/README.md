@@ -38,7 +38,7 @@ vibe install --claude --local   # name hosts with flags: --claude --codex --droi
 `install.sh` is only a bootstrapper: it downloads and checksums the `vibe` release
 for your platform and links `vibe-spec` and `vibe-flow` beside it. `vibe install`
 does the wiring. For Claude Code, Codex and Droid it installs the embedded plugin
-through the agent's own plugin CLI (the plugin carries the hooks and the three
+through the agent's own plugin CLI (the plugin carries the hooks and the four
 skills); OpenCode and OMP get a hook shim; Hermes is config-only. `--local` also
 merges the `AGENTS.md` instructions block and seeds and gitignores the flow cursor.
 Check health any time:

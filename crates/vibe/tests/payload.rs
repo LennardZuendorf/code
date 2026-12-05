@@ -290,7 +290,7 @@ fn skills_copied_not_symlinked() {
     assert!(links.is_empty(), "codex and droid drop symlinks: {links:?}");
 
     for host in ["claude", "codex", "droid"] {
-        for skill in ["spec", "using-spec", "vibe"] {
+        for skill in ["spec", "using-spec", "vibe", "review"] {
             let skill_md = tree
                 .get(&format!("{host}/skills/{skill}/SKILL.md"))
                 .unwrap_or_else(|| panic!("{host}: no skills/{skill}/SKILL.md"));
@@ -324,6 +324,8 @@ fn skills_copied_not_symlinked() {
             "spec/agents/spec-health.md",
         ),
         ("skills/using-spec/SKILL.md", "spec/using-spec/SKILL.md"),
+        ("skills/review/SKILL.md", "review/SKILL.md"),
+        ("skills/review/README.md", "review/README.md"),
     ] {
         let Some(Entry::File { bytes, .. }) = tree.get(&format!("claude/{shipped}")) else {
             panic!("claude/{shipped} missing");
@@ -388,6 +390,7 @@ fn no_tests_or_source_only_artifacts_are_embedded() {
         "skills/spec/reference/layered.md",
         "skills/spec/scripts/validate.sh",
         "skills/using-spec/SKILL.md",
+        "skills/review/SKILL.md",
     ] {
         assert!(
             embedded.contains(&must),

@@ -289,7 +289,7 @@ fn worktree_run_state_untouched() {
 }
 
 fn common_kit(home: &Home) -> String {
-    for name in ["spec", "vibe", "using-spec"] {
+    for name in ["spec", "vibe", "using-spec", "review"] {
         home.write(
             &format!("kit/{name}/SKILL.md"),
             &format!("---\nname: {name}\ndescription: Toolkit {name}.\n---\n"),

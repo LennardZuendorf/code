@@ -137,7 +137,7 @@ pub fn resolve_scope(local: Option<Option<&Path>>, cwd: &Path) -> Result<Scope, 
     }
 }
 
-const TOOLKIT_SKILLS: [&str; 3] = ["spec", "vibe", "using-spec"];
+const TOOLKIT_SKILLS: [&str; 4] = ["spec", "vibe", "using-spec", "review"];
 
 fn is_toolkit(dir: &Path) -> bool {
     TOOLKIT_SKILLS

@@ -138,6 +138,7 @@ fn install_fresh_home_wires_all_four() {
         ".claude/skills/a",
         ".agents/skills/vibe",
         ".agents/skills/using-spec",
+        ".agents/skills/review",
         ".agents/skills/a",
     ] {
         assert!(is_link(&home, rel), "{rel}");
