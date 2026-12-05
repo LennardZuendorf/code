@@ -1,6 +1,6 @@
 ---
 name: flow
-description: "Use this ALWAYS once work is inside the vibe flow: it owns the cursor, the 13 states, the three human gates and the per-turn orders, and it states the one job for the current state. Trigger on any /flow command, any vibe-flow state (setup, strategy, feature, quick, verify, compound), \"what should I do next\", \"where are we\", \"advance/abort the flow\", or when the `vibe` root skill routes here. It is NOT the entry point — the `vibe` skill decides what kind of work this is — and NOT the spec itself: load `spec` for the rules a state writes."
+description: "Use this ALWAYS once work is inside the vibe flow: it owns the cursor, the 13 states, the three human gates and the per-turn orders. Trigger on any /flow command, any vibe-flow state, "what should I do next", "where are we", "advance/abort the flow", or when the `vibe` root skill routes here. NOT the entry point - the `vibe` skill decides what kind of work this is - and NOT the spec itself: load `spec` for the rules a state writes."
 user-invocable: true
 argument-hint: "[setup|strategy|feature|quick]"
 allowed-tools: Read, Edit, Write, Bash

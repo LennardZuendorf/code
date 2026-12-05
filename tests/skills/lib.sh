@@ -44,7 +44,11 @@ desc_of() {
     d && /^[A-Za-z][A-Za-z0-9_-]*:/ { d = 0 }
     d { line = $0; sub(/^[ \t]+/, "", line); sub(/[ \t]+$/, "", line)
         if (line != "") out = (out == "" ? line : out " " line) }
-    END { sub(/[ \t]+$/, "", out); print out }
+    END {
+      gsub(/\\n/, " ", out)
+      gsub(/\\"/, "\"", out)
+      sub(/^"/, "", out); sub(/"$/, "", out)
+      sub(/[ \t]+$/, "", out); print out }
   ' "$1"
 }
 
@@ -55,7 +59,15 @@ lint_description() {
   n="${#d}"
   if [[ "$n" -gt 500 ]]; then echo "$1: description is $n chars (max 500)"; bad=1; fi
   if [[ "$d" == *"<"* || "$d" == *">"* ]]; then echo "$1: description has an angle bracket"; bad=1; fi
-  if printf '%s' "$d" | grep -Eiq "(^|[^A-Za-z])(I|I'm|I'll|I've|my|we|our)([^A-Za-z]|$)"; then
+  # The rule is about the authoring voice, not about content: a description may
+  # QUOTE the user ("where are we", "archive my task") because that is how a
+  # trigger is written. Strip double-quoted spans before judging the voice, so
+  # the check still fails an author who writes "I built this" in their own words.
+  local voice
+  # The extractor keeps YAML's escaped quotes (\"), so unescape before stripping
+  # the spans, otherwise the pattern matches their boundary and leaves the text.
+  voice="$(printf '%s' "$d" | sed 's/"[^"]*"//g')"
+  if printf '%s' "$voice" | grep -Eiq "(^|[^A-Za-z])(I|I'm|I'll|I've|my|we|our)([^A-Za-z]|$)"; then
     echo "$1: description is in the first person"; bad=1
   fi
   if [[ "${2:-}" != "assertive" && "$d" != *"Use when"* ]]; then
