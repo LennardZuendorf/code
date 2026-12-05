@@ -3,7 +3,7 @@ type: tech
 applies:
   - "crates/vibe/**"
   - "vibe/**"
-updated: 2026-11-29
+updated: 2026-12-04
 ---
 
 # The vibe binary
@@ -17,11 +17,14 @@ concern vocabulary stays out of `vibe-core`. This is the direction of
 
 `vibe config` exposes four store operations: `init`, `import-mcp`, `status`, `sync`;
 see [Global store and projection](cli-store.md). Top-level commands are `config`,
-`install`, `uninstall`, `doctor`, `hook`, `spec`, `flow`, `task` and generated `help`.
-The installer release keeps `install`, `uninstall` and `doctor` at the top level
-(D48 amended); `config install|uninstall|doctor`, `store` and bare `sync` do not
-exist and exit 2 before effects. Bare `vibe config` shows usage and exits 2 without effects.
-`config store` and `config hook` do not exist.
+`install`, `uninstall`, `doctor`, `hook`, `spec`, `flow`, `task`, `review` and
+generated `help`; `config store` and `config hook` do not exist. The installer release
+keeps `install`, `uninstall` and `doctor` at the top level (D48 amended); `config
+install|uninstall|doctor`, `store` and bare `sync` do not exist and exit 2 before effects.
+Bare `vibe config` shows usage and exits 2 without effects.
+
+`vibe review <args>` forwards the whole tail (help and `--` included) to `vibe-flow review`, preferring the sibling binary and relaying its exit code; with neither on `PATH` it exits 1.
+Review adds no crate edge: `vibe` already links `vibe-spec` and `vibe-flow`.
 
 Embedded `vibe spec`
 needs no peer or Node; `VIBE_SPEC_BIN` is deprecated and ignored. Raw spec arguments preserve OS strings and `--`. Compatibility

@@ -54,7 +54,17 @@ const REQUIRED_TASK = {
   workspace: ['age_days', 'feature', 'flow', 'id', 'phase', 'problems', 'repos', 'stale', 'state', 'transitions', 'uncommitted'],
   repo: ['ahead', 'behind', 'branch', 'name', 'uncommitted'],
 };
-const EXIT_CODES = { cli: ['0', '1', '2'], 'vibe-spec-query': ['3'], hook: ['0', '2'] };
+// Required sets and enums of review.schema.json; the severity and verdict sets are the contract the engine derives from.
+const REVIEW_REQUIRED = {
+  review: ['candidate', 'findings', 'host', 'run_id', 'stages', 'v', 'verdict'],
+  'review-candidate': ['base', 'digest'],
+  'review-stage': ['id', 'outcome'],
+  'review-finding': ['category', 'evidence', 'id', 'severity', 'stage', 'summary', 'verdict'],
+  'review-evidence': ['file', 'line'],
+};
+const REVIEW_SEVERITY = ['must_fix', 'should_fix', 'could_fix'];
+const REVIEW_VERDICT = ['passed', 'gaps_found', 'human_needed'];
+const EXIT_CODES = { cli: ['0', '1', '2'], 'vibe-spec-query': ['3'], hook: ['0', '2'], review: ['0', '1', '2', '3'] };
 const FLOOR = { schemas: 3, validPerQuery: 2, invalidPerQuery: 2 };
 
 const at = process.argv.indexOf('--dir');
@@ -186,6 +196,46 @@ for (const q of task ? TASK_DEFS : []) {
     if (v === undefined) continue;
     invalid += 1;
     if (validate(task, def, v).length === 0) errors.push(`task-status ${q}/invalid/${f}: validates, but must fail`);
+  }
+}
+
+const review = schemas['review.schema.json'];
+if (!review) errors.push('review.schema.json missing');
+else {
+  for (const [name, want] of Object.entries(REVIEW_REQUIRED)) {
+    const got = [...(review.$defs?.[name]?.required ?? [])].sort();
+    if (JSON.stringify(got) !== JSON.stringify(want)) errors.push(`review: ${name} requires ${JSON.stringify(got)}, contract pins ${JSON.stringify(want)}`);
+  }
+  const sev = review.$defs?.['review-finding']?.properties?.severity?.enum;
+  if (JSON.stringify(sev) !== JSON.stringify(REVIEW_SEVERITY)) errors.push(`review severity is ${JSON.stringify(sev)}, contract pins ${JSON.stringify(REVIEW_SEVERITY)}`);
+  const verdicts = review.$defs?.review?.properties?.verdict?.enum;
+  if (JSON.stringify(verdicts) !== JSON.stringify(REVIEW_VERDICT)) errors.push(`review verdict is ${JSON.stringify(verdicts)}, contract pins ${JSON.stringify(REVIEW_VERDICT)}`);
+  const def = review.$defs?.review;
+  if (!def) errors.push('review: $defs.review missing');
+  else {
+    if (def.properties?.v?.const !== 1 || !def.required?.includes('v')) errors.push('review must require "v" with const 1');
+    const base = join(dir, 'fixtures', 'review', 'review');
+    const goods = jsonFiles(join(base, 'valid'));
+    const bads = jsonFiles(join(base, 'invalid'));
+    if (goods.length < FLOOR.validPerQuery) errors.push(`review: ${goods.length} valid golden(s) (floor ${FLOOR.validPerQuery})`);
+    if (bads.length < FLOOR.invalidPerQuery) errors.push(`review: ${bads.length} invalid golden(s) (floor ${FLOOR.invalidPerQuery})`);
+    if (!goods.includes('unknown-field.json')) errors.push('review: valid/unknown-field.json missing');
+    for (const f of goods) {
+      const v = readJson(join(base, 'valid', f));
+      if (v === undefined) continue;
+      valid += 1;
+      const e = validate(review, def, v);
+      if (e.length) errors.push(`review/valid/${f}: ${e.join('; ')}`);
+      if (f === 'unknown-field.json' && !Object.keys(v ?? {}).some((k) => !(k in (def.properties ?? {})))) {
+        errors.push(`review/valid/unknown-field.json: holds no field outside the schema`);
+      }
+    }
+    for (const f of bads) {
+      const v = readJson(join(base, 'invalid', f));
+      if (v === undefined) continue;
+      invalid += 1;
+      if (validate(review, def, v).length === 0) errors.push(`review/invalid/${f}: validates, but must fail`);
+    }
   }
 }
 

@@ -864,6 +864,14 @@ function evidenceReceiptCheck(root, state, feature, tree, warn) {
     };
   }
 
+  const stale = receiptStaleness(root, receipt, receiptStat, tree);
+  if (stale) return stale;
+  return reviewBindingCheck(root, state, receipt, warn);
+}
+
+// Today's rule after existence: the receipt must be newer than every changed
+// path. undefined means the receipt rule passed.
+function receiptStaleness(root, receipt, receiptStat, tree) {
   // FAIL CLOSED on an undeterminable working tree (fix round 2). The receipt
   // exists, so the only question left is whether the tree moved under it — and
   // if git could not tell us (ENOBUFS on a huge untracked tree, a killed
@@ -927,6 +935,124 @@ function evidenceReceiptCheck(root, state, feature, tree, warn) {
           line(ABORT_HINT),
       };
     }
+  }
+  return undefined;
+}
+
+// The review half of predicate 2 (vibe-review/11), a twin of
+// review_binding_check in crates/vibe-flow/src/hook.rs and of the review block
+// in flow/hooks-fallback/stop-gate.sh: same rules, same bytes.
+//
+// Frontmatter: line 1 is exactly `---` and a later line among the first
+// FRONTMATTER_MAX_LINES is exactly `---`. NUL bytes are dropped first, because
+// the bash twin's `read` drops them.
+const FRONTMATTER_MAX_LINES = 32;
+const RERUN_HINT = '  re-run the review with: vibe-flow review --record';
+const REVIEW_RUN_RE = /^rev-[0-9a-f]{12}-[0-9]+$/;
+const VERDICT_RECORD_RE = /^\{"verdict":"(passed|gaps_found|human_needed)","candidate":"(git-object:[0-9a-f]{40,64})"\}\n$/;
+
+function frontmatter(bytes) {
+  const text = Buffer.from(bytes.filter((b) => b !== 0)).toString('utf8');
+  const lines = text.split('\n').slice(0, FRONTMATTER_MAX_LINES);
+  if (lines[0] !== '---') return undefined;
+  const close = lines.indexOf('---', 1);
+  return close === -1 ? undefined : lines.slice(1, close);
+}
+
+// The first `key:` line's value, trimmed of spaces and tabs.
+function frontValue(body, key) {
+  const prefix = `${key}:`;
+  const hit = body.find((l) => l.startsWith(prefix));
+  return hit === undefined ? undefined : hit.slice(prefix.length).replace(/^[ \t]+|[ \t]+$/g, '');
+}
+
+// Printable ASCII only, so the three twins print the same bytes.
+function shownFront(value) {
+  if (value === undefined) return '(none)';
+  return /^[ -~]*$/.test(value) ? `'${diagnosticValue(value)}'` : '(unprintable)';
+}
+
+// Runs only after the receipt rule passed. A receipt with no `run:` key keeps
+// the receipt rule alone. A store that exists but cannot be read falls back to
+// the receipt rule with a warn: losing one turn of enforcement is recoverable,
+// wedging a session is not.
+function reviewBindingCheck(root, state, receipt, warn) {
+  let bytes;
+  try {
+    bytes = fs.readFileSync(receipt);
+  } catch {
+    return undefined;
+  }
+  const body = frontmatter(bytes);
+  if (!body) return undefined;
+  const run = frontValue(body, 'run');
+  if (run === undefined) return undefined;
+  const head = (title) => line(`vibe-gate: BLOCKED — ${title}`) + line(`  receipt: ${diagnosticValue(receipt)}`);
+  if (!REVIEW_RUN_RE.test(run)) {
+    return {
+      stderr:
+        head('the evidence receipt names an invalid review run id.') +
+        line('  run: must match rev-<12 hex>-<number>') +
+        line(RERUN_HINT) +
+        line(ABORT_HINT),
+    };
+  }
+  const file = `${path.join(flowRuntimeDir(root), 'reviews')}${path.sep}${run}${path.sep}verdict.json`;
+  const unreadable = () => {
+    warn(`review run ${run}: verdict.json could not be read — applying the receipt rule only. (warn-only)`);
+    return undefined;
+  };
+  let absent;
+  try {
+    absent = cursorEntryAbsent(file);
+  } catch {
+    return unreadable();
+  }
+  if (absent) {
+    return {
+      stderr:
+        head('the evidence receipt is bound to a review run that does not exist.') +
+        line(`  run: ${run}`) +
+        line(`  missing: ${diagnosticValue(file)}`) +
+        line(RERUN_HINT) +
+        line(ABORT_HINT),
+    };
+  }
+  let record;
+  try {
+    record = fs.readFileSync(file).toString('latin1');
+  } catch {
+    return unreadable();
+  }
+  const m = VERDICT_RECORD_RE.exec(record);
+  if (!m) {
+    return {
+      stderr:
+        head("the review run's verdict.json is not the one-line record a review writes.") +
+        line(`  run: ${run}`) +
+        line(`  verdict file: ${diagnosticValue(file)}`) +
+        line(RERUN_HINT) +
+        line(ABORT_HINT),
+    };
+  }
+  const [, verdict, candidate] = m;
+  const frontVerdict = frontValue(body, 'verdict');
+  const frontCandidate = frontValue(body, 'candidate');
+  if (frontVerdict !== verdict || frontCandidate !== candidate) {
+    let text = head('the evidence receipt does not match its review run.') + line(`  run: ${run}`);
+    if (frontVerdict !== verdict) text += line(`  verdict: receipt ${shownFront(frontVerdict)} | run '${verdict}'`);
+    if (frontCandidate !== candidate) text += line(`  candidate: receipt ${shownFront(frontCandidate)} | run '${candidate}'`);
+    return { stderr: text + line(RERUN_HINT) + line(ABORT_HINT) };
+  }
+  if (verdict !== 'passed') {
+    const route = state === 'quick.verify' ? 'quick.fix' : 'feature.impl';
+    return {
+      stderr:
+        head(`the review verdict is ${verdict}, not passed.`) +
+        line(`  run: ${run}`) +
+        line(`  route the findings back with set-state.sh ${route} and fix them, or re-run the review with: vibe-flow review --record`) +
+        line(ABORT_HINT),
+    };
   }
   return undefined;
 }

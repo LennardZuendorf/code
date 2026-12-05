@@ -1,0 +1,1 @@
+{ "run_id": "rev-0123456789ab-1", "host": "claude", "candidate": { "digest": "git-object:0123456789abcdef0123456789abcdef01234567", "base": "a1b2c3d" }, "verdict": "passed", "stages": [], "findings": [] }

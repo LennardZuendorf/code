@@ -40,6 +40,7 @@
 # stdin with sed. The receipt existence/staleness logic is already file + git
 # based (no jq), so the block is byte-for-byte identical either way. Only the
 # warn-only nudge that needs the machine's `next` array is skipped without jq.
+# The review binding (vibe-review/11, review_binding_check) is pure bash too.
 #
 # Graceful degrade (R9): missing detect-context.sh / unreadable cursor -> the
 # affected check is skipped and the hook exits 0. stop_hook_active passes through
@@ -102,7 +103,8 @@ have_jq() { command -v jq >/dev/null 2>&1; }
 if have_jq; then
   STOP_ACTIVE="$(printf '%s' "$STDIN" | jq -r '.stop_hook_active // false' 2>/dev/null || echo false)"
 else
-  STOP_ACTIVE="$(printf '%s' "$STDIN" | sed -n 's/.*"stop_hook_active"[[:space:]]*:[[:space:]]*\(true\|false\).*/\1/p' | head -n1)"
+  # Portable BRE: BSD sed (macOS) has no \| alternation, so match only the true case.
+  STOP_ACTIVE="$(printf '%s' "$STDIN" | sed -n 's/.*"stop_hook_active"[[:space:]]*:[[:space:]]*true.*/true/p' | head -n1)"
   [[ -n "$STOP_ACTIVE" ]] || STOP_ACTIVE=false
 fi
 [[ "$STOP_ACTIVE" == "true" ]] && exit 0
@@ -153,6 +155,151 @@ diagnostic_value() {
     else out+="$ch"; fi
   done
   printf '%s' "$out"
+}
+
+REVIEW_RERUN="  re-run the review with: vibe-flow review --record"
+ABORT_LINE="  not verifying? abort with: bash .agents/skills/vibe/scripts/set-state.sh idle"
+
+# read_frontmatter <receipt> — the receipt's frontmatter body into FRONT_LINES:
+# line 1 is exactly `---` and a later line among the first 32 is exactly `---`.
+# Status 1 when there is none (or the receipt cannot be read). `read` drops
+# NUL bytes, so the Rust and JS twins drop them too. Pure bash: the no-jq
+# PATH farms carry no `tr` or `wc`.
+read_frontmatter() {
+  local n=0 l
+  FRONT_LINES=()
+  [[ -r "$1" ]] || return 1
+  while IFS= read -r l || [[ -n "$l" ]]; do
+    n=$((n + 1))
+    [[ "$n" -le 32 ]] || return 1
+    if [[ "$n" == 1 ]]; then
+      [[ "$l" == "---" ]] || return 1
+      continue
+    fi
+    [[ "$l" == "---" ]] && return 0
+    FRONT_LINES+=("$l")
+  done < "$1"
+  return 1
+}
+
+# front_value <key> — prints the first `<key>:` line's value from FRONT_LINES,
+# trimmed of spaces and tabs. Status 1 when no line has the key.
+front_value() {
+  local LC_ALL=C prefix="$1:" l v
+  for l in ${FRONT_LINES[@]+"${FRONT_LINES[@]}"}; do
+    [[ "$l" == "$prefix"* ]] || continue
+    v="${l#"$prefix"}"
+    while [[ "$v" == [[:blank:]]* ]]; do v="${v#?}"; done
+    while [[ "$v" == *[[:blank:]] ]]; do v="${v%?}"; done
+    printf '%s' "$v"
+    return 0
+  done
+  return 1
+}
+
+# shown_front <present 0|1> <value> — a receipt value as a mismatch line shows
+# it: printable ASCII only, so the three twins print the same bytes.
+shown_front() {
+  local LC_ALL=C
+  if [[ "$1" != 0 ]]; then printf '(none)'; return 0; fi
+  case "$2" in
+    *[!\ -~]*) printf '(unprintable)' ;;
+    *) printf "'%s'" "$(diagnostic_value "$2")" ;;
+  esac
+}
+
+# review_binding_check <receipt> — predicate 2, review half (vibe-review/11).
+# Runs only after the receipt rule passed. Twin of review_binding_check in
+# crates/vibe-flow/src/hook.rs and reviewBindingCheck in
+# flow/engine/commands/hook.mjs: same rules, same bytes, and no jq. A receipt
+# with no `run:` key keeps the receipt rule alone. A bound receipt passes only
+# when reviews/<run>/verdict.json exists, is the one-line record, agrees on
+# verdict and candidate, and the verdict is `passed`. A store that exists but
+# cannot be read warns and falls back to the receipt rule. Status 1 = blocked.
+review_binding_check() {
+  local LC_ALL=C receipt="$1" run vfile vstatus=0 record has_nul body verdict candidate
+  local fv="" fc="" fv_ok=1 fc_ok=1 route shown
+  local run_re='^rev-[0-9a-f]{12}-[0-9]+$'
+  local record_re='^\{"verdict":"(passed|gaps_found|human_needed)","candidate":"(git-object:[0-9a-f]{40,64})"\}$'
+  read_frontmatter "$receipt" || return 0
+  run="$(front_value run)" || return 0
+  shown="$(diagnostic_value "$receipt")"
+  if [[ ! "$run" =~ $run_re ]]; then
+    {
+      echo "vibe-gate: BLOCKED — the evidence receipt names an invalid review run id."
+      echo "  receipt: $shown"
+      echo "  run: must match rev-<12 hex>-<number>"
+      echo "$REVIEW_RERUN"
+      echo "$ABORT_LINE"
+    } >&2
+    return 1
+  fi
+  vfile="$ROOT/.vibe/run/flow/reviews/$run/verdict.json"
+  runtime_cursor_status "$vfile" || vstatus=$?
+  if [[ "$vstatus" == 1 ]]; then
+    {
+      echo "vibe-gate: BLOCKED — the evidence receipt is bound to a review run that does not exist."
+      echo "  receipt: $shown"
+      echo "  run: $run"
+      echo "  missing: $(diagnostic_value "$vfile")"
+      echo "$REVIEW_RERUN"
+      echo "$ABORT_LINE"
+    } >&2
+    return 1
+  fi
+  if [[ "$vstatus" != 0 ]]; then
+    warn "review run $run: verdict.json could not be read — applying the receipt rule only. (warn-only)"
+    return 0
+  fi
+  # `read -d ''` stops at the first NUL and then succeeds: a NUL in the record
+  # is malformed. At end of file it fails and the record is the whole file.
+  record=""; has_nul=0
+  IFS= read -r -d '' record < "$vfile" 2>/dev/null && has_nul=1
+  body="${record%$'\n'}"
+  if [[ "$has_nul" != 0 || "$record" != *$'\n' || "$body" == *$'\n'* || ! "$body" =~ $record_re ]]; then
+    {
+      echo "vibe-gate: BLOCKED — the review run's verdict.json is not the one-line record a review writes."
+      echo "  receipt: $shown"
+      echo "  run: $run"
+      echo "  verdict file: $(diagnostic_value "$vfile")"
+      echo "$REVIEW_RERUN"
+      echo "$ABORT_LINE"
+    } >&2
+    return 1
+  fi
+  verdict="${BASH_REMATCH[1]}"
+  candidate="${BASH_REMATCH[2]}"
+  if fv="$(front_value verdict)"; then fv_ok=0; fi
+  if fc="$(front_value candidate)"; then fc_ok=0; fi
+  if [[ "$fv_ok" != 0 || "$fv" != "$verdict" || "$fc_ok" != 0 || "$fc" != "$candidate" ]]; then
+    {
+      echo "vibe-gate: BLOCKED — the evidence receipt does not match its review run."
+      echo "  receipt: $shown"
+      echo "  run: $run"
+      if [[ "$fv_ok" != 0 || "$fv" != "$verdict" ]]; then
+        echo "  verdict: receipt $(shown_front "$fv_ok" "$fv") | run '$verdict'"
+      fi
+      if [[ "$fc_ok" != 0 || "$fc" != "$candidate" ]]; then
+        echo "  candidate: receipt $(shown_front "$fc_ok" "$fc") | run '$candidate'"
+      fi
+      echo "$REVIEW_RERUN"
+      echo "$ABORT_LINE"
+    } >&2
+    return 1
+  fi
+  if [[ "$verdict" != passed ]]; then
+    route=feature.impl
+    [[ "$STATE" == quick.verify ]] && route=quick.fix
+    {
+      echo "vibe-gate: BLOCKED — the review verdict is $verdict, not passed."
+      echo "  receipt: $shown"
+      echo "  run: $run"
+      echo "  route the findings back with set-state.sh $route and fix them, or re-run the review with: vibe-flow review --record"
+      echo "$ABORT_LINE"
+    } >&2
+    return 1
+  fi
+  return 0
 }
 
 git_changed() {
@@ -284,6 +431,7 @@ if [[ "$STATE" == "feature.verify" || "$STATE" == "quick.verify" ]]; then
       } >&2
       exit 2
     fi
+    review_binding_check "$receipt" || exit 2
   fi
 fi
 

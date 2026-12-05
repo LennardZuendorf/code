@@ -20,7 +20,8 @@
 //! - [`GUARD`] (`PreToolUse`) — file tools get the write policy's verdict
 //!   translated to exit codes; a `Bash` call gets the warn-only text sniffer.
 //! - [`STOP`] (`Stop`) — the re-entry guard, the warn-only TDD nudge, and the
-//!   one promoted tooth: a fresh evidence receipt in a `*.verify` state.
+//!   one promoted tooth: a fresh evidence receipt in a `*.verify` state, and
+//!   for a review-bound receipt a matching `passed` run (vibe-review/11).
 //!
 //! Where the two oracles disagree, this port follows the **engine** (the
 //! shipped behaviour) and the difference is pinned as an expected divergence
@@ -918,6 +919,20 @@ fn evidence_receipt_check(
                 + &line(ABORT_HINT),
         );
     };
+    if let Some(blocked) = receipt_staleness(paths, &receipt_stat, &shown, tree) {
+        return Some(blocked);
+    }
+    review_binding_check(paths, state, &receipt, &shown, warn)
+}
+
+/// Today's rule after existence: the receipt must be newer than every changed
+/// path. `None` means the receipt rule passed.
+fn receipt_staleness(
+    paths: &FlowPaths,
+    receipt_stat: &std::fs::Metadata,
+    shown: &str,
+    tree: &Tree,
+) -> Option<String> {
     // Fail CLOSED on an undeterminable tree: the receipt exists, so the only
     // question left is whether the tree moved under it, and "unknown" must not
     // read as "nothing changed". `no_git` is deliberately NOT this case — a
@@ -998,6 +1013,170 @@ fn evidence_receipt_check(
                     + &line(ABORT_HINT),
             );
         }
+    }
+    None
+}
+
+/// The receipt's frontmatter can hold at most this many lines, opening and
+/// closing `---` included. The bash twin reads the head with `head -n`.
+const FRONTMATTER_MAX_LINES: usize = 32;
+
+const RERUN_HINT: &str = "  re-run the review with: vibe-flow review --record";
+
+/// The frontmatter body of a receipt: line 1 is exactly `---` and a later line
+/// among the first [`FRONTMATTER_MAX_LINES`] is exactly `---`. NUL bytes are
+/// dropped first, because the bash twin's `read` drops them.
+fn frontmatter(bytes: &[u8]) -> Option<Vec<String>> {
+    let clean: Vec<u8> = bytes.iter().copied().filter(|b| *b != 0).collect();
+    let text = String::from_utf8_lossy(&clean);
+    let lines: Vec<&str> = text.split('\n').take(FRONTMATTER_MAX_LINES).collect();
+    if lines.first() != Some(&"---") {
+        return None;
+    }
+    let close = lines.iter().skip(1).position(|l| *l == "---")? + 1;
+    Some(lines[1..close].iter().map(|l| (*l).to_string()).collect())
+}
+
+/// The first `key:` line's value, trimmed of spaces and tabs.
+fn front_value<'a>(body: &'a [String], key: &str) -> Option<&'a str> {
+    let prefix = format!("{key}:");
+    body.iter()
+        .find_map(|l| l.strip_prefix(&prefix))
+        .map(|v| v.trim_matches([' ', '\t']))
+}
+
+fn lower_hex(text: &str) -> bool {
+    text.bytes()
+        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// `rev-[0-9a-f]{12}-[0-9]+`.
+fn review_run_ok(run: &str) -> bool {
+    let Some((hex, n)) = run.strip_prefix("rev-").and_then(|r| r.split_once('-')) else {
+        return false;
+    };
+    hex.len() == 12 && lower_hex(hex) && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The one-line `verdict.json` record, exactly
+/// `{"verdict":"<v>","candidate":"<c>"}` and a newline; anything else is `None`.
+fn verdict_record(bytes: &[u8]) -> Option<(String, String)> {
+    let body = std::str::from_utf8(bytes.strip_suffix(b"\n")?).ok()?;
+    let rest = body.strip_prefix("{\"verdict\":\"")?;
+    let (verdict, rest) = rest.split_once("\",\"candidate\":\"")?;
+    let candidate = rest.strip_suffix("\"}")?;
+    let digest = candidate.strip_prefix("git-object:")?;
+    let verdict_ok = matches!(verdict, "passed" | "gaps_found" | "human_needed");
+    let digest_ok = (40..=64).contains(&digest.len()) && lower_hex(digest);
+    (verdict_ok && digest_ok).then(|| (verdict.to_string(), candidate.to_string()))
+}
+
+/// How a receipt value is shown in a mismatch line: printable ASCII only, so
+/// the three twins print the same bytes whatever the receipt holds.
+fn shown_front(value: Option<&str>) -> String {
+    match value {
+        None => "(none)".to_string(),
+        Some(v) if v.bytes().all(|b| (b' '..=b'~').contains(&b)) => {
+            format!("'{}'", diagnostic_value(v))
+        }
+        Some(_) => "(unprintable)".to_string(),
+    }
+}
+
+/// Predicate 2, review half (vibe-review/11): runs only after the receipt rule
+/// passed. A receipt with no `run:` frontmatter key keeps the receipt rule
+/// alone. A bound receipt passes only when `reviews/<run>/verdict.json` exists,
+/// has the one-line shape, agrees with the frontmatter on verdict and
+/// candidate, and the verdict is `passed`. A store that exists but cannot be
+/// read falls back to the receipt rule with a warn: losing one turn of
+/// enforcement is recoverable, wedging a session is not.
+fn review_binding_check(
+    paths: &FlowPaths,
+    state: &str,
+    receipt: &Path,
+    shown: &str,
+    warn: &mut dyn FnMut(&str),
+) -> Option<String> {
+    let bytes = std::fs::read(receipt).ok()?;
+    let body = frontmatter(&bytes)?;
+    let run = front_value(&body, "run")?;
+    let head = |title: &str| {
+        line(&format!("vibe-gate: BLOCKED — {title}")) + &line(&format!("  receipt: {shown}"))
+    };
+    if !review_run_ok(run) {
+        return Some(
+            head("the evidence receipt names an invalid review run id.")
+                + &line("  run: must match rev-<12 hex>-<number>")
+                + &line(RERUN_HINT)
+                + &line(ABORT_HINT),
+        );
+    }
+    let file = paths.reviews_dir().join(run).join("verdict.json");
+    let file_shown = diagnostic_value(&shown_path(&file));
+    let unreadable = |warn: &mut dyn FnMut(&str)| {
+        warn(&format!(
+            "review run {run}: verdict.json could not be read — applying the receipt rule only. (warn-only)"
+        ));
+        None
+    };
+    match crate::cursor::regular_file_absent(&file) {
+        Ok(true) => {
+            return Some(
+                head("the evidence receipt is bound to a review run that does not exist.")
+                    + &line(&format!("  run: {run}"))
+                    + &line(&format!("  missing: {file_shown}"))
+                    + &line(RERUN_HINT)
+                    + &line(ABORT_HINT),
+            );
+        }
+        Ok(false) => {}
+        Err(_) => return unreadable(warn),
+    }
+    let Ok(record) = std::fs::read(&file) else {
+        return unreadable(warn);
+    };
+    let Some((verdict, candidate)) = verdict_record(&record) else {
+        return Some(
+            head("the review run's verdict.json is not the one-line record a review writes.")
+                + &line(&format!("  run: {run}"))
+                + &line(&format!("  verdict file: {file_shown}"))
+                + &line(RERUN_HINT)
+                + &line(ABORT_HINT),
+        );
+    };
+    let front_verdict = front_value(&body, "verdict");
+    let front_candidate = front_value(&body, "candidate");
+    if front_verdict != Some(verdict.as_str()) || front_candidate != Some(candidate.as_str()) {
+        let mut text = head("the evidence receipt does not match its review run.")
+            + &line(&format!("  run: {run}"));
+        if front_verdict != Some(verdict.as_str()) {
+            text += &line(&format!(
+                "  verdict: receipt {} | run '{verdict}'",
+                shown_front(front_verdict)
+            ));
+        }
+        if front_candidate != Some(candidate.as_str()) {
+            text += &line(&format!(
+                "  candidate: receipt {} | run '{candidate}'",
+                shown_front(front_candidate)
+            ));
+        }
+        return Some(text + &line(RERUN_HINT) + &line(ABORT_HINT));
+    }
+    if verdict != "passed" {
+        let route = if state == "quick.verify" {
+            "quick.fix"
+        } else {
+            "feature.impl"
+        };
+        return Some(
+            head(&format!("the review verdict is {verdict}, not passed."))
+                + &line(&format!("  run: {run}"))
+                + &line(&format!(
+                    "  route the findings back with set-state.sh {route} and fix them, or re-run the review with: vibe-flow review --record"
+                ))
+                + &line(ABORT_HINT),
+        );
     }
     None
 }
@@ -1810,6 +1989,118 @@ mod tests {
             assert_eq!(out.code, 0, "{name}");
             assert!(out.stdout.is_empty() && out.stderr.is_empty(), "{name}");
         }
+    }
+
+    // -- vibe-review/11: the review binding's parsers ---------------------
+
+    #[test]
+    fn frontmatter_needs_an_exact_open_and_a_close_inside_the_window() {
+        let body = frontmatter(b"---\nrun: x\nverdict: y\n---\nrest\n").expect("frontmatter");
+        assert_eq!(body, vec!["run: x".to_string(), "verdict: y".to_string()]);
+        assert_eq!(frontmatter(b"---\n---\n"), Some(Vec::new()));
+        for none in [
+            &b""[..],
+            b"text\n---\nrun: x\n---\n",
+            b" ---\nrun: x\n---\n",
+            b"---\r\nrun: x\r\n---\r\n",
+            b"---\nrun: x\n",
+            b"---",
+        ] {
+            assert_eq!(frontmatter(none), None, "{none:?}");
+        }
+        let filler: String = (0..29).map(|i| format!("k{i}: v\n")).collect();
+        let inside = format!("---\nrun: x\n{filler}---\n");
+        assert!(frontmatter(inside.as_bytes()).is_some(), "close on line 32");
+        let outside = format!("---\nrun: x\n{filler}k: v\n---\n");
+        assert_eq!(frontmatter(outside.as_bytes()), None, "close on line 33");
+        let nul = frontmatter(b"---\nru\0n: x\n---\n").expect("NUL dropped");
+        assert_eq!(front_value(&nul, "run"), Some("x"));
+    }
+
+    #[test]
+    fn a_front_value_is_the_first_key_line_trimmed_of_spaces_and_tabs() {
+        let body: Vec<String> = [
+            "  run: indented",
+            "run:\t a b \t",
+            "run: second",
+            "runner: no",
+        ]
+        .iter()
+        .map(|l| (*l).to_string())
+        .collect();
+        assert_eq!(front_value(&body, "run"), Some("a b"));
+        assert_eq!(front_value(&body, "candidate"), None);
+        assert_eq!(front_value(&["run:".to_string()], "run"), Some(""));
+    }
+
+    #[test]
+    fn a_run_id_is_rev_twelve_lower_hex_and_a_number() {
+        for ok in ["rev-0123456789ab-1", "rev-ffffffffffff-0042"] {
+            assert!(review_run_ok(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "rev-0123456789ab-",
+            "rev-0123456789ab",
+            "rev-0123456789AB-1",
+            "rev-0123456789a-1",
+            "rev-0123456789abc-1",
+            "rev-0123456789ab-1x",
+            "rev-0123456789ab-1-2",
+            "rev-0123456789ab-+1",
+            "../0123456789ab-1",
+            "\"rev-0123456789ab-1\"",
+        ] {
+            assert!(!review_run_ok(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_verdict_record_is_exactly_one_line_of_the_review_shape() {
+        let c40 = format!("git-object:{}", "a".repeat(40));
+        let c64 = format!("git-object:{}", "b".repeat(64));
+        for (verdict, candidate) in [
+            ("passed", &c40),
+            ("gaps_found", &c64),
+            ("human_needed", &c40),
+        ] {
+            let line = format!("{{\"verdict\":\"{verdict}\",\"candidate\":\"{candidate}\"}}\n");
+            assert_eq!(
+                verdict_record(line.as_bytes()),
+                Some((verdict.to_string(), candidate.clone()))
+            );
+        }
+        let good = format!("{{\"verdict\":\"passed\",\"candidate\":\"{c40}\"}}\n");
+        let bad = [
+            good.trim_end().to_string(),
+            format!("{good}\n"),
+            format!("{good}\0"),
+            good.replace("\":\"", "\": \""),
+            good.replace("passed", "PASSED"),
+            good.replace("passed", "failed"),
+            good.replace(&c40, &format!("git-object:{}", "a".repeat(39))),
+            good.replace(&c40, &format!("git-object:{}", "a".repeat(65))),
+            good.replace(&c40, &format!("git-object:{}", "A".repeat(40))),
+            good.replace(&c40, &"a".repeat(40)),
+            format!("{{\"candidate\":\"{c40}\",\"verdict\":\"passed\"}}\n"),
+            String::new(),
+        ];
+        for record in bad {
+            assert_eq!(verdict_record(record.as_bytes()), None, "{record:?}");
+        }
+        assert_eq!(
+            verdict_record(b"{\"verdict\":\"passed\",\"candidate\":\"\xff\"}\n"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_receipt_value_is_shown_only_when_it_is_printable_ascii() {
+        assert_eq!(shown_front(None), "(none)");
+        assert_eq!(shown_front(Some("passed")), "'passed'");
+        assert_eq!(shown_front(Some("a\\b")), "'a\\\\b'");
+        assert_eq!(shown_front(Some("pas\u{e9}")), "(unprintable)");
+        assert_eq!(shown_front(Some("a\u{7f}")), "(unprintable)");
     }
 
     #[test]

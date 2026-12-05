@@ -131,7 +131,7 @@ pub fn legacy_write_allowed(paths: &FlowPaths) -> Result<(), String> {
     }
     Ok(())
 }
-fn confined(paths: &FlowPaths, path: &Path) -> Result<(), String> {
+pub(crate) fn confined(paths: &FlowPaths, path: &Path) -> Result<(), String> {
     crate::cursor::constrain_cursor_path(paths.root(), path)
 }
 fn locked(paths: &FlowPaths) -> Result<(Lock, PathBuf), String> {
@@ -143,7 +143,7 @@ fn locked(paths: &FlowPaths) -> Result<(Lock, PathBuf), String> {
         Acquired::Busy => Err("runtime busy; inspect active holder before recovery".into()),
     }
 }
-fn immutable(paths: &FlowPaths, path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn immutable(paths: &FlowPaths, path: &Path, bytes: &[u8]) -> Result<(), String> {
     confined(paths, path)?;
     fs::create_dir_all(path.parent().ok_or("missing record parent")?).map_err(|e| e.to_string())?;
     let mut f = match OpenOptions::new().write(true).create_new(true).open(path) {

@@ -24,7 +24,7 @@ fn top_level_help_flag_pins_the_grouped_screen() {
     assert_eq!(text, short.text());
     for row in [
         "SET UP   install - uninstall - doctor",
-        "WORK     spec - flow - task",
+        "WORK     spec - flow - review - task",
         "CONFIG   config",
         "USAGE  vibe <command> [flags]",
     ] {
@@ -69,6 +69,7 @@ fn help_lists_exact_command_tree() {
             "spec",
             "task",
             "flow",
+            "review",
             "help"
         ]
     );

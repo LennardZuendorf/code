@@ -1,8 +1,8 @@
 ---
 type: hub
 scope: technical
-children: [tech/milestone-spec-feature-contract.md, tech/milestone-flow-runner-contract.md, tech/milestone-instruct-provider-contract.md, tech/milestone-workspace-contract.md, tech/milestone-install-contract.md, tech/contracts.md, tech/rust.md, tech/instruct.md, tech/spec.md, tech/cli.md]
-updated: 2026-11-29
+children: [tech/milestone-spec-feature-contract.md, tech/milestone-flow-runner-contract.md, tech/milestone-instruct-provider-contract.md, tech/milestone-workspace-contract.md, tech/milestone-install-contract.md, tech/contracts.md, tech/rust.md, tech/instruct.md, tech/spec.md, tech/cli.md, tech/flow-review.md]
+updated: 2026-12-04
 ---
 
 # vibe — Technical Architecture

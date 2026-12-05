@@ -1,0 +1,132 @@
+#!/bin/sh
+# Fake agent host for tests. Behaviour comes from VIBE_FAKEHOST_* variables.
+#   VIBE_FAKEHOST_MARKER  file to write the pid to on start (proves a process ran)
+#   VIBE_FAKEHOST_MODE    answer (default) | sleep | env | stdin | args | exit | script
+#   VIBE_FAKEHOST_ANSWER  stdout for answer mode
+#   VIBE_FAKEHOST_CODE    exit code for exit mode (default 3)
+#   VIBE_FAKEHOST_DIR     script mode: a directory that scripts the answers.
+#     The prompt is the argument after `--`, else all of stdin. The role comes
+#     from a marker in it:
+#     s1 s2 s3 (reviewers), verify (any verifier) or verify@<finding id>.
+#     <key>.<n> is the answer of the n-th call, else <key>; reviewers default
+#     to an empty finding list, a verifier has no default. Other files:
+#     <key>.exit (exit code, answers nothing), <key>.hang (sleeps),
+#     touch.<key> (holds a path the call appends to, as a commit landing
+#     mid-review), delay.<key> or delay.all (seconds to sleep). Each call logs
+#     to prompt.<key>.<n>, starts.log, cwd.log and concurrency.log.
+set -eu
+
+if [ -n "${VIBE_FAKEHOST_MARKER:-}" ]; then
+  printf '%s' "$$" >"$VIBE_FAKEHOST_MARKER"
+fi
+
+case "${VIBE_FAKEHOST_MODE:-answer}" in
+  answer)
+    if [ -n "${VIBE_FAKEHOST_ANSWER:-}" ]; then
+      printf '%s\n' "$VIBE_FAKEHOST_ANSWER"
+    else
+      printf '%s\n' '{"ok":true}'
+    fi
+    printf 'fakehost-stderr\n' >&2
+    ;;
+  sleep)
+    exec sleep 600
+    ;;
+  env)
+    env
+    ;;
+  stdin)
+    cat
+    ;;
+  args)
+    for a in "$@"; do
+      printf '%s\n' "$a"
+    done
+    ;;
+  exit)
+    printf 'fakehost-failure\n' >&2
+    exit "${VIBE_FAKEHOST_CODE:-3}"
+    ;;
+  script)
+    dir=${VIBE_FAKEHOST_DIR:?}
+    prompt=
+    raw=
+    seen=0
+    for a in "$@"; do
+      if [ "$seen" = 1 ]; then
+        prompt=$a
+      elif [ "$a" = -- ]; then
+        seen=1
+      fi
+    done
+    if [ "$seen" = 0 ]; then
+      raw="$dir/stdin.$$"
+      cat >"$raw"
+      prompt=$(cat "$raw")
+    fi
+    key=none
+    case $prompt in
+      *"# Verification brief"*)
+        key=verify
+        for f in "$dir"/verify@*; do
+          [ -e "$f" ] || continue
+          id=${f##*@}
+          case $prompt in
+            *"Finding under verification"*"id $id |"*) key="verify@$id" ;;
+          esac
+        done
+        ;;
+      *"# Review brief, stage S-1"*) key=s1 ;;
+      *"# Review brief, stage S-2"*) key=s2 ;;
+      *"# Review brief, stage S-3"*) key=s3 ;;
+    esac
+    printf '%s\n' "$$" >>"$dir/calls.$key"
+    n=$(wc -l <"$dir/calls.$key")
+    n=$((n + 0))
+    if [ -n "$raw" ]; then
+      mv "$raw" "$dir/prompt.$key.$n"
+    else
+      printf '%s' "$prompt" >"$dir/prompt.$key.$n"
+    fi
+    printf '%s\n' "$key" >>"$dir/starts.log"
+    pwd >>"$dir/cwd.log"
+    mkdir -p "$dir/active"
+    : >"$dir/active/$$"
+    trap 'rm -f "$dir/active/$$"' EXIT
+    find "$dir/active" -type f | wc -l | tr -d ' ' >>"$dir/concurrency.log"
+    if [ -f "$dir/touch.$key" ]; then
+      printf 'x\n' >>"$(cat "$dir/touch.$key")"
+    fi
+    if [ -f "$dir/delay.$key" ]; then
+      sleep "$(cat "$dir/delay.$key")"
+    elif [ -f "$dir/delay.all" ]; then
+      sleep "$(cat "$dir/delay.all")"
+    fi
+    if [ -f "$dir/$key.hang" ]; then
+      exec sleep 600
+    fi
+    if [ -f "$dir/$key.exit" ]; then
+      printf 'fakehost-failure\n' >&2
+      exit "$(cat "$dir/$key.exit")"
+    fi
+    if [ -f "$dir/$key.$n" ]; then
+      cat "$dir/$key.$n"
+    elif [ -f "$dir/$key" ]; then
+      cat "$dir/$key"
+    else
+      case $key in
+        s1 | s2 | s3)
+          printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"{\"findings\":[]}"}'
+          ;;
+        *)
+          printf 'fakehost: no scripted answer for %s\n' "$key" >&2
+          exit 66
+          ;;
+      esac
+    fi
+    ;;
+  *)
+    printf 'fakehost: unknown mode\n' >&2
+    exit 64
+    ;;
+esac

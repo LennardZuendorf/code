@@ -13,7 +13,8 @@
       "properties": {
         "cli": { "type": "object" },
         "vibe-spec-query": { "type": "object" },
-        "hook": { "type": "object" }
+        "hook": { "type": "object" },
+        "review": { "type": "object" }
       }
     }
   }
