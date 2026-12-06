@@ -48,13 +48,20 @@ fn add_flow_data(repo: &Path) {
 
 struct Fx {
     base: PathBuf,
+    /// Keeps the reservation alive; the owner above `base` would otherwise drop at the end
+    /// of `new`, deleting the directory the fixture then uses (#175's trap).
+    _owner: vibe_core::testscratch::Scratch,
 }
 
 impl Fx {
     fn new(name: &str) -> Fx {
-        let base = fs::canonicalize(scratch("vibe", name)).unwrap();
+        let owner = scratch("vibe", name);
+        let base = fs::canonicalize(&*owner).unwrap();
         fs::create_dir_all(base.join("cwd")).unwrap();
-        Fx { base }
+        Fx {
+            base,
+            _owner: owner,
+        }
     }
 
     fn ws_root(&self) -> PathBuf {

@@ -47,13 +47,21 @@ fn add_flow_data(repo: &Path) {
 /// One scratch world: `<base>/{store,ws,main,cwd}`.
 pub struct Fx {
     pub base: PathBuf,
+    /// Keeps the reservation alive: `base` lives inside it, and dropping it cleans up.
+    /// Dropping the owner at the end of `new` would hand out a path to a directory that
+    /// is already gone (#175's trap), and the fixture would leak on every run.
+    _owner: vibe_core::testscratch::Scratch,
 }
 
 impl Fx {
     pub fn new(name: &str) -> Fx {
-        let base = fs::canonicalize(scratch("vibe", name)).unwrap();
+        let owner = scratch("vibe", name);
+        let base = fs::canonicalize(&*owner).unwrap();
         fs::create_dir_all(base.join("cwd")).unwrap();
-        Fx { base }
+        Fx {
+            base,
+            _owner: owner,
+        }
     }
 
     pub fn ws_root(&self) -> PathBuf {
