@@ -150,7 +150,10 @@ fn recipe_pins_no_version() {
 fn recipe_exits_zero_when_the_download_fails() {
     // The unreachable host: curl fails, nothing is installed.
     let (code, err, calls, _) = run_recipe("nonet", "exit 6");
-    assert_eq!(code, 0, "a failed download must not fail the session: {err}");
+    assert_eq!(
+        code, 0,
+        "a failed download must not fail the session: {err}"
+    );
     assert!(err.contains("vibe: install failed"), "{err}");
     assert!(calls.is_empty(), "{calls}");
 }
