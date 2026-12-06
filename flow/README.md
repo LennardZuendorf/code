@@ -86,8 +86,8 @@ A typical session:
    feature.compound confirm` at a gate) — not just a `next:` label. A `vibe-drift:`
    correction line is prepended ahead of the orders **only** when working-tree
    activity contradicts the cursor. You do that job — nothing wider.
-4. At a **human gate** (before impl, before ship) you approve, then transition
-   with `/flow <flow.phase>` to the next state.
+4. At a **human gate** (before spec, before impl, before ship) you approve, then
+   transition with `/flow <flow.phase>` to the next state.
 5. The flow ends back at **`idle`** after `feature.compound` (or after
    `strategy.spec` / `quick.verify`, which record an optional lesson inline).
 
@@ -95,7 +95,7 @@ You never hand-edit the cursor — `/flow` calls the one sanctioned writer for y
 
 ## The state machine
 
-The cursor `.agents/skills/vibe/state.json` = `{flow, phase, feature, updated}`
+The cursor `.vibe/run/flow/state.json` = `{flow, phase, feature, updated}`
 points at exactly one state in
 [state-machine.json](state-machine.json) — the static source of truth for each
 state's `skill`, `delegates`, write surface, and legal `next`. The machine has
