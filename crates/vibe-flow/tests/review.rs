@@ -450,23 +450,11 @@ fn gate_is_a_pure_function_of_its_facts() {
 // ---- vibe-review/3: settings ------------------------------------------------
 
 mod sandbox {
-    use std::{
-        fs,
-        path::{Path, PathBuf},
-        process::Command,
-        sync::atomic::{AtomicU64, Ordering},
-    };
+    use std::{fs, path::Path, process::Command};
 
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-
-    pub fn dir(label: &str) -> PathBuf {
-        let p = std::env::temp_dir().join(format!(
-            "review-{label}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&p).unwrap();
-        p
+    /// A fresh scratch directory the calling test owns for its whole run.
+    pub fn dir(label: &str) -> vibe_core::testscratch::Scratch {
+        vibe_core::testscratch::scratch("vibe-review", label)
     }
 
     pub fn git(root: &Path, args: &[&str]) -> String {
@@ -485,7 +473,7 @@ mod sandbox {
     }
 
     /// A repository with signing off and `main` as its first branch.
-    pub fn repo(label: &str) -> PathBuf {
+    pub fn repo(label: &str) -> vibe_core::testscratch::Scratch {
         let root = dir(label);
         git(&root, &["init", "-q", "-b", "main"]);
         for (k, v) in [
@@ -756,9 +744,9 @@ impl FlowEnv for NoEnv {
     }
 }
 
-fn flow_paths(label: &str) -> (PathBuf, FlowPaths) {
+fn flow_paths(label: &str) -> (vibe_core::testscratch::Scratch, FlowPaths) {
     let root = sandbox::dir(label);
-    let paths = FlowPaths::resolve(Some(&root), None, &root, &NoEnv);
+    let paths = FlowPaths::resolve(Some(root.as_ref()), None, &root, &NoEnv);
     (root, paths)
 }
 

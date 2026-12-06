@@ -9,7 +9,6 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::atomic::{AtomicU32, Ordering},
     time::{Duration, Instant},
 };
 use support::NoEnv;
@@ -18,8 +17,6 @@ use vibe_flow::review::report::EvidenceTarget;
 use vibe_flow::review::run::{Context, Executed, Options, RunError, execute};
 use vibe_flow::review::stage::{Requirements, resolve_requirements, unwrap_answer};
 use vibe_flow::review::store::Store;
-
-static N: AtomicU32 = AtomicU32::new(0);
 
 fn git(root: &Path, args: &[&str]) {
     let out = Command::new("git")
@@ -93,7 +90,7 @@ fn verdict(v: &str) -> Value {
 }
 
 struct Fx {
-    base: PathBuf,
+    base: vibe_core::testscratch::Scratch,
     repo: PathBuf,
     state: PathBuf,
     store: PathBuf,
@@ -102,27 +99,14 @@ struct Fx {
     paths: FlowPaths,
 }
 
-impl Drop for Fx {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.base);
-    }
-}
-
 impl Fx {
     fn new(tag: &str) -> Fx {
-        let base = std::env::temp_dir().join(format!(
-            "vibe-run-{tag}-{}-{}",
-            std::process::id(),
-            N.fetch_add(1, Ordering::SeqCst)
-        ));
-        let _ = fs::remove_dir_all(&base);
-        fs::create_dir_all(&base).unwrap();
-        let base = fs::canonicalize(&base).unwrap();
+        let base = vibe_core::testscratch::scratch("vibe-run", tag);
         let repo = make_repo(&base, "repo", &[("src/extra.rs", "pub fn two() {}\n")]);
         Fx::around(base, repo)
     }
 
-    fn around(base: PathBuf, repo: PathBuf) -> Fx {
+    fn around(base: vibe_core::testscratch::Scratch, repo: PathBuf) -> Fx {
         let state = base.join("state");
         let store = base.join("store");
         let bin = base.join("bin");
@@ -1514,14 +1498,7 @@ fn every_brief_carries_the_diff_and_the_cut_is_reported() {
 
 #[test]
 fn run_a_brief_larger_than_arg_max_reaches_the_reviewer_whole() {
-    let base = std::env::temp_dir().join(format!(
-        "vibe-run-huge-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::SeqCst)
-    ));
-    let _ = fs::remove_dir_all(&base);
-    fs::create_dir_all(&base).unwrap();
-    let base = fs::canonicalize(&base).unwrap();
+    let base = vibe_core::testscratch::scratch("vibe-run", "huge");
     let huge: String = (0..4000)
         .map(|i| format!("huge_{i:05}_{}\n", "z".repeat(600)))
         .collect();

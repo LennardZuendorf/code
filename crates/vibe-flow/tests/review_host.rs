@@ -9,7 +9,6 @@ use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use vibe_flow::paths::{Env, Process};
@@ -19,14 +18,9 @@ use vibe_flow::review::host::{
 };
 use vibe_flow::review::spawn::{SpawnError, SpawnRequest, spawn};
 
-static COUNTER: AtomicU64 = AtomicU64::new(0);
-
-fn scratch(name: &str) -> PathBuf {
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("vibe-host-{name}-{}-{n}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-    dir
+/// A fresh scratch directory the caller's scope reclaims.
+fn scratch(name: &str) -> vibe_core::testscratch::Scratch {
+    vibe_core::testscratch::scratch("vibe-host", name)
 }
 
 fn fakehost_source() -> PathBuf {
@@ -453,7 +447,7 @@ fn host_child_does_not_consume_the_parents_stdin() {
             "--nocapture",
             "--test-threads=1",
         ])
-        .env("VIBE_HOST_PROBE_DIR", &dir)
+        .env("VIBE_HOST_PROBE_DIR", &*dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
