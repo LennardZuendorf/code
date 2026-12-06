@@ -57,13 +57,19 @@ fn tool(name: &str) -> PathBuf {
 /// A fake `install.sh`: whatever the test wants the installer to do, plus the
 /// `$HOME/.local/bin/vibe` the recipe then calls, which logs its argv to
 /// `$HOME/calls`.
-fn fake_installer(vibe_body: &str) -> String {
+fn fake_installer(has_cloud: bool, vibe_body: &str) -> String {
+    let help = if has_cloud {
+        "usage: vibe install [--claude] [--claude-cloud]"
+    } else {
+        "usage: vibe install [--claude] [--local]"
+    };
     format!(
         "cat > \"$4\" <<'INSTALLER'\n\
 mkdir -p \"$HOME/.local/bin\"\n\
 cat > \"$HOME/.local/bin/vibe\" <<'VIBE'\n\
 #!/bin/sh\n\
 echo \"$*\" >> \"$HOME/calls\"\n\
+if [ \"$*\" = \"install --help\" ]; then echo '{help}'; exit 0; fi\n\
 {vibe_body}\n\
 VIBE\n\
 chmod +x \"$HOME/.local/bin/vibe\"\n\
@@ -160,7 +166,7 @@ fn recipe_exits_zero_when_the_installer_fails() {
 
 #[test]
 fn recipe_runs_the_cloud_install() {
-    let (code, err, calls, _) = run_recipe("ok", &fake_installer("exit 0"));
+    let (code, err, calls, _) = run_recipe("ok", &fake_installer(true, "exit 0"));
     assert_eq!(code, 0, "{err}");
     assert!(
         calls.contains("install --claude-cloud"),
@@ -170,8 +176,21 @@ fn recipe_runs_the_cloud_install() {
 }
 
 #[test]
+fn recipe_skips_a_version_that_predates_cloud() {
+    // The capability check, not a version compare: an older release answers
+    // `install --help` without the flag, and the session must still start.
+    let (code, err, calls, _) = run_recipe("predates", &fake_installer(false, "exit 0"));
+    assert_eq!(code, 0, "{err}");
+    assert!(
+        err.contains("predates --claude-cloud; plugin skipped"),
+        "{err}"
+    );
+    assert!(!calls.contains("install --claude-cloud"), "{calls:?}");
+}
+
+#[test]
 fn recipe_exits_zero_when_the_plugin_step_fails() {
-    let (code, err, calls, _) = run_recipe("pluginfail", &fake_installer("exit 1"));
+    let (code, err, calls, _) = run_recipe("pluginfail", &fake_installer(true, "exit 1"));
     assert_eq!(code, 0, "{err}");
     assert!(calls.contains("install --claude-cloud"), "{calls:?}");
     assert!(err.contains("vibe: plugin step failed"), "{err}");

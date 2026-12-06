@@ -122,7 +122,11 @@ environment → setup script):
 # vibe for Claude Code on the web. Never blocks the session.
 if curl -fsSL https://raw.githubusercontent.com/LennardZuendorf/vibe/main/install.sh -o "$HOME/.vibe-install.sh" \
   && sh "$HOME/.vibe-install.sh"; then
-  "$HOME/.local/bin/vibe" install --claude-cloud || echo "vibe: plugin step failed" >&2
+  if "$HOME/.local/bin/vibe" install --help 2>&1 | grep -q -- '--claude-cloud'; then
+    "$HOME/.local/bin/vibe" install --claude-cloud || echo "vibe: plugin step failed" >&2
+  else
+    echo "vibe: installed version predates --claude-cloud; plugin skipped" >&2
+  fi
 else
   echo "vibe: install failed; session continues without vibe" >&2
 fi
