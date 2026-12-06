@@ -5,7 +5,7 @@
   <img src="docs/img/banner.gif" alt="Vibe Kit: vibe coding with structure." width="100%">
 </picture>
 
-[![status](https://img.shields.io/badge/status-v0.4.0-D4FF00?style=flat&labelColor=0A0A0C&color=D4FF00)](CHANGELOG.md)
+[![status](https://img.shields.io/badge/status-v0.5.0-D4FF00?style=flat&labelColor=0A0A0C&color=D4FF00)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-D4FF00?style=flat&labelColor=0A0A0C&color=D4FF00)](LICENSE)
 [![built with](https://img.shields.io/badge/built%20with-rust-D4FF00?style=flat&labelColor=0A0A0C&color=D4FF00)](#install)
 
@@ -28,7 +28,7 @@
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/LennardZuendorf/vibe/v0.4.0/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/LennardZuendorf/vibe/v0.5.0/install.sh | sh
 vibe install
 ```
 
