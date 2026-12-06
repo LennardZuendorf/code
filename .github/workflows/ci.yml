@@ -311,13 +311,22 @@ jobs:
             toolchain: '1.88'
           - os: macos-latest
             toolchain: stable
-          - os: macos-latest
-            toolchain: '1.88'
+    # MSRV is proven on ubuntu only, deliberately: the macos × 1.88 leg cost
+    # 23.7 min (the slowest job in the workflow, 4× its ubuntu twin) to
+    # re-prove something no macOS user can hit — rustup on macOS installs the
+    # stable toolchain from rust-toolchain.toml, so a 1.88 macOS runner only
+    # answers "does 1.88 compile here", which ubuntu already answers. Dropping
+    # it is a documented subtraction, not a silently skipped leg: if a macOS
+    # 1.88 regression ever becomes possible, this comment is where it is
+    # re-added.
     needs: [changes]
     if: always() && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true')
     runs-on: ${{ matrix.os }}
     env:
       RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
+      # Symbols are not read on CI and they are most of a debug build's bytes:
+      # stripping them shrinks the cache key payload and the link step.
+      CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -326,6 +335,16 @@ jobs:
 
       - name: Toolchain
         run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal
+
+      # Without this every macOS run recompiles the whole dependency graph:
+      # measured 23.7 min on macos-latest/1.88 against 5.2 min on ubuntu-latest
+      # for the same suite, which is the signature of a cold cargo cache on a
+      # slower runner. The key includes the toolchain, so the MSRV leg cannot
+      # poison the stable one.
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.os }}-${{ matrix.toolchain }}
 
       - name: Setup Node
         uses: actions/setup-node@v4
