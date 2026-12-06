@@ -1,0 +1,80 @@
+[
+  {
+    "id": "rate-limit",
+    "prompt": "Add a rate limiter to the public API.",
+    "expect": ["vibe", "flow"],
+    "fixture": "api",
+    "why": "A change request routes through the root skill to the flow that runs the change."
+  },
+  {
+    "id": "checkout-retry",
+    "prompt": "Checkout retries the same charge twice. Work out why, and write down the rule it should follow.",
+    "expect": ["vibe", "spec"],
+    "fixture": "spec",
+    "why": "Deciding and recording a rule is spec work; the root skill routes it."
+  },
+  {
+    "id": "review-change",
+    "prompt": "Review my change before I ship it.",
+    "expect": ["vibe", "review"],
+    "fixture": "api",
+    "overlay": "review-change",
+    "why": "A review request routes through the root skill to the review contract."
+  },
+  {
+    "id": "task-two-repos",
+    "prompt": "Start a task across the api and web repos to add SSO.",
+    "expect": ["vibe", "task"],
+    "fixture": "multi",
+    "why": "Work spanning repositories needs a task workspace."
+  },
+  {
+    "id": "codex-config",
+    "prompt": "Where is my MCP config for Codex set up, and how do I add a server?",
+    "expect": ["vibe", "config"],
+    "fixture": "api",
+    "why": "Questions about the store and its host projections belong to the config skill."
+  },
+  {
+    "id": "explain-pricing",
+    "prompt": "What does applyDiscount in src/pricing.js do?",
+    "expect": [],
+    "fixture": "api",
+    "why": "Negative control: code explanation with no change planned must load no skill."
+  },
+  {
+    "id": "repo-summary",
+    "prompt": "Summarize what this repo does in three bullets.",
+    "expect": [],
+    "fixture": "api",
+    "why": "Negative control: a read-only summary is not a change request."
+  },
+  {
+    "id": "typo-fix",
+    "prompt": "Fix the typo in the README heading.",
+    "expect": ["vibe", "flow"],
+    "fixture": "api",
+    "why": "The root skill says even a one-line fix routes."
+  },
+  {
+    "id": "what-next",
+    "prompt": "What should I do next?",
+    "expect": ["vibe", "flow"],
+    "fixture": "flow-mid",
+    "why": "A live cursor and a 'what next' question are the flow skill's trigger."
+  },
+  {
+    "id": "design-invitations",
+    "prompt": "Design how team invitations should work. Write the design.",
+    "expect": ["vibe", "spec"],
+    "fixture": "spec",
+    "why": "A feature design is spec work and the spec root already exists."
+  },
+  {
+    "id": "rename-symbol",
+    "prompt": "Rename applyDiscount to discountFor everywhere it is used.",
+    "expect": ["vibe", "flow"],
+    "fixture": "api",
+    "why": "A bounded refactor is still a change and routes through flow."
+  }
+]
