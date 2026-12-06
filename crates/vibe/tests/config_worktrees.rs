@@ -295,6 +295,7 @@ fn common_kit(home: &Home) -> String {
         ("spec", "spec"),
         ("review", "review"),
         ("task", "task"),
+        ("config", "config"),
     ] {
         home.write(
             &format!("kit/{dir}/SKILL.md"),

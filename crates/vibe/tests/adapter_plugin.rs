@@ -53,6 +53,12 @@ fn calls(p: &Projection) -> Vec<String> {
         .collect()
 }
 
+/// What a current vibe records for the marketplace scope: Claude's marketplace is always the
+/// user's; the other hosts take no scope on `marketplace add`.
+fn user_market(h: Harness) -> Option<String> {
+    (h == Harness::Claude).then(|| "user".to_string())
+}
+
 fn recorded(h: Harness, version: &str, scope: &str) -> State {
     let dir = format!("/data/vibe/plugins/{version}");
     let marketplace = if h == Harness::Droid { version } else { "vibe" };
@@ -67,6 +73,7 @@ fn recorded(h: Harness, version: &str, scope: &str) -> State {
             vibe_bin: BIN.to_string(),
             scope: scope.to_string(),
             installed: true,
+            marketplace_scope: user_market(h),
         }),
     });
     state
@@ -296,6 +303,7 @@ fn two_scopes(h: Harness, version: &str) -> State {
             vibe_bin: BIN.to_string(),
             scope: "project:/repo".to_string(),
             installed: true,
+            marketplace_scope: user_market(h),
         }),
     });
     state
@@ -479,6 +487,7 @@ fn claude_records(home: &Home, projects: &[(&str, bool)]) -> State {
                 vibe_bin: BIN.to_string(),
                 scope: format!("project:{}", dir.display()),
                 installed: true,
+                marketplace_scope: user_market(Harness::Claude),
             }),
         });
     }
@@ -572,4 +581,96 @@ fn an_unreadable_project_directory_is_not_reported_as_gone() {
         "{:?}",
         out.failed
     );
+}
+
+// cloud-install/2
+#[test]
+fn claude_local_plans_user_marketplace_then_project_install() {
+    let home = Home::with_store("plug-local-user-market");
+    let repo = home.path("repo");
+    let p = plan(
+        &home,
+        &State::default(),
+        Harness::Claude,
+        &target("0.4.0", Scope::Local(repo.clone())),
+    );
+    assert_eq!(
+        calls(&p),
+        [
+            "claude marketplace add /data/vibe/plugins/0.4.0 --scope user",
+            "claude install vibe@vibe -s project -y",
+        ]
+    );
+    let key = format!("claude@{}", repo.display());
+    let recorded: Vec<&PluginAction> = p
+        .edits
+        .iter()
+        .filter_map(|(_, e)| match e {
+            OwnedEdit::PluginAction {
+                key: k,
+                action: Some(a),
+            } if *k == key => Some(a),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(recorded.len(), 2, "{recorded:?}");
+    assert!(
+        recorded
+            .iter()
+            .all(|a| a.marketplace_scope.as_deref() == Some("user")),
+        "{recorded:?}"
+    );
+}
+
+// cloud-install/3
+#[test]
+fn legacy_record_counts_as_changed() {
+    let home = Home::with_store("plug-legacy-scope");
+    let repo = home.path("repo");
+    let project = format!("project:{}", repo.display());
+    let key = format!("claude@{}", repo.display());
+    let t = target("0.4.0", Scope::Local(repo.clone()));
+    let with_scope = |scope: Option<&str>| {
+        let mut state = State::default();
+        state.apply(OwnedEdit::PluginAction {
+            key: key.clone(),
+            action: Some(PluginAction {
+                marketplace_dir: "/data/vibe/plugins/0.4.0".to_string(),
+                marketplace: "vibe".to_string(),
+                plugin: "vibe@vibe".to_string(),
+                version: "0.4.0".to_string(),
+                vibe_bin: BIN.to_string(),
+                scope: project.clone(),
+                installed: true,
+                marketplace_scope: scope.map(str::to_string),
+            }),
+        });
+        state
+    };
+    for legacy in [None, Some("project")] {
+        let p = plan(&home, &with_scope(legacy), Harness::Claude, &t);
+        assert_eq!(
+            calls(&p),
+            [
+                "claude uninstall vibe@vibe -s project",
+                "claude marketplace remove vibe",
+                "claude marketplace add /data/vibe/plugins/0.4.0 --scope user",
+                "claude install vibe@vibe -s project -y",
+            ],
+            "marketplace_scope {legacy:?}"
+        );
+        // The removal runs in the repository: only there is the declaration cleared.
+        assert!(
+            p.items.iter().any(|i| matches!(
+                i,
+                PlanItem::ClaudeCli { op: CliOp::PluginCli { args, cwd: Some(c), .. } }
+                    if args.first().is_some_and(|a| a == "marketplace")
+                        && args.get(1).is_some_and(|a| a == "remove")
+                        && *c == repo
+            )) || !repo.is_dir(),
+            "marketplace removal not run in the repo"
+        );
+    }
+    let p = plan(&home, &with_scope(Some("user")), Harness::Claude, &t);
+    assert!(calls(&p).is_empty(), "{:?}", calls(&p));
 }

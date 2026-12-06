@@ -317,9 +317,19 @@ impl Home {
     }
 
     fn run(&self, args: &[&str], env: &[(&str, &str)], path: std::ffi::OsString) -> Out {
+        self.run_in(&self.dir, args, env, path)
+    }
+
+    fn run_in(
+        &self,
+        cwd: &Path,
+        args: &[&str],
+        env: &[(&str, &str)],
+        path: std::ffi::OsString,
+    ) -> Out {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_vibe"));
         cmd.args(args)
-            .current_dir(&self.dir)
+            .current_dir(cwd)
             .env_clear()
             .env("PATH", path)
             .env("HOME", &self.dir)
@@ -353,6 +363,11 @@ impl Home {
         self.run(args, env, self.default_path())
     }
 
+    /// Like [`Home::vibe`], run in `cwd` instead of the home directory.
+    pub fn vibe_in(&self, cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> Out {
+        self.run_in(cwd, args, env, self.default_path())
+    }
+
     /// Like [`Home::vibe`], with `prefix` prepended to the default `PATH`.
     pub fn vibe_with_path(&self, args: &[&str], env: &[(&str, &str)], prefix: &Path) -> Out {
         let mut dirs = vec![prefix.to_path_buf()];
@@ -377,6 +392,15 @@ impl Home {
                     .map(str::to_string)
                     .collect()
             })
+            .collect()
+    }
+
+    /// The stdin each `plugin configure` call of [`fake_claude_with_stdin`] received, one entry per call.
+    pub fn claude_stdin(&self) -> Vec<String> {
+        fs::read_to_string(self.path("claude-stdin.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
             .collect()
     }
 
@@ -518,13 +542,39 @@ impl Home {
 /// A call whose `mcp add-json`/`mcp remove` name equals `$FAKE_FAIL_NAME` exits with `$FAKE_EXIT`.
 #[cfg(unix)]
 pub fn fake_claude(home: &Home) -> PathBuf {
+    install_fake_claude(home, false)
+}
+
+/// [`fake_claude`] that also logs the stdin of each `plugin configure` call to
+/// `<home>/claude-stdin.log` (read it with [`Home::claude_stdin`]) and fails that call with
+/// `$FAKE_CONFIGURE_EXIT` when set.
+#[cfg(unix)]
+pub fn fake_claude_with_stdin(home: &Home) -> PathBuf {
+    install_fake_claude(home, true)
+}
+
+#[cfg(unix)]
+fn install_fake_claude(home: &Home, stdin_log: bool) -> PathBuf {
     let dir = home.bin_dir();
     let log = home.path("claude-argv.log");
+    let configure = if stdin_log {
+        format!(
+            "if [ \"$1\" = plugin ] && [ \"$2\" = configure ]; then\n\
+             \x20 cat >> '{stdin}'\n\
+             \x20 printf '\\n' >> '{stdin}'\n\
+             \x20 if [ -n \"$FAKE_CONFIGURE_EXIT\" ]; then echo 'configure refused' >&2; exit \"$FAKE_CONFIGURE_EXIT\"; fi\n\
+             fi\n",
+            stdin = home.path("claude-stdin.log").display()
+        )
+    } else {
+        String::new()
+    };
     let script = format!(
         "#!/bin/sh\n\
          printf '%s\\037' \"$@\" >> '{log}'\n\
          printf '\\n' >> '{log}'\n\
          pwd >> '{cwd}'\n\
+         {configure}\
          if [ \"$1\" = mcp ]; then\n\
          \x20 case \"$2\" in\n\
          \x20   add-json|remove)\n\

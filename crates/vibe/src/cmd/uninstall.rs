@@ -5,6 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::common;
+use crate::adapters::claude::{self, Reversal};
 use crate::adapters::{self, Ctx, Mode, opencode, plugin};
 use crate::exec::{self, Outcome};
 use crate::localstate::{self, Kind, LocalState, Record};
@@ -196,7 +197,7 @@ fn dirs_to_remove(paths: &Paths, created: &[String], proj: &Projection) -> Vec<S
 }
 
 /// The paths with the directories of the multicall links added: they lie beside the binary,
-/// outside the configuration roots.
+/// outside the configuration roots; the directory of a recorded checkout-parent block too.
 fn with_link_dirs(paths: &Paths, state: &state::State) -> Paths {
     let mut scoped = paths.clone();
     for (path, _) in &state.owned.links {
@@ -208,7 +209,18 @@ fn with_link_dirs(paths: &Paths, state: &state::State) -> Paths {
             scoped = scoped.with_root(dir);
         }
     }
+    for rec in state.owned.blocks.values() {
+        if let Some(dir) = Path::new(&rec.file).parent() {
+            scoped = scoped.with_root(dir);
+        }
+    }
     scoped
+}
+
+/// True when planning refused a target. The run stops before it writes or calls a host, so the
+/// records stay and a re-run, once the target is repaired, does the whole job.
+fn holds_refusal(proj: &Projection) -> bool {
+    proj.notes.iter().any(|n| matches!(n, Note::Refused(_)))
 }
 
 fn ids(hosts: &[Harness]) -> String {
@@ -250,6 +262,12 @@ fn run(
     let paths = &with_link_dirs(paths, &state);
     let bin = common::vibe_bin().unwrap_or_default();
     let proj = plan(paths, &state, &bin, &sel);
+    if !dry_run && holds_refusal(&proj) {
+        return Ok(Outcome {
+            notes: [notes, proj.notes].concat(),
+            ..Outcome::default()
+        });
+    }
     let created = state.owned.created.clone();
     let predicted = dry_run.then(|| {
         (
@@ -350,6 +368,74 @@ struct LocalPlan {
     left: Vec<Record>,
     /// Pointer records of the named hosts (all of them when no host was named).
     taken: usize,
+}
+
+/// True for a record that names a host action (a pointer) rather than repository content.
+fn is_pointer(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Plugin | Kind::File | Kind::Config | Kind::Setting
+    )
+}
+
+/// Plans the reversal of a `setting` record: re-reads the repository file, deletes the key only
+/// while it holds the recorded value, prunes emptied parents and keeps every other key. The file
+/// goes only when vibe created it and nothing is left. A symlink, an unreadable file and invalid
+/// JSON refuse the run (the records stay); an edited value is kept with a note.
+fn plan_setting(paths: &Paths, repo: &Path, rec: &Record, plan: &mut LocalPlan) {
+    let (Some(rel), Some(pointer), Some(value)) = (&rec.path, &rec.pointer, &rec.value) else {
+        return;
+    };
+    let file = repo.join(rel);
+    if let Err(e) = paths.guard_parent(&file) {
+        plan.proj.notes.push(Note::Refused(e));
+        return;
+    }
+    match claude::reverse_setting(&file, pointer, value) {
+        Err(e) => plan.proj.notes.push(Note::Refused(e)),
+        Ok(Reversal::Absent) => {}
+        Ok(Reversal::Edited(now)) => plan.proj.notes.push(Note::Kept(format!(
+            "claude: {} edited outside vibe ({now}) \u{2014} kept in {}",
+            pointer.rsplit('/').next().unwrap_or(pointer),
+            file.display()
+        ))),
+        Ok(Reversal::Removed { bytes, now_empty }) => {
+            let show = rel.clone();
+            plan.proj.items.push(if now_empty && rec.created {
+                PlanItem::FileRemove {
+                    harness: Harness::Claude,
+                    show,
+                    path: file,
+                }
+            } else {
+                PlanItem::FileWrite {
+                    harness: Harness::Claude,
+                    show,
+                    path: file,
+                    bytes,
+                }
+            });
+        }
+    }
+}
+
+/// Removes a settings file vibe created once the host CLI's own edits left it `{}`.
+fn drop_emptied_settings(repo: &Path, records: &[Record]) {
+    for rec in records
+        .iter()
+        .filter(|r| r.kind == Kind::Setting && r.created)
+    {
+        let Some(rel) = &rec.path else { continue };
+        let file = repo.join(rel);
+        let empty = fs::symlink_metadata(&file).is_ok_and(|m| m.is_file())
+            && fs::read_to_string(&file)
+                .ok()
+                .and_then(|t| vibe_core::json::parse_object_or_empty(&t).ok())
+                .is_some_and(|o| o.is_empty());
+        if empty {
+            let _ = fs::remove_file(&file);
+        }
+    }
 }
 
 /// True when the recorded project scope of `action` is `repo`.
@@ -460,25 +546,26 @@ fn plan_local(
         left: Vec::new(),
         taken: 0,
     };
-    for rec in records
-        .records
-        .iter()
-        .filter(|r| matches!(r.kind, Kind::Plugin | Kind::File | Kind::Config))
-    {
-        let host = rec.host.as_deref().and_then(Harness::parse);
+    for rec in records.records.iter().filter(|r| is_pointer(r.kind)) {
+        let host = if rec.kind == Kind::Setting {
+            Some(Harness::Claude)
+        } else {
+            rec.host.as_deref().and_then(Harness::parse)
+        };
         if !named.is_empty() && !host.is_some_and(|h| named.contains(&h)) {
             plan.left.push(rec.clone());
             continue;
         }
         plan.taken += 1;
-        plan_pointer(&ctx, repo, rec, &mut plan);
+        if rec.kind == Kind::Setting {
+            plan_setting(paths, repo, rec, &mut plan);
+        } else {
+            plan_pointer(&ctx, repo, rec, &mut plan);
+        }
     }
     // Hermes has no project scope and keeps no project record: a repo whose records are all its
     // own init was installed for Hermes alone, so naming Hermes takes the init with it.
-    let pointers = records
-        .records
-        .iter()
-        .any(|r| matches!(r.kind, Kind::Plugin | Kind::File | Kind::Config));
+    let pointers = records.records.iter().any(|r| is_pointer(r.kind));
     if !pointers && named.contains(&Harness::Hermes) {
         plan.taken += 1;
     }
@@ -488,6 +575,72 @@ fn plan_local(
             .merge(repoinit::plan_uninstall(paths, repo, records));
     }
     plan
+}
+
+/// What a repository may still carry of a vibe install whose records are gone, each with the
+/// manual edit. Read-only; a symlink is not read. Nothing is removed by shape (D-5): only the
+/// records say what vibe made.
+fn candidates(repo: &Path) -> Vec<String> {
+    let plain = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.is_file());
+    let mut out = Vec::new();
+    let agents = repo.join("AGENTS.md");
+    if plain(&agents)
+        && fs::read_to_string(&agents).is_ok_and(|t| {
+            t.lines()
+                .any(|l| l.trim_end_matches('\r') == "<!-- vibe:instructions:start -->")
+        })
+    {
+        out.push(format!(
+            "{}: delete the lines from <!-- vibe:instructions:start --> through <!-- vibe:instructions:end -->",
+            agents.display()
+        ));
+    }
+    let settings = repo.join(".claude").join("settings.json");
+    let doc = plain(&settings)
+        .then(|| fs::read_to_string(&settings).ok())
+        .flatten()
+        .and_then(|t| vibe_core::json::parse(&t).ok());
+    let Some(doc) = doc else { return out };
+    let shown = settings.display();
+    if doc.path(&["enabledPlugins", "vibe@vibe"]).is_some() {
+        out.push(format!(
+            "{shown}: delete enabledPlugins[\"vibe@vibe\"], or run `claude plugin uninstall vibe@vibe -s project`"
+        ));
+    }
+    let option = [
+        "pluginConfigs",
+        "cc-plugin-agents-md@builtin",
+        "options",
+        "instructionFiles",
+    ];
+    if let Some(v) = doc.path(&option) {
+        out.push(format!(
+            "{shown}: delete pluginConfigs[\"cc-plugin-agents-md@builtin\"].options.instructionFiles (now {}) if vibe set it",
+            vibe_core::json::to_compact(v)
+        ));
+    }
+    if let Some(src) = doc.path(&["extraKnownMarketplaces", "vibe", "source"]) {
+        let dead = src
+            .path(&["path"])
+            .and_then(vibe_core::json::Value::as_str)
+            .filter(|p| !Path::new(p).exists());
+        if let Some(path) = dead {
+            out.push(format!(
+                "{shown}: delete extraKnownMarketplaces.vibe (its directory {path} does not exist here)"
+            ));
+        }
+    }
+    out
+}
+
+/// The candidate list, one manual edit per line.
+fn leftovers(found: &[String]) -> String {
+    let mut msg = String::from("Possible leftovers, edit by hand:");
+    for c in found {
+        msg.push_str("\n  - ");
+        msg.push_str(c);
+    }
+    msg
 }
 
 fn run_local(
@@ -500,19 +653,35 @@ fn run_local(
     let paths = &paths.with_root(repo);
     let shown = localstate::file(repo);
     let Some(records) = localstate::load(paths, repo)? else {
+        let found = candidates(repo);
+        let note = if found.is_empty() {
+            Note::Info(format!("nothing installed in {}", repo.display()))
+        } else {
+            Note::Refused(format!(
+                "{}: no records; nothing was changed. {}",
+                shown.display(),
+                leftovers(&found)
+            ))
+        };
         return Ok(Outcome {
-            notes: vec![Note::Info(format!(
-                "nothing installed in {}",
-                repo.display()
-            ))],
+            notes: vec![note],
             ..Outcome::default()
         });
     };
     if records.records.is_empty() {
-        return Err(format!(
+        let mut msg = format!(
             "{}: no records \u{2014} refusing to claim a clean restore",
             shown.display()
-        ));
+        );
+        let found = candidates(repo);
+        if !found.is_empty() {
+            msg.push_str("; nothing was changed. ");
+            msg.push_str(&leftovers(&found));
+        }
+        return Ok(Outcome {
+            notes: vec![Note::Refused(msg)],
+            ..Outcome::default()
+        });
     }
     let state = state::load(paths)?;
     let LocalPlan {
@@ -531,6 +700,12 @@ fn run_local(
             ..Outcome::default()
         });
     }
+    if !dry_run && holds_refusal(&proj) {
+        return Ok(Outcome {
+            notes: proj.notes,
+            ..Outcome::default()
+        });
+    }
     let removed = crate::legacy::removed_paths(&proj.items);
     let (mut outcome, _) = exec::apply(paths, proj, state, dry_run, claude_bin);
     let line = format!("remove {}", shown.display());
@@ -543,6 +718,7 @@ fn run_local(
         return Ok(outcome);
     }
     crate::legacy::prune_emptied(repo, &removed);
+    drop_emptied_settings(repo, &records.records);
     // What stays: pointers that could not be reversed, pointers of hosts not named and, while
     // any host stays, the repository's own records.
     let mut rest = kept.clone();
@@ -552,7 +728,7 @@ fn run_local(
             records
                 .records
                 .iter()
-                .filter(|r| !matches!(r.kind, Kind::Plugin | Kind::File | Kind::Config))
+                .filter(|r| !is_pointer(r.kind))
                 .cloned(),
         );
     }

@@ -73,12 +73,12 @@ assert_contains "skill-revision/1" "the violation names the length" "$out" "500"
 # every shipped skill description is held to the same 500-char budget, so a new
 # skill cannot arrive with a description the linter would reject.
 _skill_viol=0
-for _s in vibe flow spec review tasks; do
+for _s in vibe flow spec review tasks config; do
   _sk="$REPO_ROOT/$_s/SKILL.md"
   [[ -s "$_sk" ]] || { _skill_viol=$((_skill_viol + 1)); echo "        missing: $_s/SKILL.md"; continue; }
   lint_description "$_sk" assertive >/dev/null || { _skill_viol=$((_skill_viol + 1)); echo "        over budget: $_s/SKILL.md"; }
 done
-assert_eq "skill-revision/1" "all five shipped skill descriptions stay within the 500-char budget" "0" "$_skill_viol"
+assert_eq "skill-revision/1" "all six shipped skill descriptions stay within the 500-char budget" "0" "$_skill_viol"
 
 # A description must be a BLOCK SCALAR, never a quoted one-liner. The trigger
 # phrases are full of quotes ("where are we", "archive my task"); inside a
@@ -88,7 +88,7 @@ assert_eq "skill-revision/1" "all five shipped skill descriptions stay within th
 # That is exactly what shipped in the five-skill change: flow, review and task
 # were invalid YAML while every check stayed green.
 _quoting_bad=0
-for _s in vibe flow spec review tasks; do
+for _s in vibe flow spec review tasks config; do
   _line="$(awk '/^description:/{print; exit}' "$REPO_ROOT/$_s/SKILL.md")"
   case "$_line" in
     "description: >-"|"description: |-"|"description: |"|"description: >") ;;
@@ -192,3 +192,31 @@ assert_rc "skill-revision/1" "resolve_links passes when source and layout resolv
 # --- population guard ---------------------------------------------------------
 out="$(assert_population "skill-revision/1" "fixture population" 0 1 2>&1)"
 assert_contains "skill-revision/1" "assert_population fails under its floor" "$out" "FAIL"
+
+# --- setup orders stay byte-identical to main (cloud-install/13) --------------
+# The cloud feature belongs in the `## setup` prose below the orders table; these
+# two blocks are injected into every turn and must not be trimmed to pay for it.
+# The block body between the start and end markers, so a second line cannot hide.
+_orders_block() { awk -v s="<!-- vibe:orders:$1 -->" '$0 == s { on = 1; next } on && /^<!-- \/vibe:orders -->$/ { exit } on' "${2:-$REPO_ROOT/flow/SKILL.md}"; }
+_detect="$(_orders_block setup.detect)"
+_apply="$(_orders_block setup.apply)"
+# main's text, verbatim: a byte-identity pin, not a substring a shorter line can satisfy.
+_main_detect='skill=vibe · read-only audit: .agents/flow machine+policy+skill, AGENTS.md block, adapters · report missing/present · preflight plugins · write nothing · accept: report lists both · done → vibe-flow state set setup.apply'
+_main_apply='skill=vibe · apply requested setup: merge instructions, .agents/flow data, spec root if asked else spec-less, opt-in symlinks · never clobber (diff+ask) · regen active rules · accept: items present, no clobbered file · done → vibe-flow state set idle'
+assert_eq "cloud-install/13" "setup.detect is byte-identical to main" "$_main_detect" "$_detect"
+assert_eq "cloud-install/13" "setup.apply is byte-identical to main" "$_main_apply" "$_apply"
+_bad=0
+for _o in "$_detect" "$_apply"; do
+  [[ "$(printf '%s\n' "$_o" | grep -c .)" == 1 ]] || _bad=1
+  [[ "${#_o}" -le 400 ]] || _bad=1
+done
+assert_eq "cloud-install/13" "each setup order is one line within 400 bytes" "0" "$_bad"
+printf '<!-- vibe:orders:x -->\nfirst\nsecond\n<!-- /vibe:orders -->\n' > "$_t/two-line-orders.md"
+assert_eq "cloud-install/13" "the block extractor sees a second line (the one-line check can fail)" "2" "$(_orders_block x "$_t/two-line-orders.md" | grep -c .)"
+
+# --- the cloud guidance lives in the `## setup` prose -------------------------
+_setup_prose="$(awk '/^## setup$/ { on = 1; next } on && /^## / { exit } on' "$REPO_ROOT/flow/SKILL.md")"
+assert_contains "cloud-install/13" "setup prose installs vibe at user scope from the environment script" "$_setup_prose" 'installs vibe at user scope ('
+assert_contains "cloud-install/13" "setup prose says to commit the AGENTS.md block first" "$_setup_prose" 'vibe block from a local checkout first'
+assert_contains "cloud-install/13" "setup prose writes no hooks or settings into the repo" "$_setup_prose" 'write no hooks or settings into the repo'
+assert_contains "cloud-install/13" "setup prose points at the README cloud recipe" "$_setup_prose" '"Claude Code on the web" recipe'

@@ -83,24 +83,47 @@ fn slashed(p: &Path) -> String {
 }
 
 #[test]
-fn claude_block_is_single_import_line() {
+fn claude_block_inlines_the_store() {
     let home = plain_store("cl-block");
     let state = run(&home, project(&home, &State::default()), State::default());
+    let store = home.read(".config/vibe/AGENTS.md");
     let text = home.read(".claude/CLAUDE.md");
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines.len(), 3, "{text}");
-    assert!(lines[0].starts_with("<!-- vibe:store:begin v=1 hash="));
-    assert_eq!(
-        lines[1],
-        format!("@{}", slashed(&home.path(".config/vibe/AGENTS.md")))
+    assert!(
+        lines[0].starts_with("<!-- vibe:store:begin v=1 hash="),
+        "{text}"
     );
-    assert_eq!(lines[2], "<!-- vibe:store:end -->");
+    assert_eq!(lines.last().unwrap(), &"<!-- vibe:store:end -->");
+    let body = lines[1..lines.len() - 1].join("\n");
+    assert_eq!(body.trim_end(), store.trim_end(), "{text}");
+    assert!(lines.iter().all(|l| !l.starts_with('@')), "{text}");
     assert!(state.targets.contains_key("claude:instructions"));
     let again = project(&home, &state);
     assert!(
         again.items.is_empty() && again.edits.is_empty(),
         "{again:?}"
     );
+}
+
+#[test]
+fn claude_install_replaces_an_old_import_block() {
+    let home = plain_store("cl-swap");
+    let old = format!("@{}\n", slashed(&home.path(".config/vibe/AGENTS.md")));
+    let seeded = vibe_core::markers::upsert(
+        "# Mine\n\nkeep me\n",
+        vibe_core::markers::Style::Html,
+        "store",
+        &old,
+    )
+    .unwrap();
+    home.write(".claude/CLAUDE.md", &seeded);
+    run(&home, project(&home, &State::default()), State::default());
+    let text = home.read(".claude/CLAUDE.md");
+    assert!(text.starts_with("# Mine\n\nkeep me\n"), "{text}");
+    assert_eq!(text.matches("vibe:store:begin").count(), 1, "{text}");
+    assert_eq!(text.matches("vibe:store:end").count(), 1, "{text}");
+    assert!(text.lines().all(|l| !l.starts_with('@')), "{text}");
+    assert!(text.contains("# Global rules"), "{text}");
 }
 
 #[test]
@@ -153,7 +176,7 @@ fn claude_md_user_text_survives() {
     run(&home, project(&home, &State::default()), State::default());
     let text = home.read(".claude/CLAUDE.md");
     assert!(text.starts_with("# Mine\nkeep me\n"), "{text}");
-    assert!(text.contains("@"));
+    assert!(text.contains("# Global rules"), "{text}");
 }
 
 #[test]
@@ -268,6 +291,7 @@ fn cli(p: &Projection) -> Vec<String> {
                 CliOp::PluginCli { host, args, .. } => {
                     format!("plugin {} {}", host.id(), args.join(" "))
                 }
+                CliOp::Configure { plugin, values } => format!("configure {plugin} {values}"),
             }),
             _ => None,
         })
@@ -761,4 +785,100 @@ fn skills_unix_only_failure_message_once() {
         .collect();
     assert_eq!(lines.len(), 1, "{p:?}");
     assert!(p.items.is_empty());
+}
+
+// cloud-install/8: the shared setting reversal (also used by the local uninstall).
+mod reverse_setting {
+    use super::*;
+    use claude::{INSTRUCTION_FILES_POINTER as PTR, INSTRUCTION_FILES_VALUE as VAL, Reversal};
+
+    fn settings(home: &Home, text: &str) -> PathBuf {
+        home.write("s/settings.json", text);
+        home.path("s/settings.json")
+    }
+
+    const ONLY: &str = r#"{"pluginConfigs":{"cc-plugin-agents-md@builtin":{"options":{"instructionFiles":"claude-md-and-agents-md"}}}}"#;
+
+    #[test]
+    fn removes_the_key_and_prunes_emptied_parents() {
+        let home = Home::new("rev-prune");
+        let file = settings(&home, ONLY);
+        let Reversal::Removed { bytes, now_empty } =
+            claude::reverse_setting(&file, PTR, VAL).unwrap()
+        else {
+            panic!("expected removal");
+        };
+        assert!(now_empty);
+        assert_eq!(
+            json::parse(&String::from_utf8(bytes).unwrap()).unwrap(),
+            json::parse("{}").unwrap()
+        );
+    }
+
+    #[test]
+    fn keeps_every_sibling_key() {
+        let home = Home::new("rev-siblings");
+        let file = settings(
+            &home,
+            r#"{"theme":"dark","pluginConfigs":{"cc-plugin-agents-md@builtin":{"options":{"instructionFiles":"claude-md-and-agents-md","other":"1"},"x":2},"another@p":{"options":{}}}}"#,
+        );
+        let Reversal::Removed { bytes, now_empty } =
+            claude::reverse_setting(&file, PTR, VAL).unwrap()
+        else {
+            panic!("expected removal");
+        };
+        assert!(!now_empty);
+        let doc = json::parse(&String::from_utf8(bytes).unwrap()).unwrap();
+        assert_eq!(doc.path(&["theme"]).and_then(Value::as_str), Some("dark"));
+        let plugin = ["pluginConfigs", "cc-plugin-agents-md@builtin"];
+        assert_eq!(
+            doc.path(&[plugin[0], plugin[1], "options", "other"])
+                .and_then(Value::as_str),
+            Some("1")
+        );
+        assert!(
+            doc.path(&[plugin[0], plugin[1], "options", "instructionFiles"])
+                .is_none()
+        );
+        assert!(doc.path(&[plugin[0], plugin[1], "x"]).is_some());
+        assert!(
+            doc.path(&["pluginConfigs", "another@p", "options"])
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_changed_value_is_kept_and_a_missing_key_is_absent() {
+        let home = Home::new("rev-edited");
+        let file = settings(&home, &ONLY.replace("claude-md-and-agents-md", "claude-md"));
+        assert_eq!(
+            claude::reverse_setting(&file, PTR, VAL).unwrap(),
+            Reversal::Edited("claude-md".to_string())
+        );
+        let file = settings(&home, r#"{"theme":"dark"}"#);
+        assert_eq!(
+            claude::reverse_setting(&file, PTR, VAL).unwrap(),
+            Reversal::Absent
+        );
+        assert_eq!(
+            claude::reverse_setting(&home.path("none.json"), PTR, VAL).unwrap(),
+            Reversal::Absent
+        );
+    }
+
+    #[test]
+    fn a_symlink_or_invalid_json_is_an_error() {
+        let home = Home::new("rev-errors");
+        let real = settings(&home, ONLY);
+        let link = home.path("s/link.json");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let err = claude::reverse_setting(&link, PTR, VAL).unwrap_err();
+        assert!(
+            err.contains("symlink") && err.contains("link.json"),
+            "{err}"
+        );
+        let bad = settings(&home, "{not json");
+        let err = claude::reverse_setting(&bad, PTR, VAL).unwrap_err();
+        assert!(err.contains("settings.json"), "{err}");
+    }
 }

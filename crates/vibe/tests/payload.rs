@@ -37,6 +37,13 @@ fn snapshot(root: &Path) -> BTreeMap<String, Entry> {
                 .unwrap()
                 .to_string_lossy()
                 .replace('\\', "/");
+            // `.git` churns on its own: macOS git runs background maintenance
+            // (`git maintenance --auto`) which drops `objects/maintenance.lock` between two
+            // snapshots. That is git writing, not vibe, so a dry-run test must not read it as
+            // a write.
+            if path.file_name().is_some_and(|n| n == ".git") {
+                continue;
+            }
             let meta = fs::symlink_metadata(&path).unwrap();
             if meta.file_type().is_symlink() {
                 out.insert(rel, Entry::Link(fs::read_link(&path).unwrap()));
@@ -298,6 +305,7 @@ fn skills_copied_not_symlinked() {
             ("spec", "spec"),
             ("review", "review"),
             ("task", "task"),
+            ("config", "config"),
         ] {
             let skill_md = tree
                 .get(&format!("{host}/skills/{dir}/SKILL.md"))
@@ -340,6 +348,7 @@ fn skills_copied_not_symlinked() {
         ),
         ("skills/review/SKILL.md", "review/SKILL.md"),
         ("skills/review/README.md", "review/README.md"),
+        ("skills/config/SKILL.md", "config/SKILL.md"),
     ] {
         let Some(Entry::File { bytes, .. }) = tree.get(&format!("claude/{shipped}")) else {
             panic!("claude/{shipped} missing");
@@ -363,10 +372,10 @@ fn skills_copied_not_symlinked() {
 }
 
 #[test]
-fn the_shipped_skill_set_is_exactly_five_named_skills() {
-    // The pin: the installed set is these names, no more and no fewer. A sixth skill, a
+fn the_shipped_skill_set_is_exactly_six_named_skills() {
+    // The pin: the installed set is these names, no more and no fewer. A seventh skill, a
     // renamed one, or the retired second router fails here — this is not a count.
-    const EXPECTED: [&str; 5] = ["flow", "review", "spec", "task", "vibe"];
+    const EXPECTED: [&str; 6] = ["config", "flow", "review", "spec", "task", "vibe"];
     let (_home, dir) = materialized("payload-skill-set");
     let tree = snapshot(&dir);
     let mut found: Vec<String> = tree
@@ -401,7 +410,7 @@ fn the_shipped_skill_set_is_exactly_five_named_skills() {
     dirs.dedup();
     assert_eq!(
         dirs,
-        ["review", "spec", "task", "vibe", "vibe-root"],
+        ["config", "review", "spec", "task", "vibe", "vibe-root"],
         "the installed directories changed"
     );
 

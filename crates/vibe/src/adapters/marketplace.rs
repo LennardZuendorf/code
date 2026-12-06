@@ -120,7 +120,7 @@ pub fn plan_install(ctx: &Ctx, h: Harness, t: &PluginTarget, choice: &SetChoice)
         push_cli(
             &mut p,
             h,
-            add_marketplace_args(h, source(h), "user"),
+            add_marketplace_args(h, source(h)),
             None,
             OnFailure::Fail,
         );

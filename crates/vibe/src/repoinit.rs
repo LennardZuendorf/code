@@ -301,6 +301,11 @@ pub fn holds(repo: &Path, record: &Record) -> bool {
                 })
                 .unwrap_or(false)
         }),
+        Kind::Setting => match (&record.pointer, &record.value) {
+            (Some(ptr), Some(value)) => crate::adapters::claude::current_setting(&path, ptr)
+                .is_ok_and(|v| v.as_ref() == Some(value)),
+            _ => false,
+        },
         _ => false,
     }
 }

@@ -399,3 +399,35 @@ fn config_init_and_import_forward_options() {
             .contains("sk-test-secret")
     );
 }
+
+#[test]
+fn install_help_lists_cloud() {
+    let home = Home::new("install-help-cloud");
+    let out = home.vibe(&["install", "--help"], &[]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(out.text().contains("--claude-cloud"), "{}", out.text());
+}
+
+// cloud-install/26
+#[test]
+fn install_help_says_claude_code_on_the_web_only() {
+    let home = Home::new("install-help-web-only");
+    let out = home.vibe(&["install", "--help"], &[]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let text = out.text();
+    assert!(text.contains("Claude Code on the web only"), "{text}");
+    assert!(text.contains("not supported yet"), "{text}");
+    assert!(
+        !text.replace("--claude-cloud", "").contains("--cloud"),
+        "the old spelling stays hidden: {text}"
+    );
+}
+
+// cloud-install/15
+#[test]
+fn uninstall_cloud_is_an_unknown_argument() {
+    let home = Home::new("uninstall-cloud");
+    let out = home.vibe(&["uninstall", "--claude-cloud"], &[]);
+    assert_eq!(out.code, 2, "{}\n{}", out.text(), out.stderr);
+    assert!(out.stderr.contains("--claude-cloud"), "{}", out.stderr);
+}

@@ -60,7 +60,11 @@ mkrelease() {
 FARM="$SCRATCH/farm"; mkfarm "$FARM" Linux x86_64 sha256sum shasum
 fresh() { # sets H (home), BIN, TMPD, OUT, RC for one run: fresh <release-dir> <args...>
   local rel="$1"; shift
-  H="$SCRATCH/home.$RANDOM"; TMPD="$SCRATCH/tmp.$RANDOM"; mkdir -p "$H" "$TMPD"
+  # A counter, not $RANDOM: two runs colliding on one home made "the installer
+  # wrote nothing" fail on a leftover from the previous case. That flake blocked
+  # merges twice (the bad-version loop). Deterministic uniqueness costs nothing.
+  _fresh_n=$(( ${_fresh_n:-0} + 1 ))
+  H="$SCRATCH/home.$_fresh_n"; TMPD="$SCRATCH/tmp.$_fresh_n"; mkdir -p "$H" "$TMPD"
   BIN="$H/bin"
   run_in "$rel" "$@"
 }

@@ -43,6 +43,8 @@ vibe config sync             # after editing the store
 vibe config status           # drift, skips and conflicts, per host
 ```
 
+Agents get the same model from the `vibe:config` skill: edit the store, then `vibe config sync`; a host's own config file is never the place to edit, because the next sync overwrites it and `status` then reports drift the user never caused.
+
 ### Tasks — `vibe task`
 
 One task gets one folder: a git worktree per repository, all on one branch, a task-level `AGENTS.md`, and a single flow cursor. Work that is interrupted resumes instead of restarting, and the main checkout is never half-finished.

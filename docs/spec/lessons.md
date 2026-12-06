@@ -1218,6 +1218,23 @@ Tags make entries retrievable — scan for tags matching the work in hand.
 **Pattern:** A policy change made the engine and the frozen bash fallback disagree on root-hub cells. The fix skipped those cells in one differential and asserted a substring that the old reason already contained in the other, so a block→allow regression in ten states would have passed. Review caught it.
 **Rule:** When a differential must tolerate a designed divergence, state the expected value of each divergent cell on both sides (engine warn, bash allow) and keep every other cell compared. Never skip a cell, and never assert a string the pre-change output already carries.
 **Tags:** tests, parity, differential, policy
+
+### An empty imported file looks the same as a failed import
+**Pattern:** A cloud test concluded Claude Code's `@` import was broken because the model saw nothing from the imported file. The file's content was empty, so a working import and a failed one looked identical.
+**Rule:** Before concluding a loader is broken, put a unique canary line in the content and check it appears in the loaded context (`/memory` or an `InstructionsLoaded` hook). Never judge a loader from an empty payload.
+**Tags:** install, verification, claude-code, cloud
+**Date:** 2026-12-04
+
+### Cloud setup scripts: ship a git-build fallback and exit 0
+**Pattern:** In a Claude Code cloud setup script, a release download returned 403 through the egress proxy while `git clone` of the same host family worked. A script that required the download failed the session start.
+**Rule:** A cloud setup script tries the release, falls back to a git build, and exits 0 with a note when both fail. List every host both paths need in the README. A failing setup script stops the session from starting.
+**Tags:** install, cloud, sandbox, tooling
+**Date:** 2026-12-04
+
+### Multi-repo cloud sessions start at the checkout parent
+**Pattern:** A cloud session with several repos starts in the directory that holds them (`/home/user`), not in one repo. Per-repo instruction files, `.claude/settings.json` and hook roots did not apply there.
+**Rule:** Design for the checkout parent: write instructions to a parent-level file that imports each repo's, and pick hook roots from the event target, not from the start directory. Test the parent case and the single-repo case separately.
+**Tags:** install, cloud, hooks, paths
 **Date:** 2026-12-04
 
 ### Dogfood a reviewer on its own branch before trusting its fakes

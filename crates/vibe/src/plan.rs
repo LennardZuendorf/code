@@ -9,7 +9,7 @@ use vibe_core::markers::{self, Style, hash_bytes};
 
 use crate::adapters::Ctx;
 use crate::paths::{Harness, Paths};
-use crate::state::PluginAction;
+use crate::state::{BlockRecord, PluginAction, SettingRecord};
 
 /// Marker owner of every block vibe writes.
 const OWNER: &str = "store";
@@ -114,6 +114,9 @@ impl PlanItem {
                 CliOp::PluginCli { host, args, .. } => {
                     format!("{} plugin {}", host.id(), args.join(" "))
                 }
+                CliOp::Configure { plugin, .. } => {
+                    format!("claude plugin configure {plugin} --values-stdin")
+                }
             },
         }
     }
@@ -145,6 +148,14 @@ pub enum CliOp {
         cwd: Option<PathBuf>,
         /// What a failing call means.
         on_failure: OnFailure,
+    },
+    /// `claude plugin configure <plugin> --values-stdin`: sets plugin options at user scope.
+    /// A refusal is a note, never a failure, and leaves the run's other records alone.
+    Configure {
+        /// The plugin id (`cc-plugin-agents-md@builtin`).
+        plugin: String,
+        /// The JSON object of option values sent on stdin. Options only, never secrets.
+        values: String,
     },
 }
 
@@ -180,6 +191,11 @@ impl fmt::Debug for CliOp {
                 .field("args", args)
                 .field("cwd", cwd)
                 .field("on_failure", on_failure)
+                .finish(),
+            CliOp::Configure { plugin, values } => f
+                .debug_struct("Configure")
+                .field("plugin", plugin)
+                .field("values", values)
                 .finish(),
         }
     }
@@ -246,6 +262,20 @@ pub enum OwnedEdit {
         /// What was installed.
         plugins: Vec<String>,
     },
+    /// A key vibe set in a host's settings file (`<host>:<name>`); `None` forgets it.
+    Setting {
+        /// The key.
+        key: String,
+        /// What vibe set.
+        record: Option<SettingRecord>,
+    },
+    /// A managed block vibe wrote outside any repository (`<host>:<name>`); `None` forgets it.
+    Block {
+        /// The key.
+        key: String,
+        /// What vibe wrote.
+        record: Option<BlockRecord>,
+    },
     /// A link vibe owns (`present`) or no longer owns.
     Link {
         /// The link path.
@@ -311,6 +341,16 @@ impl fmt::Debug for OwnedEdit {
                 .debug_struct("ExtraPlugins")
                 .field("host", host)
                 .field("plugins", plugins)
+                .finish(),
+            OwnedEdit::Setting { key, record } => f
+                .debug_struct("Setting")
+                .field("key", key)
+                .field("record", record)
+                .finish(),
+            OwnedEdit::Block { key, record } => f
+                .debug_struct("Block")
+                .field("key", key)
+                .field("record", record)
                 .finish(),
             OwnedEdit::Created { path } => f.debug_struct("Created").field("path", path).finish(),
             OwnedEdit::Target { key, hash } => f

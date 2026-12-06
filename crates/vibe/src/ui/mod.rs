@@ -3,7 +3,7 @@ pub mod style;
 
 use style::{PAPER, Style, VOLT};
 
-const TAGLINE: &str = "vibe coding, with a spine.";
+const TAGLINE: &str = "vibe coding with structure.";
 
 /// The top-level help screen. The logo shows only on a TTY at least 60 columns wide.
 pub fn help(s: &Style, version: &str) -> String {

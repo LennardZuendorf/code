@@ -26,9 +26,10 @@ over any delegated skill's idea of what comes next.
 workflow. It keeps two records apart: `docs/spec/` is durable memory — what the product is, why,
 and the rules — and `.vibe/run/flow/state.json` is the disposable cursor: which state runs next.
 
-Five skills ship together. `vibe` is the root: it routes and owns precedence. `spec` writes the
+Six skills ship together. `vibe` is the root: it routes and owns precedence. `spec` writes the
 spec root only. This skill, `flow`, owns the cursor once a flow starts. `review` holds the
-severity rubric and the verdict contract. `task` gives multi-repo work its own workspace. Hosts:
+severity rubric and the verdict contract. `task` gives multi-repo work its own workspace.
+`config` owns the store every host is projected from. Hosts:
 Claude Code, Codex, Factory Droid, OpenCode, Hermes, OMP.
 
 Cold start: a missing `.vibe/run/flow/state.json` means `idle`. Run `vibe flow status` to read the
@@ -65,6 +66,8 @@ Thirteen states with compound `<flow>.<phase>` names. `idle` is always legal and
 ## setup
 
 Audit repo files, harness data, the managed instructions block, and adapters; report missing and present items and preflight plugins. Apply only requested setup, merge without clobbering, and regenerate active rules. Create a spec root only when the user asked. Otherwise record spec-less mode in `.vibe/spec.json` (`"specMode": "spec-less"`) and continue; never create a spec root unasked.
+
+A Claude Code on the web session starts in a fresh container, so the environment's setup script installs vibe at user scope (`vibe install --claude-cloud`) and writes nothing into the repo. Commit the `AGENTS.md` vibe block from a local checkout first (`vibe install --claude --local`); write no hooks or settings into the repo. Point at the README's "Claude Code on the web" recipe for the script. Other cloud agents are not supported yet.
 
 ## strategy
 
