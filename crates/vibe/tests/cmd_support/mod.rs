@@ -86,6 +86,15 @@ pub fn snapshot(home: &Home) -> std::collections::BTreeMap<String, Entry> {
         names.sort();
         for path in names {
             let rel = path.strip_prefix(root).unwrap().display().to_string();
+            // `.git` churns on its own: macOS git runs background maintenance
+            // (`git maintenance --auto`) which creates and deletes files such as
+            // `objects/maintenance.lock` between the listing and the stat, so the
+            // walk would panic on a file that no longer exists. That is git writing,
+            // not vibe, so a dry-run test must not read it as a write. Same rule as
+            // payload.rs's snapshot.
+            if rel.split('/').any(|c| c == ".git") {
+                continue;
+            }
             if rel.ends_with("-argv.log") || rel.ends_with("-cwd.log") || rel == "bin" {
                 continue;
             }

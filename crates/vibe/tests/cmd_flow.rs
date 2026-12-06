@@ -124,3 +124,25 @@ fn run_flow_reads_env_through_the_adapter() {
     assert_eq!(code, 0, "{}", String::from_utf8_lossy(&stderr));
     assert!(String::from_utf8_lossy(&stdout).contains("idle"));
 }
+
+#[test]
+fn render_agents_md_check_passes_in_a_child_under_a_parent_block() {
+    let home = Home::new("render-under-parent");
+    let work = home.path("work");
+    for name in ["a", "b"] {
+        std::fs::create_dir_all(work.join(name)).unwrap();
+        common::git::init_repo(&work.join(name));
+    }
+    std::fs::write(
+        work.join("CLAUDE.md"),
+        "# mine\n\n<!-- vibe:instructions:start -->\n@a/AGENTS.md\n@b/AGENTS.md\n<!-- vibe:instructions:end -->\n",
+    )
+    .unwrap();
+    let vibe = Path::new(env!("CARGO_BIN_EXE_vibe"));
+    let child = work.join("a");
+    let args = ["flow", "render", "agents-md"];
+    let write = run_bin(vibe, &[&args[..], &["--write"]].concat(), &child);
+    assert_eq!(write.code, 0, "{}", write.stderr);
+    let check = run_bin(vibe, &[&args[..], &["--check"]].concat(), &child);
+    assert_eq!(check.code, 0, "{}{}", check.text(), check.stderr);
+}

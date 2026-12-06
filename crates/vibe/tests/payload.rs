@@ -37,6 +37,13 @@ fn snapshot(root: &Path) -> BTreeMap<String, Entry> {
                 .unwrap()
                 .to_string_lossy()
                 .replace('\\', "/");
+            // `.git` churns on its own: macOS git runs background maintenance
+            // (`git maintenance --auto`) which drops `objects/maintenance.lock` between two
+            // snapshots. That is git writing, not vibe, so a dry-run test must not read it as
+            // a write.
+            if path.file_name().is_some_and(|n| n == ".git") {
+                continue;
+            }
             let meta = fs::symlink_metadata(&path).unwrap();
             if meta.file_type().is_symlink() {
                 out.insert(rel, Entry::Link(fs::read_link(&path).unwrap()));

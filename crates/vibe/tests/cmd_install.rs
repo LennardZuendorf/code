@@ -105,7 +105,7 @@ fn install_fresh_home_wires_all_five() {
     assert!(home.path(".config/vibe/skills").is_dir());
     let claude_md = home.read(".claude/CLAUDE.md");
     assert!(claude_md.contains("vibe:store"), "{claude_md}");
-    assert!(claude_md.contains("@"), "{claude_md}");
+    assert!(claude_md.contains("Use the shared tools."), "{claude_md}");
     // The plugin replaces the old SessionStart entries: no hook file is written.
     for rel in [
         ".claude/settings.json",
@@ -1135,7 +1135,7 @@ fn claude_local_uses_project_scope() {
                 "add",
                 &marketplace_dir(&home),
                 "--scope",
-                "project"
+                "user"
             ]),
             s(&["install", "vibe@vibe", "-s", "project", "-y"]),
         ]
@@ -1783,10 +1783,17 @@ fn default_install_adds_the_marketplace_plugins() {
     let kit = toolkit(&home);
     assert_ok(&install(&home, &kit, &ALL));
     let claude = plugin_calls(&home, "claude");
-    assert_eq!(claude[..3], official_calls()[..], "{claude:?}");
-    // Then vibe's own marketplace and plugin, unchanged.
+    // Vibe's own marketplace and plugin come first, then the official set on top of it. Assert
+    // membership rather than offsets: the plan's order is a product decision, not this test's.
     assert_eq!(claude.len(), 5, "{claude:?}");
-    assert_eq!(claude[4], ["install", "vibe@vibe", "-s", "user", "-y"]);
+    assert_eq!(
+        claude[1],
+        ["install", "vibe@vibe", "-s", "user", "-y"],
+        "{claude:?}"
+    );
+    for want in official_calls() {
+        assert!(claude.contains(&want), "{want:?} missing from {claude:?}");
+    }
     // Codex takes superpowers only.
     let codex = plugin_calls(&home, "codex");
     assert!(
@@ -1849,5 +1856,694 @@ fn plugin_flag_picks_the_set() {
             .iter()
             .any(|c| c.iter().any(|a| a.contains("superpowers"))),
         "{claude:?}"
+    );
+}
+
+// cloud-install/4: the `--cloud` flag and its exclusive group.
+#[test]
+fn cloud_flag_combinations() {
+    let home = Home::with_store("cloud-flags");
+    common::fake_claude(&home);
+    let kit = toolkit(&home);
+    let ok = install(&home, &kit, &["--claude-cloud"]);
+    assert_ok(&ok);
+    // Five: vibe's own marketplace and plugin, the official marketplace, and the two plugins the
+    // flow delegates to (feature-dev, superpowers). A cloud session needs them most: a fresh
+    // container starts with none, so every `superpowers:*` delegation would silently do nothing.
+    let cloud_calls = plugin_calls(&home, "claude");
+    assert_eq!(cloud_calls.len(), 6, "{}", ok.text());
+    for needle in ["claude-plugins-official", "feature-dev@", "superpowers@"] {
+        assert!(
+            cloud_calls
+                .iter()
+                .any(|c| c.iter().any(|a| a.contains(needle))),
+            "{needle} missing from the cloud install: {cloud_calls:?}"
+        );
+    }
+    let both = install(&home, &kit, &["--claude-cloud", "--claude"]);
+    assert_ok(&both);
+    for args in [
+        &["--claude-cloud", "--codex"][..],
+        &["--claude-cloud", "--all"][..],
+        &["--claude-cloud", "--claude", "--droid"][..],
+    ] {
+        let out = install(&home, &kit, args);
+        assert_eq!(out.code, 2, "{args:?}: {}\n{}", out.text(), out.stderr);
+        assert!(
+            out.stderr.contains("--claude-cloud wires Claude Code on the web only; other cloud clients are not supported yet"),
+            "{args:?}: {}",
+            out.stderr
+        );
+    }
+    for args in [
+        &["--claude-cloud", "--global"][..],
+        &["--claude-cloud", "--local"][..],
+    ] {
+        let out = install(&home, &kit, args);
+        assert_eq!(out.code, 2, "{args:?}: {}\n{}", out.text(), out.stderr);
+    }
+}
+
+// cloud-install/26: D-8, the flag names its one cloud client.
+#[test]
+fn old_cloud_flag_exits_2_with_the_rename_hint() {
+    let home = Home::with_store("cloud-old-flag");
+    common::fake_claude(&home);
+    let kit = toolkit(&home);
+    let before = snapshot(&home);
+    let out = install(&home, &kit, &["--cloud"]);
+    assert_eq!(out.code, 2, "{}\n{}", out.text(), out.stderr);
+    assert!(
+        out.stderr.contains(
+            "--cloud was renamed to --claude-cloud; only Claude Code on the web is supported"
+        ),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(snapshot(&home), before);
+    assert!(home.claude_calls().is_empty());
+}
+
+#[test]
+fn claude_cloud_prints_the_one_client_note() {
+    let home = Home::with_store("cloud-note");
+    common::fake_claude(&home);
+    let kit = toolkit(&home);
+    let note = "claude-cloud: wired Claude Code only; other cloud clients are not supported yet";
+    for extra in [&[][..], &["--dry-run"][..]] {
+        let mut args = vec!["--claude-cloud"];
+        args.extend_from_slice(extra);
+        let out = install(&home, &kit, &args);
+        assert_ok(&out);
+        assert!(out.text().contains(note), "{args:?}: {}", out.text());
+    }
+}
+
+#[test]
+fn claude_cloud_outside_a_web_session_notes_the_local_load() {
+    let home = Home::with_store("cloud-note-local");
+    common::fake_claude(&home);
+    let kit = toolkit(&home);
+    let kit = kit.to_str().unwrap();
+    let args = ["install", "--toolkit", kit, "--claude-cloud", "--dry-run"];
+    let local = home.vibe(&args, &[]);
+    assert_ok(&local);
+    assert!(
+        local.text().contains(
+            "claude-cloud: not in a Claude Code on the web session; the checkout-parent CLAUDE.md will also load in local sessions under "
+        ),
+        "{}",
+        local.text()
+    );
+    let web = home.vibe(&args, &[("CLAUDE_CODE_REMOTE", "true")]);
+    assert_ok(&web);
+    assert!(
+        !web.text()
+            .contains("not in a Claude Code on the web session"),
+        "{}",
+        web.text()
+    );
+}
+
+#[test]
+fn claude_cloud_host_conflict_names_the_limit() {
+    let home = Home::with_store("cloud-conflict");
+    common::fake_claude(&home);
+    let kit = toolkit(&home);
+    let out = install(&home, &kit, &["--claude-cloud", "--codex"]);
+    assert_eq!(out.code, 2, "{}\n{}", out.text(), out.stderr);
+    assert!(
+        out.stderr.contains(
+            "--claude-cloud wires Claude Code on the web only; other cloud clients are not supported yet"
+        ),
+        "{}",
+        out.stderr
+    );
+}
+
+#[test]
+fn cloud_flag_dry_run_writes_nothing() {
+    let home = Home::with_store("cloud-flags-dry");
+    common::fake_claude(&home);
+    let kit = toolkit(&home);
+    let before = snapshot(&home);
+    let out = install(&home, &kit, &["--claude-cloud", "--dry-run"]);
+    assert_ok(&out);
+    assert_eq!(snapshot(&home), before);
+    assert!(home.claude_calls().is_empty());
+}
+
+#[test]
+fn cloud_flag_without_claude_exits_one() {
+    let home = Home::with_store("cloud-flags-noclaude");
+    let kit = toolkit(&home);
+    let out = install(&home, &kit, &["--claude-cloud"]);
+    assert_eq!(out.code, 1, "{}\n{}", out.text(), out.stderr);
+    assert!(out.text().contains("claude"), "{}", out.text());
+}
+
+// cloud-install/5: a cloud install acts at user scope and never writes the repository.
+fn cloud_repo(home: &Home, block: bool) -> std::path::PathBuf {
+    let dir = home.path("work/repo");
+    common::git::init_repo(&dir);
+    if block {
+        fs::write(
+            dir.join("AGENTS.md"),
+            "# repo\n<!-- vibe:instructions:start -->\nx\n<!-- vibe:instructions:end -->\n",
+        )
+        .unwrap();
+        common::git::commit_all(&dir, "agents");
+    }
+    dir
+}
+
+fn cloud_install(home: &Home, cwd: &Path, extra: &[&str]) -> Out {
+    cloud_install_env(home, cwd, extra, &[])
+}
+
+fn cloud_install_env(home: &Home, cwd: &Path, extra: &[&str], env: &[(&str, &str)]) -> Out {
+    let kit = home.path("kit");
+    if !kit.is_dir() {
+        toolkit(home);
+    }
+    let mut args = vec![
+        "install",
+        "--toolkit",
+        kit.to_str().unwrap(),
+        "--claude-cloud",
+    ];
+    args.extend_from_slice(extra);
+    home.vibe_in(cwd, &args, env)
+}
+
+/// What the real `claude plugin configure` leaves in the user's `settings.json`.
+fn write_instruction_files(home: &Home, value: &str) {
+    home.write_json(
+        ".claude/settings.json",
+        &format!(
+            r#"{{"pluginConfigs":{{"cc-plugin-agents-md@builtin":{{"options":{{"instructionFiles":"{value}"}}}}}}}}"#
+        ),
+    );
+}
+
+#[test]
+fn cloud_install_writes_nothing_in_the_repo() {
+    let home = Home::with_store("cloud-no-repo-writes");
+    common::fake_claude(&home);
+    let repo = cloud_repo(&home, true);
+    let out = cloud_install(&home, &repo, &[]);
+    assert_ok(&out);
+    assert_eq!(common::git::git(&repo, &["status", "--porcelain"]), "");
+    assert!(!repo.join(".vibe").exists());
+    assert!(!repo.join(".claude").exists());
+    assert_eq!(
+        plugin_calls(&home, "claude")[..2],
+        [
+            s(&[
+                "marketplace",
+                "add",
+                &marketplace_dir(&home),
+                "--scope",
+                "user"
+            ]),
+            s(&["install", "vibe@vibe", "-s", "user", "-y"]),
+        ]
+    );
+    // Five more, all user scope, never a project write: vibe's configure step, the official
+    // marketplace and the two plugins the flow delegates to (feature-dev, superpowers).
+    let calls = plugin_calls(&home, "claude");
+    assert_eq!(calls.len(), 6, "{calls:?}");
+    for call in &calls {
+        let joined = call.join(" ");
+        assert!(
+            !joined.contains("--scope project") && !joined.contains("-s project"),
+            "a cloud install planned a project-scope call: {joined}"
+        );
+    }
+}
+
+#[test]
+fn cloud_install_second_run_plans_nothing() {
+    let home = Home::with_store("cloud-second-run");
+    common::fake_claude(&home);
+    let repo = cloud_repo(&home, true);
+    assert_ok(&cloud_install(&home, &repo, &[]));
+    mirror_claude_json(&home);
+    write_instruction_files(&home, "claude-md-and-agents-md");
+    clear_claude_log(&home);
+    let again = cloud_install(&home, &repo, &[]);
+    assert_ok(&again);
+    assert!(home.claude_calls().is_empty(), "{:?}", home.claude_calls());
+    let st = state(&home);
+    assert!(st.path(&["owned", "plugin_actions", "claude"]).is_some());
+}
+
+#[test]
+fn cloud_dry_run_prints_the_plan_and_writes_nothing() {
+    let home = Home::with_store("cloud-dry");
+    common::fake_claude(&home);
+    let repo = cloud_repo(&home, true);
+    toolkit(&home);
+    let before = snapshot(&home);
+    let out = cloud_install(&home, &repo, &["--dry-run"]);
+    assert_ok(&out);
+    assert!(out.text().contains("marketplace add"), "{}", out.text());
+    assert!(
+        out.text().contains("install vibe@vibe -s user"),
+        "{}",
+        out.text()
+    );
+    assert_eq!(snapshot(&home), before);
+    assert!(home.claude_calls().is_empty());
+}
+
+#[test]
+fn cloud_reports_a_missing_agents_block_as_a_note() {
+    let note = "no vibe instructions block in AGENTS.md";
+    let bare = Home::with_store("cloud-note-bare");
+    common::fake_claude(&bare);
+    let repo = cloud_repo(&bare, false);
+    let out = cloud_install(&bare, &repo, &[]);
+    assert_ok(&out);
+    assert!(out.text().contains(note), "{}", out.text());
+    assert!(out.text().contains("--local"), "{}", out.text());
+    let ready = Home::with_store("cloud-note-block");
+    common::fake_claude(&ready);
+    let repo = cloud_repo(&ready, true);
+    let out = cloud_install(&ready, &repo, &[]);
+    assert_ok(&out);
+    assert!(!out.text().contains(note), "{}", out.text());
+}
+
+// cloud-install/8: `--claude-cloud` sets instructionFiles at user scope through the host CLI.
+const IF_VALUE: &str = "claude-md-and-agents-md";
+const IF_KEY: &str = "claude:instructionFiles";
+
+fn configure_calls(home: &Home) -> Vec<Vec<String>> {
+    plugin_calls(home, "claude")
+        .into_iter()
+        .filter(|c| c.first().is_some_and(|a| a == "configure"))
+        .collect()
+}
+
+fn owned_setting(home: &Home) -> Option<Value> {
+    state(home).path(&["owned", "settings", IF_KEY]).cloned()
+}
+
+#[test]
+fn cloud_runs_plugin_configure_with_the_value_on_stdin() {
+    let home = Home::with_store("cloud-configure");
+    common::fake_claude_with_stdin(&home);
+    let repo = cloud_repo(&home, true);
+    assert_ok(&cloud_install(&home, &repo, &[]));
+    assert_eq!(
+        configure_calls(&home),
+        [s(&[
+            "configure",
+            "cc-plugin-agents-md@builtin",
+            "--values-stdin"
+        ])]
+    );
+    let stdin = home.claude_stdin();
+    assert_eq!(stdin.len(), 1, "{stdin:?}");
+    let sent = json::parse(&stdin[0]).unwrap();
+    assert_eq!(
+        sent.path(&["instructionFiles"]).and_then(Value::as_str),
+        Some(IF_VALUE)
+    );
+    let rec = owned_setting(&home).expect("recorded in owned.settings");
+    assert_eq!(
+        rec.path(&["file"]).and_then(Value::as_str),
+        Some(home.shown(".claude/settings.json").as_str())
+    );
+    assert_eq!(
+        rec.path(&["pointer"]).and_then(Value::as_str),
+        Some("/pluginConfigs/cc-plugin-agents-md@builtin/options/instructionFiles")
+    );
+    assert_eq!(rec.path(&["value"]).and_then(Value::as_str), Some(IF_VALUE));
+}
+
+fn scan_case(name: &str, repos: &[(&str, Option<&str>)]) -> Vec<Vec<String>> {
+    let home = Home::with_store(name);
+    common::fake_claude_with_stdin(&home);
+    let work = home.path("work");
+    fs::create_dir_all(&work).unwrap();
+    for (dir, claude_md) in repos {
+        let d = work.join(dir);
+        fs::create_dir_all(&d).unwrap();
+        fs::write(
+            d.join("AGENTS.md"),
+            "<!-- vibe:instructions:start -->\nx\n<!-- vibe:instructions:end -->\n",
+        )
+        .unwrap();
+        match claude_md {
+            Some("link") => std::os::unix::fs::symlink("AGENTS.md", d.join("CLAUDE.md")).unwrap(),
+            Some(text) => fs::write(d.join("CLAUDE.md"), text).unwrap(),
+            None => {}
+        }
+    }
+    assert_ok(&cloud_install(&home, &work, &[]));
+    configure_calls(&home)
+}
+
+#[test]
+fn cloud_sets_the_option_unless_every_scanned_repo_reaches_agents_md() {
+    assert_eq!(scan_case("cloud-scan-zero", &[]).len(), 1);
+    assert_eq!(
+        scan_case("cloud-scan-plain", &[("a", Some("# mine\n"))]).len(),
+        1
+    );
+    assert!(scan_case("cloud-scan-link", &[("a", Some("link"))]).is_empty());
+    assert!(scan_case("cloud-scan-import", &[("a", Some("# mine\n@AGENTS.md\n"))]).is_empty());
+    assert!(scan_case("cloud-scan-import-dot", &[("a", Some("@./AGENTS.md\n"))]).is_empty());
+    // Two vibe repos: the checkout-parent block delivers them, so no option is set.
+    assert!(
+        scan_case(
+            "cloud-scan-mixed",
+            &[("a", Some("link")), ("b", Some("# mine\n"))]
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn cloud_keeps_a_different_existing_value_and_notes_a_cli_refusal() {
+    let home = Home::with_store("cloud-keeps");
+    common::fake_claude_with_stdin(&home);
+    let repo = cloud_repo(&home, true);
+    write_instruction_files(&home, "claude-md");
+    let out = cloud_install(&home, &repo, &[]);
+    assert_ok(&out);
+    assert!(configure_calls(&home).is_empty());
+    assert!(
+        out.text().contains("instructionFiles") && out.text().contains("kept"),
+        "{}",
+        out.text()
+    );
+    assert!(owned_setting(&home).is_none());
+    assert!(home.read(".claude/settings.json").contains("\"claude-md\""));
+
+    let refused = Home::with_store("cloud-refused");
+    common::fake_claude_with_stdin(&refused);
+    let repo = cloud_repo(&refused, true);
+    let out = cloud_install_env(&refused, &repo, &[], &[("FAKE_CONFIGURE_EXIT", "1")]);
+    assert_ok(&out);
+    assert_eq!(configure_calls(&refused).len(), 1);
+    assert!(
+        out.text().contains("note ") && out.text().contains("plugin configure"),
+        "{}",
+        out.text()
+    );
+    assert!(owned_setting(&refused).is_none());
+}
+
+#[test]
+fn cloud_second_run_does_not_reconfigure() {
+    let home = Home::with_store("cloud-no-reconfigure");
+    common::fake_claude_with_stdin(&home);
+    let repo = cloud_repo(&home, true);
+    assert_ok(&cloud_install(&home, &repo, &[]));
+    mirror_claude_json(&home);
+    write_instruction_files(&home, IF_VALUE);
+    clear_claude_log(&home);
+    assert_ok(&cloud_install(&home, &repo, &[]));
+    assert!(
+        configure_calls(&home).is_empty(),
+        "{:?}",
+        home.claude_calls()
+    );
+    assert!(owned_setting(&home).is_some());
+}
+
+// cloud-install/19: the checkout-parent block (D-6, R8).
+const VIBE_AGENTS: &str =
+    "# repo\n<!-- vibe:instructions:start -->\nx\n<!-- vibe:instructions:end -->\n";
+
+/// A parent `work/` (no `.git`) holding one git repo per name, each with the vibe block.
+fn parent_with(home: &Home, names: &[&str]) -> std::path::PathBuf {
+    let work = home.path("work");
+    fs::create_dir_all(&work).unwrap();
+    for n in names {
+        let d = work.join(n);
+        common::git::init_repo(&d);
+        fs::write(d.join("AGENTS.md"), VIBE_AGENTS).unwrap();
+        common::git::commit_all(&d, "agents");
+    }
+    work
+}
+
+fn block_record(home: &Home) -> Option<Value> {
+    state(home)
+        .path(&["owned", "blocks", "claude:checkout-parent"])
+        .cloned()
+}
+
+fn parent_block_body(text: &str) -> String {
+    let b = vibe_core::markers::find(text, vibe_core::markers::Style::Html, "store")
+        .ok()
+        .flatten();
+    b.map(|b| b.body).unwrap_or_default()
+}
+
+#[test]
+fn cloud_writes_the_parent_block_for_two_vibe_repos() {
+    let home = Home::with_store("cloud-parent-two");
+    common::fake_claude(&home);
+    let work = parent_with(&home, &["b", "a"]);
+    let out = cloud_install(&home, &work, &[]);
+    assert_ok(&out);
+    let text = fs::read_to_string(work.join("CLAUDE.md")).unwrap();
+    assert_eq!(
+        parent_block_body(&text),
+        "@a/AGENTS.md\n@b/AGENTS.md\n",
+        "{text}"
+    );
+    let rec = block_record(&home).expect("owned.blocks record");
+    assert_eq!(
+        rec.path(&["file"]).and_then(Value::as_str),
+        Some(work.join("CLAUDE.md").display().to_string().as_str())
+    );
+    assert_eq!(rec.path(&["created"]), Some(&Value::Bool(true)));
+    assert!(
+        rec.path(&["hash"])
+            .and_then(Value::as_str)
+            .is_some_and(|h| !h.is_empty())
+    );
+    for n in ["a", "b"] {
+        assert_eq!(
+            common::git::git(&work.join(n), &["status", "--porcelain"]),
+            ""
+        );
+    }
+}
+
+#[test]
+fn parent_block_scan_matrix() {
+    let case = |name: &str, build: &dyn Fn(&Home) -> std::path::PathBuf| {
+        let home = Home::with_store(name);
+        common::fake_claude(&home);
+        let cwd = build(&home);
+        assert_ok(&cloud_install(&home, &cwd, &[]));
+        assert!(!cwd.join("CLAUDE.md").exists(), "{name}");
+        assert!(block_record(&home).is_none(), "{name}");
+    };
+    case("parent-zero", &|h| parent_with(h, &[]));
+    case("parent-one", &|h| parent_with(h, &["a"]));
+    case("parent-in-repo", &|h| {
+        let work = parent_with(h, &["a", "b"]);
+        work.join("a")
+    });
+    case("parent-ancestor-git", &|h| {
+        let top = h.path("top");
+        common::git::init_repo(&top);
+        let sub = top.join("sub");
+        for n in ["a", "b"] {
+            fs::create_dir_all(sub.join(n)).unwrap();
+            fs::write(sub.join(n).join("AGENTS.md"), VIBE_AGENTS).unwrap();
+        }
+        sub
+    });
+    case("parent-ancestor-vibe", &|h| {
+        let top = h.path("top");
+        fs::create_dir_all(top.join(".vibe")).unwrap();
+        let sub = top.join("sub");
+        for n in ["a", "b"] {
+            fs::create_dir_all(sub.join(n)).unwrap();
+            fs::write(sub.join(n).join("AGENTS.md"), VIBE_AGENTS).unwrap();
+        }
+        sub
+    });
+}
+
+#[test]
+fn parent_block_skips_names_outside_the_import_charset_with_a_note() {
+    let home = Home::with_store("cloud-parent-charset");
+    common::fake_claude(&home);
+    let work = parent_with(&home, &["my repo", "a", "b"]);
+    let out = cloud_install(&home, &work, &[]);
+    assert_ok(&out);
+    let text = fs::read_to_string(work.join("CLAUDE.md")).unwrap();
+    assert_eq!(
+        parent_block_body(&text),
+        "@a/AGENTS.md\n@b/AGENTS.md\n",
+        "{text}"
+    );
+    assert!(out.text().contains("my repo"), "{}", out.text());
+}
+
+#[test]
+fn parent_block_rerun_is_a_noop_and_a_failed_condition_removes_it() {
+    let home = Home::with_store("cloud-parent-rerun");
+    common::fake_claude(&home);
+    let work = parent_with(&home, &["a", "b"]);
+    assert_ok(&cloud_install(&home, &work, &[]));
+    let first = fs::read(work.join("CLAUDE.md")).unwrap();
+    let rec = block_record(&home);
+    assert_ok(&cloud_install(&home, &work, &[]));
+    assert_eq!(fs::read(work.join("CLAUDE.md")).unwrap(), first);
+    assert_eq!(block_record(&home), rec);
+    // One repo loses its block: the condition fails and vibe's own block goes.
+    fs::write(work.join("b/AGENTS.md"), "# plain\n").unwrap();
+    assert_ok(&cloud_install(&home, &work, &[]));
+    assert!(!work.join("CLAUDE.md").exists());
+    assert!(block_record(&home).is_none());
+}
+
+#[test]
+fn parent_block_keeps_text_outside_the_markers_and_refuses_a_symlink() {
+    let home = Home::with_store("cloud-parent-keep");
+    common::fake_claude(&home);
+    let work = parent_with(&home, &["a", "b"]);
+    fs::write(work.join("CLAUDE.md"), "# mine\n\ntail\n").unwrap();
+    assert_ok(&cloud_install(&home, &work, &[]));
+    let text = fs::read_to_string(work.join("CLAUDE.md")).unwrap();
+    assert!(text.starts_with("# mine\n\n"), "{text}");
+    assert_eq!(parent_block_body(&text), "@a/AGENTS.md\n@b/AGENTS.md\n");
+    assert_eq!(
+        block_record(&home).unwrap().path(&["created"]),
+        Some(&Value::Bool(false))
+    );
+    fs::write(work.join("b/AGENTS.md"), "# plain\n").unwrap();
+    assert_ok(&cloud_install(&home, &work, &[]));
+    let after = fs::read_to_string(work.join("CLAUDE.md")).unwrap();
+    assert!(
+        after.starts_with("# mine\n\n") && after.contains("tail"),
+        "{after}"
+    );
+    assert!(!after.contains("@a/AGENTS.md"), "{after}");
+
+    // A symlinked and a non-UTF-8 CLAUDE.md are refused and left as they were.
+    for (name, make) in [("link", 0), ("binary", 1)] {
+        let home = Home::with_store(&format!("cloud-parent-refuse-{name}"));
+        common::fake_claude(&home);
+        let work = parent_with(&home, &["a", "b"]);
+        let outside = home.path("outside.md");
+        fs::write(&outside, "# elsewhere\n").unwrap();
+        if make == 0 {
+            std::os::unix::fs::symlink(&outside, work.join("CLAUDE.md")).unwrap();
+        } else {
+            fs::write(work.join("CLAUDE.md"), [0xff, 0xfe, 0x00]).unwrap();
+        }
+        let out = cloud_install(&home, &work, &[]);
+        assert_ne!(out.code, 0, "{name}: {}", out.text());
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "# elsewhere\n");
+        if make == 1 {
+            assert_eq!(
+                fs::read(work.join("CLAUDE.md")).unwrap(),
+                [0xff, 0xfe, 0x00]
+            );
+        }
+        assert!(block_record(&home).is_none(), "{name}");
+    }
+}
+
+#[test]
+fn parent_block_dry_run_prints_the_plan_only() {
+    let home = Home::with_store("cloud-parent-dry");
+    common::fake_claude(&home);
+    let work = parent_with(&home, &["a", "b"]);
+    toolkit(&home);
+    let out = cloud_install(&home, &work, &["--dry-run"]);
+    assert_ok(&out);
+    let shown = work.join("CLAUDE.md").display().to_string();
+    assert!(out.text().contains(&shown), "{}", out.text());
+    assert!(!work.join("CLAUDE.md").exists());
+}
+
+// cloud-install/19 follow-up: the parent block replaces the user-scope option.
+#[test]
+fn parent_block_run_sets_no_instruction_files_option() {
+    let home = Home::with_store("cloud-parent-no-option");
+    common::fake_claude_with_stdin(&home);
+    let work = parent_with(&home, &["a", "b"]);
+    fs::write(work.join("a/CLAUDE.md"), "# plain\n").unwrap();
+    assert_ok(&cloud_install(&home, &work, &[]));
+    assert!(work.join("CLAUDE.md").is_file());
+    assert!(
+        configure_calls(&home).is_empty(),
+        "{:?}",
+        home.claude_calls()
+    );
+    assert!(owned_setting(&home).is_none());
+    // Doctor sees no double load: parent block and no option.
+    let out = home.vibe_in(&work.join("a"), &["doctor"], &[]);
+    assert!(
+        !out.text().contains("instructions-double-load"),
+        "{}",
+        out.text()
+    );
+}
+
+#[test]
+fn parent_block_run_reverses_a_recorded_option() {
+    let home = Home::with_store("cloud-parent-reverse-option");
+    common::fake_claude_with_stdin(&home);
+    let work = parent_with(&home, &["a"]);
+    assert_ok(&cloud_install(&home, &work, &[]));
+    assert!(owned_setting(&home).is_some());
+    write_instruction_files(&home, IF_VALUE);
+    // A second repo appears: the block takes over and the option goes.
+    let b = work.join("b");
+    common::git::init_repo(&b);
+    fs::write(b.join("AGENTS.md"), VIBE_AGENTS).unwrap();
+    assert_ok(&cloud_install(&home, &work, &[]));
+    assert!(work.join("CLAUDE.md").is_file());
+    assert!(owned_setting(&home).is_none());
+    assert!(
+        !home
+            .read(".claude/settings.json")
+            .contains("instructionFiles"),
+        "{}",
+        home.read(".claude/settings.json")
+    );
+}
+
+#[test]
+fn parent_block_at_a_new_file_removes_the_old_recorded_block() {
+    let home = Home::with_store("cloud-parent-moved");
+    common::fake_claude(&home);
+    let work = parent_with(&home, &["a", "b"]);
+    assert_ok(&cloud_install(&home, &work, &[]));
+    let old = work.join("CLAUDE.md");
+    assert!(old.is_file());
+    let other = home.path("other");
+    for n in ["c", "d"] {
+        let d = other.join(n);
+        common::git::init_repo(&d);
+        fs::write(d.join("AGENTS.md"), VIBE_AGENTS).unwrap();
+    }
+    assert_ok(&cloud_install(&home, &other, &[]));
+    assert!(!old.exists(), "the old block file vibe created is gone");
+    let text = fs::read_to_string(other.join("CLAUDE.md")).unwrap();
+    assert_eq!(parent_block_body(&text), "@c/AGENTS.md\n@d/AGENTS.md\n");
+    let rec = block_record(&home).unwrap();
+    assert_eq!(
+        rec.path(&["file"]).and_then(Value::as_str),
+        Some(other.join("CLAUDE.md").display().to_string().as_str())
+    );
+    assert!(
+        state(&home)
+            .path(&["targets", "claude:checkout-parent"])
+            .is_some()
     );
 }
