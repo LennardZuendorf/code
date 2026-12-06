@@ -43,6 +43,10 @@ pub struct InstallOpts {
     /// The plugins to install from the official marketplace; `Default` defers to `store.json`
     /// and then the host's own set.
     pub plugins: SetChoice,
+    /// `--claude-cloud`: Claude Code on the web. User scope only; nothing is written in the repository.
+    pub cloud: bool,
+    /// `CLAUDE_CODE_REMOTE=true`: the run is inside a Claude Code on the web session.
+    pub remote: bool,
 }
 
 /// The hosts `vibe install` acts on, and whether the user named them.
@@ -430,10 +434,45 @@ fn plan(
             mode: Mode::Install,
             harnesses,
         };
+        let cwd = std::env::current_dir().ok();
+        let repos = match &cwd {
+            Some(cwd) if opts.cloud => {
+                let repos = vibe_repos(cwd);
+                if repos.is_empty() {
+                    notes.push(Note::Info(format!(
+                        "no vibe instructions block in AGENTS.md under {} \u{2014} commit it from a dev machine with `vibe install --claude --local`",
+                        cwd.display()
+                    )));
+                }
+                repos
+            }
+            _ => Vec::new(),
+        };
         for h in harnesses {
-            proj.merge(marketplace::plan_install(&ctx, *h, target, &opts.plugins));
+            // Vibe's own plugin first: it carries the skills, and the marketplace plugins the
+            // flow delegates to are extras on top of it.
             if plugin::has_plugin_cli(*h) {
                 proj.merge(plugin::plan_install(&ctx, *h, target));
+            }
+            proj.merge(marketplace::plan_install(&ctx, *h, target, &opts.plugins));
+            if plugin::has_plugin_cli(*h) {
+                if opts.cloud && *h == Harness::Claude {
+                    let (block, written) = match &cwd {
+                        Some(cwd) => adapters::claude::plan_checkout_parent(&ctx, cwd, &repos),
+                        None => (Projection::default(), false),
+                    };
+                    if written {
+                        // The parent block already delivers every repo's AGENTS.md.
+                        proj.merge(adapters::claude::plan_setting_reversal(
+                            &ctx,
+                            adapters::claude::INSTRUCTION_FILES_KEY,
+                            false,
+                        ));
+                    } else {
+                        proj.merge(adapters::claude::plan_instruction_files(&ctx, &repos));
+                    }
+                    proj.merge(block);
+                }
             } else if *h == Harness::Hermes {
                 // One plan for the profile's config.yaml: hooks, hub and servers together.
                 proj.merge(adapters::hermes::plan_install(&ctx, &target.scope));
@@ -459,6 +498,37 @@ fn plan(
         made_dir,
         notes,
     })
+}
+
+/// True when `dir/AGENTS.md` is a file inside `dir` with the whole-line vibe block start
+/// marker. A symlink whose target leaves `dir` does not count, and nothing is written.
+pub(crate) fn holds_vibe_block(dir: &Path) -> bool {
+    let file = dir.join("AGENTS.md");
+    let (Ok(root), Ok(real)) = (fs::canonicalize(dir), fs::canonicalize(&file)) else {
+        return false;
+    };
+    if !real.starts_with(&root) {
+        return false;
+    }
+    fs::read_to_string(&real)
+        .is_ok_and(|text| text.lines().any(|l| l.trim_end() == repoinit::START))
+}
+
+/// The vibe repositories a cloud install can see: `cwd` and its immediate subdirectories whose
+/// `AGENTS.md` holds the vibe instructions block. Read-only; `cwd` comes first, the rest by name.
+pub(crate) fn vibe_repos(cwd: &Path) -> Vec<PathBuf> {
+    let mut subs: Vec<PathBuf> = fs::read_dir(cwd)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()))
+        .collect();
+    subs.sort();
+    std::iter::once(cwd.to_path_buf())
+        .chain(subs)
+        .filter(|d| holds_vibe_block(d))
+        .collect()
 }
 
 /// The `vibe-spec` and `vibe-flow` links beside the running binary.
@@ -559,7 +629,12 @@ struct LocalRun {
 }
 
 /// Plans the repository part of a `--local` install: the legacy migration, then the init.
-fn plan_local(paths: &Paths, repo: &Path, proj: &mut Projection) -> LocalRun {
+fn plan_local(
+    paths: &Paths,
+    repo: &Path,
+    harnesses: &[Harness],
+    proj: &mut Projection,
+) -> LocalRun {
     let (items, notes) = legacy::plan(repo);
     let removed = legacy::removed_paths(&items);
     proj.merge(Projection {
@@ -569,14 +644,17 @@ fn plan_local(paths: &Paths, repo: &Path, proj: &mut Projection) -> LocalRun {
     });
     let init = repoinit::plan(paths, repo);
     proj.merge(init.proj);
+    let mut expect = init.expect;
+    if harnesses.contains(&Harness::Claude) {
+        let (setting, record) = adapters::claude::plan_local_instruction_files(paths, repo);
+        proj.merge(setting);
+        expect.extend(record);
+    }
     proj.notes.push(Note::Info(
         "--local: the global store is ensured and projected as well; your own config applies"
             .to_string(),
     ));
-    LocalRun {
-        expect: init.expect,
-        removed,
-    }
+    LocalRun { expect, removed }
 }
 
 /// The records a plugin install of the selected hosts left in `state` for `repo`.
@@ -651,12 +729,28 @@ fn seal_created(repo: &Path, state: &LocalState) {
     let _ = (repo, state);
 }
 
+/// `scoped` plus the one write a cloud install makes outside the configuration roots: the
+/// checkout-parent `CLAUDE.md`, the file itself, here and where a recorded block already lives.
+/// The rest of the directory stays out of reach.
+fn with_cloud_scope(mut scoped: Paths, cwd: Option<&Path>, state: &State) -> Paths {
+    if let Some(cwd) = cwd {
+        scoped = scoped.with_root(&cwd.join("CLAUDE.md"));
+    }
+    for rec in state.owned.blocks.values() {
+        scoped = scoped.with_root(Path::new(&rec.file));
+    }
+    scoped
+}
+
 fn run(paths: &Paths, opts: &InstallOpts, claude_bin: &str) -> Result<Outcome, String> {
     let mut scoped = paths.clone();
     if let Scope::Local(repo) = &opts.scope {
         scoped = scoped.with_root(repo);
     }
     let Loaded { state, store } = common::load(paths)?;
+    if opts.cloud {
+        scoped = with_cloud_scope(scoped, std::env::current_dir().ok().as_deref(), &state);
+    }
     let bin = common::vibe_bin()?;
     let Selected {
         harnesses,
@@ -697,8 +791,26 @@ fn run(paths: &Paths, opts: &InstallOpts, claude_bin: &str) -> Result<Outcome, S
     }));
     let mut notes = select_notes;
     notes.extend(planned_notes);
+    if opts.cloud {
+        notes.push(Note::Info(
+            "claude-cloud: wired Claude Code only; other cloud clients are not supported yet"
+                .to_string(),
+        ));
+        if !opts.remote {
+            let here = std::env::current_dir().map_or_else(
+                |_| "this directory".to_string(),
+                |d| d.display().to_string(),
+            );
+            notes.push(Note::Info(format!(
+                "claude-cloud: not in a Claude Code on the web session; the checkout-parent CLAUDE.md will also load in local sessions under {here}"
+            )));
+        }
+    }
     let local = match &opts.scope {
-        Scope::Local(repo) => Some((repo.clone(), plan_local(&scoped, repo, &mut proj))),
+        Scope::Local(repo) => Some((
+            repo.clone(),
+            plan_local(&scoped, repo, &harnesses, &mut proj),
+        )),
         Scope::Global => None,
     };
     if let Some(dir) = plan_multicall(&state, opts.dry_run, &mut proj, &mut notes) {
@@ -769,6 +881,10 @@ pub fn install(
         let _ = writeln!(err, "vibe: --local {}: not a directory", dir.display());
         return exit::USAGE;
     }
+    if opts.cloud && matches!(opts.scope, Scope::Local(_)) {
+        let _ = writeln!(err, "vibe: --claude-cloud takes no --local scope");
+        return exit::USAGE;
+    }
     let work = || run(paths, &opts, claude_bin);
     let result = if opts.dry_run {
         Ok(Some(work()))
@@ -776,4 +892,100 @@ pub fn install(
         exec::with_lock(paths, work)
     };
     common::finish(result, opts.dry_run, false, out, err)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use vibe_core::testscratch::scratch;
+
+    const BLOCK: &str = "<!-- vibe:instructions:start -->\nx\n<!-- vibe:instructions:end -->\n";
+
+    fn tree(dir: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+        let mut names: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        names.sort();
+        for p in names {
+            let meta = fs::symlink_metadata(&p).unwrap();
+            if meta.is_dir() {
+                out.push((p.clone(), Vec::new()));
+                tree(&p, out);
+            } else if meta.file_type().is_symlink() {
+                out.push((
+                    p.clone(),
+                    fs::read_link(&p)
+                        .unwrap()
+                        .into_os_string()
+                        .into_encoded_bytes(),
+                ));
+            } else {
+                out.push((p.clone(), fs::read(&p).unwrap()));
+            }
+        }
+    }
+
+    #[test]
+    fn cloud_write_scope_is_the_parent_claude_md_alone() {
+        let root = scratch("vibe-test", "cloud-write-scope");
+        let cwd = root.join("work");
+        fs::create_dir_all(cwd.join("a")).unwrap();
+        let home = root.join("home");
+        fs::create_dir_all(&home).unwrap();
+        let env =
+            vibe_core::dirs::Env::new([("HOME".to_string(), home.display().to_string())], false);
+        let paths = Paths::from_env(&env).unwrap();
+        assert!(paths.guard_parent(&cwd.join("CLAUDE.md")).is_err());
+        let scoped = with_cloud_scope(paths, Some(&cwd), &State::default());
+        assert!(scoped.guard_parent(&cwd.join("CLAUDE.md")).is_ok());
+        for outside in [
+            "AGENTS.md",
+            "a/AGENTS.md",
+            "a/CLAUDE.md",
+            ".vibe/x",
+            "other.md",
+        ] {
+            assert!(
+                scoped.guard_parent(&cwd.join(outside)).is_err(),
+                "{outside} must stay out of reach"
+            );
+        }
+    }
+
+    #[test]
+    fn vibe_repo_scan_reads_cwd_and_immediate_subdirs_only() {
+        let root = scratch("vibe-test", "vibe-repo-scan");
+        let cwd = root.join("work");
+        let outside = root.join("outside");
+        for d in [
+            cwd.join("a"),
+            cwd.join("prose"),
+            cwd.join("linked"),
+            cwd.join("deep/inner"),
+            outside.clone(),
+        ] {
+            fs::create_dir_all(&d).unwrap();
+        }
+        fs::write(cwd.join("AGENTS.md"), BLOCK).unwrap();
+        fs::write(cwd.join("a/AGENTS.md"), format!("# a\n{BLOCK}")).unwrap();
+        fs::write(cwd.join("deep/inner/AGENTS.md"), BLOCK).unwrap();
+        fs::write(
+            cwd.join("prose/AGENTS.md"),
+            "see `<!-- vibe:instructions:start -->` in prose\n",
+        )
+        .unwrap();
+        fs::write(outside.join("AGENTS.md"), BLOCK).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(outside.join("AGENTS.md"), cwd.join("linked/AGENTS.md"))
+            .unwrap();
+        let mut before = Vec::new();
+        tree(&root, &mut before);
+        let found = vibe_repos(&cwd);
+        assert_eq!(found, [cwd.clone(), cwd.join("a")]);
+        let mut after = Vec::new();
+        tree(&root, &mut after);
+        assert_eq!(before, after, "the scan wrote something");
+    }
 }

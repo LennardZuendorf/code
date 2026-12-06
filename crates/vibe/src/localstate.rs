@@ -12,6 +12,8 @@
 //! - `block`: the managed `vibe:instructions` block of `AGENTS.md`; `created` says vibe made
 //!   the file.
 //! - `lines`: the exact lines vibe appended to `.gitignore`.
+//! - `setting`: a key vibe set in a repository settings file (`path` relative to the repo, JSON
+//!   `pointer`, the `value` it set); `created` says vibe made the file.
 //! - `cursor`: the flow cursor vibe seeded. Reported at uninstall, never removed: it is the
 //!   user's runtime state from the first transition on.
 //! - `spec-mode`: the `specMode` key vibe added to `.vibe/spec.json`; reversed at uninstall.
@@ -56,6 +58,8 @@ pub enum Kind {
     Cursor,
     /// The `specMode` key added to `.vibe/spec.json`.
     SpecMode,
+    /// A key vibe set in a repository settings file.
+    Setting,
 }
 
 impl Kind {
@@ -68,6 +72,7 @@ impl Kind {
             Kind::Lines => "lines",
             Kind::Cursor => "cursor",
             Kind::SpecMode => "spec-mode",
+            Kind::Setting => "setting",
         }
     }
 
@@ -80,6 +85,7 @@ impl Kind {
             Kind::Lines,
             Kind::Cursor,
             Kind::SpecMode,
+            Kind::Setting,
         ]
         .into_iter()
         .find(|k| k.id() == s)
@@ -99,8 +105,12 @@ pub struct Record {
     pub path: Option<String>,
     /// The lines of a `lines` record.
     pub lines: Vec<String>,
-    /// True when vibe created the file of a `block` or `lines` record.
+    /// True when vibe created the file of a `block`, `lines` or `setting` record.
     pub created: bool,
+    /// The JSON pointer of a `setting` record.
+    pub pointer: Option<String>,
+    /// The value a `setting` record set.
+    pub value: Option<String>,
 }
 
 impl Record {
@@ -112,6 +122,8 @@ impl Record {
             path: None,
             lines: Vec::new(),
             created: false,
+            pointer: None,
+            value: None,
         }
     }
 
@@ -160,6 +172,17 @@ impl Record {
         }
     }
 
+    /// The key at `pointer` that vibe set to `value` in the repository file `path`.
+    pub fn setting(path: &str, pointer: &str, value: &str, created: bool) -> Record {
+        Record {
+            path: Some(path.to_string()),
+            pointer: Some(pointer.to_string()),
+            value: Some(value.to_string()),
+            created,
+            ..Record::blank(Kind::Setting)
+        }
+    }
+
     fn to_value(&self) -> Value {
         let mut o = Object::new();
         o.insert("kind", Value::str(self.kind.id()));
@@ -177,6 +200,12 @@ impl Record {
                 "lines",
                 Value::Array(self.lines.iter().map(|l| Value::str(l)).collect()),
             );
+        }
+        if let Some(p) = &self.pointer {
+            o.insert("pointer", Value::str(p));
+        }
+        if let Some(v) = &self.value {
+            o.insert("value", Value::str(v));
         }
         if self.created {
             o.insert("created", Value::Bool(true));
@@ -217,11 +246,14 @@ impl Record {
             path: text("path"),
             lines,
             created: matches!(v.path(&["created"]), Some(Value::Bool(true))),
+            pointer: text("pointer"),
+            value: text("value"),
         };
         let complete = match kind {
             Kind::Plugin | Kind::File | Kind::Config => rec.host.is_some() && rec.key.is_some(),
             Kind::Block | Kind::Cursor | Kind::SpecMode => rec.path.is_some(),
             Kind::Lines => rec.path.is_some() && !rec.lines.is_empty(),
+            Kind::Setting => rec.path.is_some() && rec.pointer.is_some() && rec.value.is_some(),
         };
         if complete {
             Ok(rec)
@@ -376,6 +408,33 @@ mod tests {
         assert_eq!(s.records[2].lines.len(), 2);
         let back = LocalState::parse(&s.to_text()).unwrap();
         assert_eq!(back, s);
+    }
+
+    #[test]
+    fn setting_record_round_trips() {
+        let ptr = "/pluginConfigs/cc-plugin-agents-md@builtin/options/instructionFiles";
+        let mut s = LocalState::default();
+        s.add(Record::setting(
+            ".claude/settings.json",
+            ptr,
+            "claude-md-and-agents-md",
+            true,
+        ));
+        let back = LocalState::parse(&s.to_text()).unwrap();
+        assert_eq!(back, s);
+        assert_eq!(back.records[0].pointer.as_deref(), Some(ptr));
+        assert!(back.records[0].created);
+    }
+
+    #[test]
+    fn a_setting_record_without_its_fields_is_refused() {
+        for bad in [
+            r#"{"v":1,"records":[{"kind":"setting","pointer":"/a","value":"x"}]}"#,
+            r#"{"v":1,"records":[{"kind":"setting","path":"s.json","value":"x"}]}"#,
+            r#"{"v":1,"records":[{"kind":"setting","path":"s.json","pointer":"/a"}]}"#,
+        ] {
+            assert!(LocalState::parse(bad).unwrap_err().contains("missing"));
+        }
     }
 
     #[test]

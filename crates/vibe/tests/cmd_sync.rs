@@ -16,7 +16,10 @@ fn sync_writes_blocks_links_and_claude_servers() {
     assert!(text.contains("wrote "), "{text}");
     assert!(text.contains("claude mcp add local"), "{text}");
     assert!(text.contains("claude mcp add remote"), "{text}");
-    assert!(home.read(".claude/CLAUDE.md").contains("@"));
+    assert!(
+        home.read(".claude/CLAUDE.md")
+            .contains("Use the shared tools.")
+    );
     assert!(
         home.read(".codex/AGENTS.md")
             .contains("Use the shared tools.")

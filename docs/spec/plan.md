@@ -35,7 +35,7 @@ Rust Instruct is active planning again. The trusted Flow runner precedes TUI wor
 
 ## Decisions and questions
 
-- [Decisions](decisions/README.md) — D8 to D56, one note each
+- [Decisions](decisions/README.md) — D8 to D57, one note each
 - [Resolved open items](questions/resolved-open-items.md) — OPEN-2, OPEN-3, OPEN-4/OPEN-7, OPEN-6
 
 ## Branch work
@@ -48,6 +48,7 @@ Rust Instruct is active planning again. The trusted Flow runner precedes TUI wor
 | spec-projects-mcp | [Embedded spec, project storage and local Rust MCP](tech/spec/spec-projects-mcp.md); merged and independently reviewed | DONE |
 | task-workspaces | [`vibe task start\|list\|status\|remove\|archive`](tech/cli/cli-worktree.md) with embedded `vibe flow` ([D54](decisions/d54-task-workspaces-and-the-full-vibe-cli.md)); C2, C3, C6; shipped in v0.4.0 | DONE |
 | spec-strategy-feature-tools | [Two spec op tools, strategy and feature, with `close`](tech/spec/spec-feature-tools.md); closes [#126](https://github.com/LennardZuendorf/vibe/issues/126) on merge, spec text only for #86 and #107, roadmap only for #52 and #118 | IN PROGRESS |
+| cloud-install | [`vibe install --claude-cloud`: user-scope marketplace, host instruction option, checkout-parent block and per-event hook roots](areas/installer-lifecycle.md) ([D57](decisions/d57-claude-code-cloud-install.md)); real-cloud checks V1, V10, V11, V13, V15, V16 not run | DONE |
 | spec-less-mode | [A repository without a spec root is a recorded mode, not a setup failure](archive/spec-less-mode/tech.md); setup, quick and doctor stay usable in cloud containers; [#173](https://github.com/LennardZuendorf/vibe/pull/173) | DONE |
 | conductor-role | [Root conductor doctrine, accept clauses, conduct rubric, actor-aware root-write warn, delegate-returned event, status/dispatch verbs](archive/conductor-role/product.md); [#147](https://github.com/LennardZuendorf/vibe/pull/147) | DONE |
 | plugin-defaults | [Install `superpowers` (all plugin hosts) and `feature-dev` (Claude) from the official marketplace, with CLI and `store.json` overrides](archive/plugin-defaults/product.md); doctor and uninstall follow; [#172](https://github.com/LennardZuendorf/vibe/pull/172) | DONE |

@@ -237,6 +237,8 @@ fn text_line(f: &Finding) -> String {
 pub fn doctor(paths: &Paths, opts: &DoctorOpts, out: &mut dyn Write, _err: &mut dyn Write) -> u8 {
     let env = Env::from_process();
     let path_var = env.var("PATH");
+    let cloud = env.var("CLAUDE_CODE_REMOTE") == Some("true");
+    let cwd = std::env::current_dir().ok();
     let mut findings: Vec<Finding> = Vec::new();
     let general = |name: &'static str, severity, message: String| Finding {
         name,
@@ -278,6 +280,8 @@ pub fn doctor(paths: &Paths, opts: &DoctorOpts, out: &mut dyn Write, _err: &mut 
             named: opts.hosts,
             path_var,
             store: &store,
+            cloud,
+            cwd: cwd.as_deref(),
         };
         findings.extend(checks::check(&inputs, &hosts));
     }
@@ -333,8 +337,9 @@ pub fn doctor(paths: &Paths, opts: &DoctorOpts, out: &mut dyn Write, _err: &mut 
             )),
         }
     }
-    let misrouted = std::env::current_dir()
-        .map(|cwd| misrouted_context(&env, &cwd))
+    let misrouted = cwd
+        .as_deref()
+        .map(|cwd| misrouted_context(&env, cwd))
         .unwrap_or_default();
     if opts.json {
         findings.extend(

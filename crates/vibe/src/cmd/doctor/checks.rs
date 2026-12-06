@@ -13,6 +13,10 @@ use vibe_core::json::{self, Value};
 use vibe_core::markers::{self, Style};
 
 use super::find_on_path;
+use crate::adapters::claude::{
+    AGENTS_MD_PLUGIN, INSTRUCTION_FILES_POINTER, INSTRUCTION_FILES_VALUE, claude_md_reaches_agents,
+    current_setting,
+};
 use crate::adapters::marketplace::{self, SetChoice};
 use crate::adapters::{hermes, opencode};
 use crate::cmd::common;
@@ -70,6 +74,11 @@ pub struct Inputs<'a> {
     pub path_var: Option<&'a str>,
     /// The loaded store: `plugins.install` decides which marketplace plugins to expect.
     pub store: &'a Store,
+    /// True when the session is a Claude Code cloud session (the cloud variable, read
+    /// once by the caller; no check reads the process environment).
+    pub cloud: bool,
+    /// The directory doctor runs in, where a repository's own settings are looked up.
+    pub cwd: Option<&'a Path>,
 }
 
 struct Out {
@@ -434,15 +443,26 @@ fn plugin_checks(c: &Inputs, h: Harness, key: &str, project: Option<&Path>, o: &
                     format!("{} is installed but disabled in {}", a.plugin, program(h)),
                 );
             }
-            scope_checks(h, a, &ran.text, o);
+            scope_checks(c, h, a, &ran.text, o);
         }
     }
 }
 
 /// The scope the host lists against the scope vibe recorded. Hosts whose listing shows no
 /// scope get a note that says what was recorded.
-fn scope_checks(h: Harness, a: &PluginAction, listing: &str, o: &mut Out) {
+fn scope_checks(c: &Inputs, h: Harness, a: &PluginAction, listing: &str, o: &mut Out) {
     let scopes = listed_scopes(h, listing, &a.plugin);
+    if c.cloud && h == Harness::Claude && !scopes.is_empty() && !scopes.iter().any(|s| s == "user")
+    {
+        o.warn(
+            "claude-plugin-scope",
+            h,
+            format!(
+                "claude lists the plugin at {} scope, but a cloud session starts from a clean checkout and drops it \u{2014} install at user scope from the environment setup script: `vibe install --claude-cloud`",
+                scopes.join(", ")
+            ),
+        );
+    }
     let want = if a.scope == "user" { "user" } else { "project" };
     if scopes.is_empty() {
         o.note(
@@ -537,6 +557,43 @@ fn bin_checks(h: Harness, bin: &str, o: &mut Out) {
                 theirs.0, theirs.1, theirs.2
             ),
         );
+    }
+}
+
+/// The `vibe` on `PATH` against the binary the hooks run. Said once per distinct hook binary
+/// outside a build directory; a hook binary that is gone is `hook-binary-missing` already.
+fn path_checks(c: &Inputs, bins: &BTreeSet<(Harness, String)>, o: &mut Out) {
+    let hooks: BTreeSet<&str> = bins
+        .iter()
+        .map(|(_, b)| b.as_str())
+        .filter(|b| !common::in_build_dir(Path::new(b)))
+        .collect();
+    if hooks.is_empty() {
+        return;
+    }
+    let canon = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    match find_on_path("vibe", c.path_var) {
+        None => o.add(
+            "vibe-not-on-path",
+            Severity::Warning,
+            None,
+            "`vibe` is not on PATH: the hooks call their recorded binary, but the `vibe flow` commands the orders name need it \u{2014} put its directory on PATH".to_string(),
+        ),
+        Some(on_path) => {
+            for hook in hooks {
+                if Path::new(hook).exists() && canon(&on_path) != canon(Path::new(hook)) {
+                    o.add(
+                        "hook-binary-mismatch",
+                        Severity::Warning,
+                        None,
+                        format!(
+                            "the hooks run {hook} but `vibe` on PATH is {} \u{2014} run `vibe install` from the one you want",
+                            on_path.display()
+                        ),
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -957,6 +1014,243 @@ fn extras_checks(c: &Inputs, h: Harness, o: &mut Out) {
     }
 }
 
+/// The repository doctor looks at (`--local`, else the working directory) when its
+/// `.claude/settings.json` declares the `vibe` marketplace from a directory that is gone and
+/// vibe holds no record for it: [`declaration_checks`] covers the recorded repositories, and
+/// `marketplace-dir-missing` the recorded directory. The user's own `HOME` is not a repository.
+fn repo_marketplace_checks(c: &Inputs, o: &mut Out) {
+    let Some(repo) = c.repo.or(c.cwd) else { return };
+    let same = |a: &Path, b: &Path| match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    };
+    if same(repo, &c.paths.home)
+        || c.state
+            .owned
+            .plugin_actions
+            .contains_key(&plugin_key(Harness::Claude, Some(repo)))
+    {
+        return;
+    }
+    let file = repo.join(".claude").join("settings.json");
+    let Some(doc) = fs::read_to_string(&file)
+        .ok()
+        .and_then(|t| json::parse(&t).ok())
+    else {
+        return;
+    };
+    let mut paths = Vec::new();
+    if let Some(v) = doc.path(&["extraKnownMarketplaces", "vibe"]) {
+        declared_paths(v, &mut paths);
+    }
+    for p in paths.iter().filter(|p| !Path::new(p).exists()) {
+        o.warn(
+            "repo-marketplace-dead",
+            Harness::Claude,
+            format!(
+                "{} declares the vibe marketplace from {p}, which is gone, and vibe has no record for this repository \u{2014} remove `extraKnownMarketplaces.vibe` from it by hand",
+                file.display()
+            ),
+        );
+    }
+}
+
+/// What a repository's `CLAUDE.md` and the `instructionFiles` option add up to.
+#[derive(Debug, PartialEq, Eq)]
+enum Reach {
+    /// Nothing to report: no `CLAUDE.md`, a symlink or import that reaches `AGENTS.md`, or the
+    /// option set.
+    Fine,
+    /// A `CLAUDE.md` that does not reach `AGENTS.md`, and the option is not set.
+    Unreached,
+    /// A text import and the option both load `AGENTS.md`.
+    DoubleLoad,
+    /// The option or its plugin is not what this vibe knows: the answer cannot be given.
+    Unknown(String),
+}
+
+/// The other documented `instructionFiles` values. None loads `AGENTS.md` beside `CLAUDE.md`
+/// (only [`INSTRUCTION_FILES_VALUE`] does), so each leaves a `CLAUDE.md` that does not reach
+/// `AGENTS.md` unreached and can never double-load one that imports it.
+const KNOWN_INSTRUCTION_FILES: [&str; 4] = [
+    "claude-md-or-agents-md",
+    "claude-md",
+    "agents-fallback",
+    "managed-only",
+];
+
+/// What the checkout parent's `CLAUDE.md` says about a repo (D-6).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ParentBlock {
+    /// The parent is not a checkout parent, or holds no vibe block.
+    None,
+    /// The vibe block imports this repo's `AGENTS.md`.
+    Imports,
+    /// The vibe block exists and omits this repo.
+    Omits,
+}
+
+/// Reads the vibe block of `<repo>/../CLAUDE.md`, one level up only, when that directory is a
+/// checkout parent (neither `.git` nor `.vibe`). Read-only.
+fn parent_block(repo: &Path) -> ParentBlock {
+    let (Some(parent), Some(name)) = (repo.parent(), repo.file_name().and_then(|n| n.to_str()))
+    else {
+        return ParentBlock::None;
+    };
+    if parent.join(".git").exists() || parent.join(".vibe").exists() {
+        return ParentBlock::None;
+    }
+    let Ok(text) = fs::read_to_string(parent.join("CLAUDE.md")) else {
+        return ParentBlock::None;
+    };
+    let Ok(Some(block)) = markers::find(&text, markers::Style::Html, "store") else {
+        return ParentBlock::None;
+    };
+    let line = format!("@{name}/AGENTS.md");
+    if block.body.lines().any(|l| l.trim() == line) {
+        ParentBlock::Imports
+    } else {
+        ParentBlock::Omits
+    }
+}
+
+/// Classifies `repo` from its files and the option values found in `settings` (the repo's
+/// `.claude/settings{,.local}.json` and the user's `settings.json`). Pure reads.
+fn classify_reach(repo: &Path, settings: &[PathBuf], parent: ParentBlock) -> Reach {
+    let mut set = false;
+    for file in settings {
+        let Ok(text) = fs::read_to_string(file) else {
+            continue;
+        };
+        let Ok(doc) = json::parse(&text) else {
+            continue;
+        };
+        if let Some(Value::Object(plugins)) = doc.path(&["pluginConfigs"])
+            && let Some((name, _)) = plugins
+                .iter()
+                .find(|(k, _)| k.starts_with("cc-plugin-agents-md") && *k != AGENTS_MD_PLUGIN)
+        {
+            return Reach::Unknown(format!(
+                "{} configures {name}, not {AGENTS_MD_PLUGIN}: Claude may have renamed the plugin",
+                file.display()
+            ));
+        }
+        match current_setting(file, INSTRUCTION_FILES_POINTER) {
+            Ok(Some(v)) if v == INSTRUCTION_FILES_VALUE => set = true,
+            Ok(Some(v)) if KNOWN_INSTRUCTION_FILES.contains(&v.as_str()) => {}
+            Ok(Some(v)) => {
+                return Reach::Unknown(format!(
+                    "{} sets instructionFiles to {v:?}, a value this vibe does not know",
+                    file.display()
+                ));
+            }
+            _ => {}
+        }
+    }
+    let claude = repo.join("CLAUDE.md");
+    if fs::symlink_metadata(&claude).is_err() {
+        return Reach::Fine;
+    }
+    if parent == ParentBlock::Imports {
+        // The checkout parent's vibe block already loads this repo's `AGENTS.md`.
+        return if set { Reach::DoubleLoad } else { Reach::Fine };
+    }
+    let symlinked = matches!(
+        (fs::canonicalize(&claude), fs::canonicalize(repo.join("AGENTS.md"))),
+        (Ok(c), Ok(a)) if c == a
+    );
+    match (claude_md_reaches_agents(repo), symlinked, set) {
+        (true, false, true) => Reach::DoubleLoad,
+        (false, _, false) => Reach::Unreached,
+        _ => Reach::Fine,
+    }
+}
+
+/// Do the instructions reach Claude: the repository doctor looks at (`--local`, else the
+/// working directory) when its `AGENTS.md` holds the vibe block. Settings are read from the
+/// repo and from the user's Claude directory (`HOME` / `CLAUDE_CONFIG_DIR`, as pinned in `Paths`).
+fn instruction_reach_checks(c: &Inputs, o: &mut Out) {
+    let Some(repo) = c.repo.or(c.cwd) else { return };
+    if !crate::cmd::install::holds_vibe_block(repo) {
+        return;
+    }
+    let settings = [
+        repo.join(".claude").join("settings.json"),
+        repo.join(".claude").join("settings.local.json"),
+        c.paths.claude_dir.join("settings.json"),
+    ];
+    let h = Harness::Claude;
+    let parent = parent_block(repo);
+    match classify_reach(repo, &settings, parent) {
+        Reach::Fine => {}
+        Reach::Unreached => {
+            let again = if parent == ParentBlock::Omits {
+                " \u{2014} the checkout parent's vibe block omits this repo: re-run `vibe install --claude-cloud` from the parent"
+            } else {
+                ""
+            };
+            o.warn(
+                "instructions-unreached",
+                h,
+                format!(
+                    "{}/CLAUDE.md does not load AGENTS.md, so Claude never sees the vibe instructions \u{2014} add a line `@AGENTS.md` to CLAUDE.md, or at user scope run `echo '{{\"instructionFiles\":\"{INSTRUCTION_FILES_VALUE}\"}}' | claude plugin configure {AGENTS_MD_PLUGIN} --values-stdin`{again}",
+                    repo.display()
+                ),
+            );
+        }
+        Reach::DoubleLoad if parent == ParentBlock::Imports => o.warn(
+            "instructions-double-load",
+            h,
+            format!(
+                "the checkout parent's vibe block imports {0}/AGENTS.md and instructionFiles is {INSTRUCTION_FILES_VALUE:?}: AGENTS.md loads twice \u{2014} drop the option, or the parent block",
+                repo.display()
+            ),
+        ),
+        Reach::DoubleLoad => o.warn(
+            "instructions-double-load",
+            h,
+            format!(
+                "{}/CLAUDE.md imports @AGENTS.md and instructionFiles is {INSTRUCTION_FILES_VALUE:?}: AGENTS.md loads twice \u{2014} drop one of them",
+                repo.display()
+            ),
+        ),
+        Reach::Unknown(why) => o.warn(
+            "instruction-option-unknown",
+            h,
+            format!("instruction option unknown: {why}; whether AGENTS.md loads was not checked"),
+        ),
+    }
+}
+
+/// The cloud hint: in a cloud session, when the Claude plugin is not verified at user scope
+/// (not recorded, not listed, unreadable, or listed at another scope).
+fn cloud_hint(c: &Inputs, hosts: &[Harness], o: &mut Out) {
+    if !c.cloud {
+        return;
+    }
+    let claude_ok = hosts.contains(&Harness::Claude)
+        && !o.list.iter().any(|f| {
+            f.host == Some(Harness::Claude)
+                && matches!(
+                    f.name,
+                    "claude-plugin-scope"
+                        | "plugin-not-installed"
+                        | "plugin-not-listed"
+                        | "plugin-list-failed"
+                        | "plugin-install-incomplete"
+                        | "host-cli-missing"
+                )
+        });
+    if !claude_ok {
+        o.add(
+            "cloud-install-hint",
+            Severity::Warning,
+            None,
+            "in a Claude Code on the web session use `vibe install --claude-cloud` from the environment setup script; see README".to_string(),
+        );
+    }
+}
+
 // --- one host ---------------------------------------------------------------------------
 
 fn host_checks(c: &Inputs, h: Harness, o: &mut Out) {
@@ -1119,6 +1413,10 @@ pub fn check(c: &Inputs, hosts: &[Harness]) -> Vec<Finding> {
     for (h, bin) in &bins {
         bin_checks(*h, bin, &mut o);
     }
+    path_checks(c, &bins, &mut o);
     link_checks(c, &bins, &mut o);
+    repo_marketplace_checks(c, &mut o);
+    instruction_reach_checks(c, &mut o);
+    cloud_hint(c, hosts, &mut o);
     o.list
 }

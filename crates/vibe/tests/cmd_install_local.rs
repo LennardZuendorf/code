@@ -1090,3 +1090,500 @@ fn foreign_pointer_keys_are_refused_and_act_on_nothing() {
         );
     }
 }
+
+// --- cloud-install: the marketplace is the user's, the repo gets only enabledPlugins -------
+
+/// A `claude` double that mimics where the real CLI writes: a project-scope marketplace add
+/// declares a `directory` marketplace in the cwd's `.claude/settings.json`, a user-scope add
+/// writes nothing in the repo, `marketplace remove` clears the declaration, and a project
+/// install or uninstall toggles `enabledPlugins`. Logs like `common::fake_claude`.
+fn fake_claude_scoped(home: &Home) {
+    let sim = home.path("claude-sim");
+    fs::create_dir_all(&sim).unwrap();
+    let script = format!(
+        r#"#!/bin/sh
+printf '%s\037' "$@" >> '{log}'
+printf '\n' >> '{log}'
+pwd >> '{cwd}'
+[ "$1" = plugin ] || exit 0
+sim='{sim}'
+scope=user
+prev=""
+for a in "$@"; do
+  case "$prev" in --scope|-s) scope=$a;; esac
+  prev=$a
+done
+case "$2" in
+  marketplace)
+    case "$3" in
+      add) if [ "$scope" = project ]; then printf '%s' "$4" > "$sim/pm"; fi;;
+      remove) rm -f "$sim/pm";;
+    esac;;
+  install) if [ "$scope" = project ]; then : > "$sim/pe"; fi;;
+  uninstall) if [ "$scope" = project ]; then rm -f "$sim/pe"; fi;;
+esac
+if [ -f "$sim/pm" ] || [ -f "$sim/pe" ]; then
+  mkdir -p .claude
+  {{
+    printf '{{'
+    sep=''
+    if [ -f "$sim/pm" ]; then
+      printf '%s"extraKnownMarketplaces":{{"vibe":{{"source":{{"source":"directory","path":"%s"}}}}}}' "$sep" "$(cat "$sim/pm")"
+      sep=','
+    fi
+    if [ -f "$sim/pe" ]; then
+      printf '%s"enabledPlugins":{{"vibe@vibe":true}}' "$sep"
+    fi
+    printf '}}\n'
+  }} > .claude/settings.json
+fi
+exit 0
+"#,
+        log = home.path("claude-argv.log").display(),
+        cwd = home.path("claude-cwd.log").display(),
+        sim = sim.display(),
+    );
+    common::write_exec(&home.bin_dir().join("claude"), &script);
+}
+
+// cloud-install/2
+#[test]
+fn local_install_leaves_no_directory_marketplace_in_the_repo() {
+    let (home, kit, repo) = setup("local-no-dir-market");
+    fake_claude_scoped(&home);
+    assert_ok(&local(&home, &kit, &repo, &["--claude"]));
+    let calls = home.claude_calls();
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.iter().any(|a| a == "add") && c.windows(2).any(|w| w == ["--scope", "user"])),
+        "{calls:?}"
+    );
+    let data_dir = home.path(".local/share/vibe").display().to_string();
+    for (rel, text) in tree(&repo) {
+        assert!(
+            !text.contains("\"source\":\"directory\"")
+                && !text.contains("\"source\": \"directory\"")
+                && !text.contains(&data_dir)
+                && !text.contains("extraKnownMarketplaces"),
+            "{rel} carries a machine-local marketplace: {text}"
+        );
+    }
+    // The plugin is still declared for the repo.
+    assert!(read(&repo.join(".claude/settings.json")).contains("\"enabledPlugins\""));
+}
+
+fn sha(path: &Path) -> String {
+    let out = Command::new("sha256sum").arg(path).output().unwrap();
+    String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_string()
+}
+
+const DEAD_DECL: &str = r#"{
+  "extraKnownMarketplaces": {
+    "vibe": { "source": { "source": "directory", "path": "/gone/machine/plugins/0.3.0" } }
+  },
+  "enabledPlugins": { "vibe@vibe": true }
+}
+"#;
+
+// cloud-install/3 (T2)
+#[test]
+fn legacy_project_marketplace_record_is_migrated() {
+    let (home, kit, repo) = setup("local-migrate-market");
+    fake_claude_scoped(&home);
+    assert_ok(&local(&home, &kit, &repo, &["--claude"]));
+    // Make the record and the repo what an earlier vibe left: no marketplace scope recorded
+    // and a project-scope `directory` marketplace declared in the repo.
+    let state = read(&global_state(&home));
+    let legacy: String = state
+        .lines()
+        .filter(|l| !l.contains("marketplace_scope"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert_ne!(state, legacy, "the record carried no marketplace_scope");
+    write(&global_state(&home), &legacy);
+    write(&repo.join(".claude/settings.json"), DEAD_DECL);
+    write(&home.path("claude-sim/pm"), "/gone/machine/plugins/0.3.0");
+    let _ = fs::remove_file(home.path("claude-argv.log"));
+    let _ = fs::remove_file(home.path("claude-cwd.log"));
+
+    assert_ok(&local(&home, &kit, &repo, &["--claude"]));
+    let calls = home.claude_calls();
+    let cwds = home.host_cwds("claude");
+    let at = |sub: &[&str]| {
+        calls
+            .iter()
+            .position(|c| c.len() > sub.len() && c[1..=sub.len()] == *sub)
+            .unwrap_or_else(|| panic!("no call {sub:?} in {calls:?}"))
+    };
+    let remove = at(&["marketplace", "remove"]);
+    let add = at(&["marketplace", "add"]);
+    let install = at(&["install"]);
+    assert!(remove < add && add < install, "{calls:?}");
+    assert!(calls[add].ends_with(&["--scope".to_string(), "user".to_string()]));
+    assert!(calls[install].windows(2).any(|w| w == ["-s", "project"]));
+    assert_eq!(cwds[remove], repo, "the removal runs in the repo: {cwds:?}");
+    // Settings end with only the plugin declaration.
+    let settings = vibe_core::json::parse(&read(&repo.join(".claude/settings.json"))).unwrap();
+    let keys: Vec<String> = settings
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(keys, ["enabledPlugins"], "{settings:?}");
+    assert!(read(&global_state(&home)).contains("\"marketplace_scope\": \"user\""));
+}
+
+/// Drops `marketplace_scope` from the plugin record whose key line contains `key`, as an older
+/// vibe wrote it; the other records keep theirs.
+fn strip_marketplace_scope(state: &str, key: &str) -> String {
+    let mut inside = false;
+    let mut out = String::new();
+    for line in state.lines() {
+        if line.contains("\"claude") && line.trim_end().ends_with('{') {
+            inside = line.contains(key);
+        }
+        if inside && line.contains("marketplace_scope") {
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+// cloud-install/3 review I1: the repo's declaration goes even while a global record shares the
+// marketplace name; the user-scope marketplace stays.
+#[test]
+fn migration_drops_the_repo_declaration_while_a_global_record_shares_the_marketplace() {
+    let (home, kit, repo) = setup("local-migrate-shared-market");
+    fake_claude_scoped(&home);
+    assert_ok(&install(&home, &kit, &["--claude"]));
+    assert_ok(&local(&home, &kit, &repo, &["--claude"]));
+    let key = format!("claude@{}", repo.display());
+    let state = read(&global_state(&home));
+    let legacy = strip_marketplace_scope(&state, &key);
+    assert_ne!(
+        state, legacy,
+        "the project record carried a marketplace_scope"
+    );
+    write(&global_state(&home), &legacy);
+    write(&repo.join(".claude/settings.json"), DEAD_DECL);
+    write(&home.path("claude-sim/pm"), "/gone/machine/plugins/0.3.0");
+    let _ = fs::remove_file(home.path("claude-argv.log"));
+    let _ = fs::remove_file(home.path("claude-cwd.log"));
+
+    assert_ok(&local(&home, &kit, &repo, &["--claude"]));
+    let settings = vibe_core::json::parse(&read(&repo.join(".claude/settings.json"))).unwrap();
+    assert!(
+        settings.path(&["extraKnownMarketplaces", "vibe"]).is_none(),
+        "{settings:?}"
+    );
+    assert!(settings.path(&["enabledPlugins", "vibe@vibe"]).is_some());
+    for c in home.claude_calls() {
+        if c.len() > 2 && c[1] == "marketplace" && c[2] == "remove" {
+            assert!(
+                c.windows(2).any(|w| w == ["--scope", "project"]),
+                "a removal without --scope project would unregister the user's marketplace: {c:?}"
+            );
+        }
+    }
+    let after = read(&global_state(&home));
+    assert!(
+        after.contains("\"claude\": {"),
+        "global record kept: {after}"
+    );
+}
+
+// cloud-install/3 review I1 nit: a legacy user-scope record (no marketplace_scope) is current.
+#[test]
+fn a_legacy_global_record_without_marketplace_scope_is_not_churned() {
+    let (home, kit, _repo) = setup("global-legacy-no-churn");
+    fake_claude_scoped(&home);
+    assert_ok(&install(&home, &kit, &["--claude"]));
+    let state = read(&global_state(&home));
+    let legacy = strip_marketplace_scope(&state, "\"claude\"");
+    assert_ne!(state, legacy, "the record carried a marketplace_scope");
+    write(&global_state(&home), &legacy);
+    let _ = fs::remove_file(home.path("claude-argv.log"));
+    assert_ok(&install(&home, &kit, &["--claude"]));
+    let plugin: Vec<_> = home
+        .claude_calls()
+        .into_iter()
+        .filter(|c| c[0] == "plugin")
+        .collect();
+    assert_eq!(plugin, Vec::<Vec<String>>::new());
+}
+
+// cloud-install/3 (T2)
+#[test]
+fn unowned_dead_marketplace_entry_is_untouched_with_a_note() {
+    let (home, kit, repo) = setup("local-unowned-market");
+    let settings = repo.join(".claude/settings.json");
+    write(&settings, DEAD_DECL);
+    let before = sha(&settings);
+    let out = local(&home, &kit, &repo, &["--claude"]);
+    assert_ok(&out);
+    assert_eq!(sha(&settings), before, "{}", read(&settings));
+    assert!(
+        out.text().contains(
+            ".claude/settings.json declares marketplace `vibe` at a dead path \u{2014} remove `extraKnownMarketplaces.vibe` by hand"
+        ),
+        "{}",
+        out.text()
+    );
+    // The note stays on the next run, now that a (user-scope) record exists.
+    let again = local(&home, &kit, &repo, &["--claude"]);
+    assert_ok(&again);
+    assert!(again.text().contains("dead path"), "{}", again.text());
+    assert_eq!(sha(&settings), before);
+    // A live directory (or no declaration at all) draws no note.
+    let (home, kit, repo) = setup("local-owned-market-quiet");
+    let out = local(&home, &kit, &repo, &["--claude"]);
+    assert_ok(&out);
+    assert!(!out.text().contains("dead path"), "{}", out.text());
+}
+
+const IF_POINTER: &str = "/pluginConfigs/cc-plugin-agents-md@builtin/options/instructionFiles";
+const IF_VALUE: &str = "claude-md-and-agents-md";
+
+fn settings_json(repo: &Path) -> Option<serde_json_lite::Doc> {
+    fs::read_to_string(repo.join(".claude/settings.json"))
+        .ok()
+        .map(serde_json_lite::Doc)
+}
+
+/// Just enough JSON reading for these tests, on the crate's own parser.
+mod serde_json_lite {
+    pub struct Doc(pub String);
+    impl Doc {
+        pub fn get(&self, keys: &[&str]) -> Option<String> {
+            let v = vibe_core::json::parse(&self.0).ok()?;
+            v.path(keys).map(|v| {
+                v.as_str()
+                    .map_or_else(|| vibe_core::json::to_compact(v), str::to_string)
+            })
+        }
+    }
+}
+
+fn set_key(repo: &Path) -> Option<String> {
+    settings_json(repo).and_then(|d| {
+        d.get(&[
+            "pluginConfigs",
+            "cc-plugin-agents-md@builtin",
+            "options",
+            "instructionFiles",
+        ])
+    })
+}
+
+fn setting_records(repo: &Path) -> usize {
+    read(&repo.join(".vibe/install-state.json"))
+        .matches("\"kind\": \"setting\"")
+        .count()
+}
+
+/// cloud-install/6, T4: the condition matrix of the repo-scope `instructionFiles` key.
+#[test]
+fn instruction_files_condition_matrix() {
+    // (name, setup, written)
+    type Case = (&'static str, fn(&Path), bool);
+    let cases: [Case; 6] = [
+        ("no-claude-md", |_| {}, false),
+        (
+            "symlink",
+            |r| {
+                write(&r.join("AGENTS.md"), "x\n");
+                symlink("AGENTS.md", r.join("CLAUDE.md")).unwrap();
+            },
+            false,
+        ),
+        (
+            "import",
+            |r| write(&r.join("CLAUDE.md"), "# t\n@AGENTS.md\n"),
+            false,
+        ),
+        (
+            "import-dot",
+            |r| write(&r.join("CLAUDE.md"), "# t\n  @./AGENTS.md  \n"),
+            false,
+        ),
+        ("plain", |r| write(&r.join("CLAUDE.md"), "# mine\n"), true),
+        (
+            "prose-mention",
+            |r| write(&r.join("CLAUDE.md"), "see @AGENTS.md for more\n"),
+            true,
+        ),
+    ];
+    for (name, prep, written) in cases {
+        let (home, kit, repo) = setup(&format!("if-matrix-{name}"));
+        prep(&repo);
+        assert_ok(&local(&home, &kit, &repo, &["--claude"]));
+        assert_eq!(
+            set_key(&repo).as_deref(),
+            written.then_some(IF_VALUE),
+            "{name}"
+        );
+        assert_eq!(setting_records(&repo), usize::from(written), "{name}");
+        if written {
+            let st = read(&repo.join(".vibe/install-state.json"));
+            assert!(st.contains(IF_POINTER), "{name}: {st}");
+            assert!(st.contains(".claude/settings.json"), "{name}: {st}");
+        }
+    }
+    // A different existing value is the user's: kept with a Note, no record.
+    let (home, kit, repo) = setup("if-matrix-different");
+    write(&repo.join("CLAUDE.md"), "# mine\n");
+    write(
+        &repo.join(".claude/settings.json"),
+        "{\"pluginConfigs\":{\"cc-plugin-agents-md@builtin\":{\"options\":{\"instructionFiles\":\"agents-md-only\"}}}}\n",
+    );
+    let out = local(&home, &kit, &repo, &["--claude"]);
+    assert_ok(&out);
+    assert_eq!(set_key(&repo).as_deref(), Some("agents-md-only"));
+    assert_eq!(setting_records(&repo), 0);
+    assert!(out.text().contains("instructionFiles"), "{}", out.text());
+}
+
+/// cloud-install/6: a second run changes nothing and keeps the single record; the CLI's own
+/// keys in the same file survive the direct edit.
+#[test]
+fn instruction_files_second_run_is_quiet_and_keeps_foreign_keys() {
+    let (home, kit, repo) = setup("if-second");
+    write(&repo.join("CLAUDE.md"), "# mine\n");
+    write(
+        &repo.join(".claude/settings.json"),
+        "{\"theme\":\"dark\"}\n",
+    );
+    assert_ok(&local(&home, &kit, &repo, &["--claude"]));
+    assert_eq!(
+        settings_json(&repo).unwrap().get(&["theme"]).as_deref(),
+        Some("dark")
+    );
+    let before = read(&repo.join(".claude/settings.json"));
+    assert_ok(&local(&home, &kit, &repo, &["--claude"]));
+    assert_eq!(read(&repo.join(".claude/settings.json")), before);
+    assert_eq!(setting_records(&repo), 1);
+}
+
+/// cloud-install/7, discriminating: the key goes only while it holds the value vibe set;
+/// empty parents are pruned, siblings stay, and a file vibe created is removed once `{}`.
+#[test]
+fn uninstall_removes_the_setting_only_when_the_value_is_unchanged() {
+    // Created by vibe: the whole file goes.
+    let (home, kit, repo) = setup("if-uninstall-created");
+    write(&repo.join("CLAUDE.md"), "# mine\n");
+    assert_ok(&local(&home, &kit, &repo, &["--claude"]));
+    assert!(repo.join(".claude/settings.json").is_file());
+    assert_ok(&uninstall_local(&home, &repo, &[]));
+    assert!(!repo.join(".claude/settings.json").exists());
+    assert!(!repo.join(".claude").exists() || repo.join(".claude").read_dir().unwrap().count() > 0);
+
+    // A sibling key under the same plugin entry: only instructionFiles goes, parents stay.
+    let (home, kit, repo) = setup("if-uninstall-sibling");
+    write(&repo.join("CLAUDE.md"), "# mine\n");
+    assert_ok(&local(&home, &kit, &repo, &["--claude"]));
+    let mut doc = read(&repo.join(".claude/settings.json"));
+    doc = doc.replace(
+        "\"instructionFiles\": \"claude-md-and-agents-md\"",
+        "\"instructionFiles\": \"claude-md-and-agents-md\",\n        \"keep\": \"me\"",
+    );
+    assert!(doc.contains("\"keep\""), "{doc}");
+    write(&repo.join(".claude/settings.json"), &doc);
+    assert_ok(&uninstall_local(&home, &repo, &[]));
+    let after = read(&repo.join(".claude/settings.json"));
+    assert!(after.contains("\"keep\": \"me\""), "{after}");
+    assert!(!after.contains("instructionFiles"), "{after}");
+
+    // An edited value is the user's: kept with a Note, the record is dropped.
+    let (home, kit, repo) = setup("if-uninstall-edited");
+    write(&repo.join("CLAUDE.md"), "# mine\n");
+    assert_ok(&local(&home, &kit, &repo, &["--claude"]));
+    let edited = read(&repo.join(".claude/settings.json")).replace(IF_VALUE, "agents-md-only");
+    write(&repo.join(".claude/settings.json"), &edited);
+    let out = uninstall_local(&home, &repo, &[]);
+    assert_ok(&out);
+    assert_eq!(read(&repo.join(".claude/settings.json")), edited);
+    assert!(out.text().contains("instructionFiles"), "{}", out.text());
+    assert!(!repo.join(".vibe/install-state.json").exists());
+}
+
+/// cloud-install/9 (T5): with no records the refusal stays, names every candidate with its
+/// manual edit, and changes nothing.
+#[test]
+fn recordless_uninstall_lists_candidates_and_changes_nothing() {
+    let (home, _kit, repo) = setup("recordless-candidates");
+    write(
+        &repo.join(".vibe/install-state.json"),
+        "{\"v\":1,\"records\":[]}\n",
+    );
+    write(&repo.join("AGENTS.md"), &format!("{START}\nx\n{END}\n"));
+    write(
+        &repo.join(".claude/settings.json"),
+        &format!(
+            "{{\"enabledPlugins\":{{\"vibe@vibe\":true}},\"extraKnownMarketplaces\":{{\"vibe\":{{\"source\":{{\"source\":\"directory\",\"path\":\"/gone/elsewhere\"}}}}}},\"pluginConfigs\":{{\"cc-plugin-agents-md@builtin\":{{\"options\":{{\"instructionFiles\":\"{IF_VALUE}\"}}}}}}}}\n"
+        ),
+    );
+    let before = tree(&repo);
+    let out = uninstall_local(&home, &repo, &[]);
+    assert_eq!(out.code, 1, "{}\n{}", out.text(), out.stderr);
+    let text = out.text();
+    assert!(text.contains("no records"), "{text}");
+    for needle in [
+        "vibe:instructions",
+        "enabledPlugins",
+        "vibe@vibe",
+        "instructionFiles",
+        "extraKnownMarketplaces",
+        "/gone/elsewhere",
+    ] {
+        assert!(text.contains(needle), "missing {needle}: {text}");
+    }
+    assert_eq!(tree(&repo), before, "nothing may change");
+    // A repo with none of the candidates names none.
+    let (home, _kit, bare) = setup("recordless-bare");
+    write(
+        &bare.join(".vibe/install-state.json"),
+        "{\"v\":1,\"records\":[]}\n",
+    );
+    let out = uninstall_local(&home, &bare, &[]);
+    assert_eq!(out.code, 1);
+    assert!(!out.text().contains("enabledPlugins"), "{}", out.text());
+}
+
+/// cloud-install/9 review I3: a fresh clone has no `.vibe/` at all. Candidates are listed, one
+/// per line, and nothing changes; with none, "nothing installed" stays exit 0.
+#[test]
+fn recordless_uninstall_without_a_vibe_dir_lists_candidates_or_is_a_noop() {
+    let (home, _kit, repo) = setup("recordless-absent");
+    write(&repo.join("AGENTS.md"), &format!("{START}\nx\n{END}\n"));
+    write(
+        &repo.join(".claude/settings.json"),
+        "{\"enabledPlugins\":{\"vibe@vibe\":true}}\n",
+    );
+    assert!(!repo.join(".vibe").exists());
+    let before = tree(&repo);
+    let out = uninstall_local(&home, &repo, &[]);
+    assert_eq!(out.code, 1, "{}\n{}", out.text(), out.stderr);
+    let text = out.text();
+    assert!(text.contains("vibe:instructions"), "{text}");
+    assert!(text.contains("enabledPlugins"), "{text}");
+    let bullets = text
+        .lines()
+        .filter(|l| l.trim_start().starts_with("- "))
+        .count();
+    assert_eq!(bullets, 2, "one candidate per line: {text}");
+    assert_eq!(tree(&repo), before, "nothing may change");
+
+    let (home, _kit, bare) = setup("recordless-absent-bare");
+    assert!(!bare.join(".vibe").exists());
+    let out = uninstall_local(&home, &bare, &[]);
+    assert_eq!(out.code, 0, "{}\n{}", out.text(), out.stderr);
+    assert!(out.text().contains("nothing installed"), "{}", out.text());
+}

@@ -82,6 +82,9 @@ fn desired(ctx: &Ctx, h: Harness, t: &PluginTarget) -> PluginAction {
             Some(dir) => format!("project:{}", dir.display()),
         },
         installed: true,
+        // Claude's marketplace is the user's whatever the plugin scope; the other hosts take no
+        // scope on `marketplace add`, so their records say nothing.
+        marketplace_scope: (h == Harness::Claude).then(|| "user".to_string()),
     }
 }
 
@@ -115,9 +118,11 @@ pub(crate) fn push_cli(
     p.items.len() - 1
 }
 
-pub(crate) fn add_marketplace_args(h: Harness, dir: &str, flag: &str) -> Vec<String> {
+/// Claude's marketplace is always registered at user scope: a project-scope add would declare a
+/// machine-local `directory` source in the repository's `.claude/settings.json`.
+pub(crate) fn add_marketplace_args(h: Harness, dir: &str) -> Vec<String> {
     match h {
-        Harness::Claude => strings(&["marketplace", "add", dir, "--scope", flag]),
+        Harness::Claude => strings(&["marketplace", "add", dir, "--scope", "user"]),
         _ => strings(&["marketplace", "add", dir]),
     }
 }
@@ -153,6 +158,24 @@ fn name_in_use(ctx: &Ctx, h: Harness, key: &str, name: &str) -> bool {
         .plugin_actions
         .iter()
         .any(|(k, a)| k != key && is_host_key(k, h) && a.marketplace == name)
+}
+
+/// The scope Claude's marketplace was registered at: what the record says, or, for a record
+/// from before that was recorded, `user` when the plugin is user-scope too (a global install
+/// always registered it for the user).
+fn effective_marketplace_scope(h: Harness, a: &PluginAction) -> Option<String> {
+    match (&a.marketplace_scope, h) {
+        (None, Harness::Claude) if a.scope == "user" => Some("user".to_string()),
+        (scope, _) => scope.clone(),
+    }
+}
+
+/// True when the repository's `.claude/settings.json` declares a marketplace `vibe`.
+fn declares_marketplace(repo: &Path) -> bool {
+    std::fs::read_to_string(repo.join(".claude").join("settings.json"))
+        .ok()
+        .and_then(|t| vibe_core::json::parse(&t).ok())
+        .is_some_and(|doc| doc.path(&["extraKnownMarketplaces", MARKETPLACE]).is_some())
 }
 
 /// Another recorded action of `h` that registered `name` from `dir`: adding it again would be
@@ -287,6 +310,25 @@ fn legacy_hook_path(ctx: &Ctx, h: Harness) -> Option<PathBuf> {
     }
 }
 
+/// True when the repository's `.claude/settings.json` declares a `directory` marketplace
+/// `vibe` whose path no longer exists: what a project-scope marketplace add left behind.
+fn declares_dead_marketplace(repo: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(repo.join(".claude").join("settings.json")) else {
+        return false;
+    };
+    let Ok(doc) = vibe_core::json::parse(&text) else {
+        return false;
+    };
+    let Some(source) = doc.path(&["extraKnownMarketplaces", MARKETPLACE, "source"]) else {
+        return false;
+    };
+    source.path(&["source"]).and_then(|v| v.as_str()) == Some("directory")
+        && source
+            .path(&["path"])
+            .and_then(|v| v.as_str())
+            .is_some_and(|dir| !Path::new(dir).exists())
+}
+
 /// Plans installing (or upgrading) the plugin in `h`. Does nothing for a host without a plugin
 /// CLI. A user-scope install also removes vibe's own old `hook session-start` entry: the
 /// plugin's hooks replace it.
@@ -301,6 +343,7 @@ pub fn plan_install(ctx: &Ctx, h: Harness, t: &PluginTarget) -> Projection {
     let same = current.is_some_and(|c| {
         PluginAction {
             installed: true,
+            marketplace_scope: effective_marketplace_scope(h, c),
             ..c.clone()
         } == want
     });
@@ -313,13 +356,36 @@ pub fn plan_install(ctx: &Ctx, h: Harness, t: &PluginTarget) -> Projection {
         if !same {
             if let Some(old) = current {
                 let market = !name_in_use(ctx, h, &key, &old.marketplace);
+                // A project-scope marketplace add declared a machine-local directory in the
+                // repo. While another record keeps the marketplace, only that declaration goes:
+                // `--scope project` leaves the user's registration alone.
+                if !market
+                    && h == Harness::Claude
+                    && effective_marketplace_scope(h, old).as_deref() != Some("user")
+                    && let Some(dir) = live_project(h, old)
+                    && declares_marketplace(&dir)
+                {
+                    push_cli(
+                        &mut p,
+                        h,
+                        strings(&[
+                            "marketplace",
+                            "remove",
+                            &old.marketplace,
+                            "--scope",
+                            "project",
+                        ]),
+                        Some(dir),
+                        OnFailure::Continue,
+                    );
+                }
                 plan_removal(h, &key, old, market, &mut p);
             }
             if !registered_elsewhere(ctx, h, &key, &want.marketplace, &want.marketplace_dir) {
                 let at = push_cli(
                     &mut p,
                     h,
-                    add_marketplace_args(h, &want.marketplace_dir, flag),
+                    add_marketplace_args(h, &want.marketplace_dir),
                     repo.clone(),
                     OnFailure::Fail,
                 );
@@ -356,6 +422,18 @@ pub fn plan_install(ctx: &Ctx, h: Harness, t: &PluginTarget) -> Projection {
                 "codex: trust the new hook with /hooks".to_string(),
             ));
         }
+    }
+    // A declaration no record owns is the user's to remove: with no record, or one made after
+    // vibe stopped declaring project marketplaces. An older record owns it, and the upgrade's
+    // removal above clears it.
+    if h == Harness::Claude
+        && current.is_none_or(|c| effective_marketplace_scope(h, c).as_deref() == Some("user"))
+        && let Scope::Local(repo) = &t.scope
+        && declares_dead_marketplace(repo)
+    {
+        p.notes.push(Note::Info(format!(
+            ".claude/settings.json declares marketplace `{MARKETPLACE}` at a dead path \u{2014} remove `extraKnownMarketplaces.{MARKETPLACE}` by hand"
+        )));
     }
     if h == Harness::Codex && matches!(t.scope, Scope::Local(_)) {
         p.notes.push(Note::Info(
