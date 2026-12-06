@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-11-20
+updated: 2026-12-05
 ---
 
 # Delivered features
@@ -23,11 +23,16 @@ updated: 2026-11-20
 | js-core | `engine/` + `vibe` CLI dispatch; one cursor reader, root resolver, marker grammar | `engine/tests/` + existing suites |
 | content-layer | `content/blocks/**`, typed placeholders, `vibe.json` override layer, `vibe render` | `engine/tests/` |
 | inject-triggers | Level/edge/event trigger classes, `content/policy.json`, `Stop` predicate cut | `engine/tests/` + `flow/tests/adapters/run.sh` |
-| host-support | Four-host native skill/command packages (`flow/reference/host-surfaces.json` matrix) + `install.sh` `--platform` selection, CLI detection, ownership manifest, surgical uninstall | `flow/tests/adapters/run.sh` |
+| host-support | Four-host native skill/command packages + `install.sh` `--platform` selection, CLI detection, ownership manifest, surgical uninstall | `flow/tests/adapters/run.sh` |
 | Rust Spec | F16–F20 and F25 baseline; embedded project storage, managed documents and local MCP in [#88](https://github.com/LennardZuendorf/vibe/pull/88) | [Spec sequence](../parts/spec/concepts/spec-feature-sequence.md) |
 | Rust Flow | F5–F8; opt-in v2 runtime core from [#96](https://github.com/LennardZuendorf/vibe/pull/96) | [Flow sequence](../parts/flow/concepts/flow-feature-sequence.md) |
 | Shared CLI configuration | C0 store/projection and `vibe config` namespace | [CLI contract](../tech/cli/cli-binary.md) |
 | Task workspaces | `vibe task start\|list\|status\|remove\|archive`, embedded `vibe flow` (C2, C3, C6) | [Task workspaces](../tech/cli/cli-worktree.md) |
+| Review | `vibe-flow review`: headless review with gate-bound evidence, findings and dismissals | `crates/vibe-flow/tests/review*.rs` |
+| Plugin defaults | `superpowers` and `feature-dev` from the official marketplace, with CLI and `store.json` overrides ([#172](https://github.com/LennardZuendorf/vibe/pull/172)) | `crates/vibe/tests/plugin_extras.rs` |
+| Spec-less mode | A repo without a spec root is a recorded mode; setup, quick and doctor stay usable ([root discovery](../tech/spec/spec-root-discovery.md)) | `crates/vibe/tests/spec_less_parity.rs` |
+| D56 | The spec is context: features conform to it, cite it, and raise a tension note instead of editing it ([D56](../decisions/d56-the-spec-is-context.md)) | `crates/vibe-flow/tests/policy.rs`; `crates/vibe-spec/tests/drift.rs` |
+| v6 brand | Ink-and-volt v6 tokens, icon set and generated README assets ([brand kit](../../brand/README.md)) | `crates/vibe/tests/cli_brand.rs` |
 
 These Rust entries record source delivery. Distribution remains a separate gate.
 

@@ -4,7 +4,7 @@ applies:
   - "packaging/homebrew/**"
   - "scripts/release/homebrew.sh"
   - "tests/release-homebrew.sh"
-updated: 2026-12-03
+updated: 2026-12-05
 ---
 
 # Homebrew Tap
@@ -17,7 +17,7 @@ One stable CLI formula, rendered after a release into the existing tap
 ```sh
 gh release download v<ver> --dir dist        # the four tarballs + SHA256SUMS
 sh scripts/release/homebrew.sh dist ../homebrew-tap
-git -C ../homebrew-tap add Formula/vibe.rb README.vibe.md .github/workflows/verify-vibe.yml
+git -C ../homebrew-tap add Formula/vibe-kit.rb README.vibe.md .github/workflows/verify-vibe.yml
 git -C ../homebrew-tap commit -m "vibe <ver>"
 git -C ../homebrew-tap push
 ```
@@ -31,7 +31,7 @@ formula and touches nothing. An unknown `{{VAR}}` is a hard error, never an empt
 
 | Path | Owner |
 |---|---|
-| `Formula/vibe.rb` | vibe |
+| `Formula/vibe-kit.rb` | vibe |
 | `README.vibe.md` | vibe |
 | `.github/workflows/verify-vibe.yml` | vibe |
 | `Formula/shards-cli.rb`, `README.md`, `verify.yml`, `Casks/` | shards |

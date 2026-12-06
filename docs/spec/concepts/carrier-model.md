@@ -1,6 +1,6 @@
 ---
 type: concept
-updated: 2026-11-29
+updated: 2026-12-05
 ---
 
 # Carriers and hosts
@@ -13,6 +13,6 @@ Vibe is one product with one binary. It reaches an agent host through three carr
 
 A host adapter declares which carriers it supports. Doctor reports the result and never calls a capability active before the host confirms it.
 
-Supported hosts: Claude Code, Codex, OpenCode and Factory Droid ([D52](../decisions/d52-one-product-four-concerns.md)). A new host is a new adapter against the same contract; no concern changes.
+Supported hosts: Claude Code, Codex, Factory Droid, OpenCode, Hermes and OMP ([D52](../decisions/d52-one-product-four-concerns.md)). A new host is a new adapter against the same contract; no concern changes.
 
 Install success is not enforcement. A host is enforcing only when its hooks are loaded and trusted by that host.

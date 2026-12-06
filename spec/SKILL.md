@@ -152,9 +152,9 @@ use the report; `NEEDS_CONTEXT` → supply it, re-dispatch once; `BLOCKED` or a 
 Run `vibe-spec promote` and `vibe-spec init` from the project root; other
 commands find the spec root from anywhere.
 
-`install.sh` links `vibe-spec` beside the `vibe` binary, so a plain install has
-it. If genuinely absent, say "vibe-spec is not installed" and name the fix (`install.sh`,
-`cargo install --locked --path crates/vibe`):
+The install links `vibe-spec` beside the `vibe` binary. If it is absent: say
+"vibe-spec is not installed", name the fix (`vibe install`, which recreates the
+links):
 
 - `<root>` without the binary is `docs/spec/` if present, else the legacy flat root.
 - Flat legacy root: `bash <skill-dir>/scripts/{validate,check-drift,list-specs}.sh`

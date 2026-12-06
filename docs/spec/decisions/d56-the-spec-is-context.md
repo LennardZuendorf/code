@@ -27,7 +27,7 @@ Seven clauses.
 - *Direction gate.* `strategy.brainstorm>strategy.spec` is a human gate: the human
   approves the direction before rules change.
 - *No spec root.* A repo without a spec root is spec-less mode, not an error
-  ([spec-less-mode](../features/spec-less-mode/product.md)): setup and quick run,
+  ([spec-less-mode](../archive/spec-less-mode/product.md)): setup and quick run,
   quick lessons stay in the receipt, and strategy and feature need `vibe spec init`.
   With a root, a design whose change no rule constrains records `Context: none`.
 - *Not a backlog.* The root plan holds milestones and current focus. Feature status

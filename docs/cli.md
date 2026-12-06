@@ -21,7 +21,7 @@ vibe spec mcp --stdio                      # serve the spec to any MCP client
 
 ### Flow — `vibe flow`
 
-The flow is a 13-state machine. Every state names the skill it hands to, the delegates it may call, the files it may write and the states it may move to. Most edges advance automatically; `feature.plan → feature.impl` and `feature.verify → feature.compound` are gated and need an explicit confirm token.
+The flow is a 13-state machine. Every state names the skill it hands to, the delegates it may call, the files it may write and the states it may move to. Most edges advance automatically; `strategy.brainstorm → strategy.spec`, `feature.plan → feature.impl` and `feature.verify → feature.compound` are gated and need an explicit confirm token.
 
 ```bash
 /flow feature.design my-feature   # in your agent: start and name a feature
@@ -68,7 +68,7 @@ Everything below is in that release and tested on `main`:
 - `vibe task` — multi-repository task workspaces with one branch and one cursor.
 - `vibe config` — one store for instructions, MCP servers and skills, projected into every host.
 
-Not shipped yet: budgeted instruction tiers (`instruct`) `[ PLANNED ]`, Windows builds, and a published Homebrew formula. They are named here so nobody installs this expecting them.
+Not shipped yet: budgeted instruction tiers (`instruct`) `[ PLANNED ]` and Windows builds. They are named here so nobody installs this expecting them.
 
 ## Questions
 
@@ -97,15 +97,16 @@ vibe install
 
 The bootstrapper installs the binary and nothing else: it never edits agent configuration and never runs what it downloaded. `vibe install` is the step that does the wiring.
 
-### Homebrew — not on the tap yet
+### Homebrew
 
-The formula is written, but `vibe-kit` has not been published to the tap, so this command does not work today:
+`vibe-kit` is published to the tap:
 
 ```bash
 brew install LennardZuendorf/tap/vibe-kit
+vibe install
 ```
 
-Use the installer above until the formula lands.
+The formula installs the `vibe` binary. `vibe install` is still the step that wires your agents.
 
 ### From source
 
