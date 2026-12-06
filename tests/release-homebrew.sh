@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# tests/release-homebrew.sh — hermetic tests for scripts/release/homebrew.sh and the
-# formula/tap templates it renders. Fixture tarballs and a throwaway git repo stand in
-# for a real release and the real tap; nothing touches the network, Homebrew or the repo.
+# tests/release-homebrew.sh — hermetic tests for scripts/release/homebrew.sh and the formula
+# template it renders, plus the release workflow step that publishes it. Fixture tarballs and
+# a throwaway git repo stand in for a release and the real tap; nothing touches the network,
+# Homebrew or the repo.
 #
 # Usage: bash tests/release-homebrew.sh
 # Exit 0 = every check passed; 1 = at least one failed.
@@ -12,6 +13,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 HB="$ROOT/scripts/release/homebrew.sh"
 TPL="$ROOT/packaging/homebrew"
+WF="$ROOT/.github/workflows/release.yml"
 RUN_BASH="${BASH:-$(command -v bash)}"
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/vibe-homebrew-test.XXXXXX")"
 SCRATCH="$(cd "$SCRATCH" && pwd -P)"
@@ -28,18 +30,24 @@ CARGO_VER="$(awk '/^\[/ { w = ($0 == "[workspace.package]") } w && /^version[ \t
 VER="$CARGO_VER"
 RC_VER="$CARGO_VER-rc"
 REPO="LennardZuendorf/vibe"
-TAP="LennardZuendorf/tap"
 
 echo "=== release-homebrew ==="
 [[ -n "$CARGO_VER" ]] && pass "cargo-version" "workspace version is $CARGO_VER" || fail "cargo-version" "cannot read the workspace version"
 
-# The tree must already carry the renderer and every template; fail early and loudly.
+# The tree must carry the renderer and the formula template; fail early and loudly.
 missing=0
-for f in "$HB" "$TPL/Formula/vibe-kit.rb.in" "$TPL/README.md.in" "$TPL/verify.yml.in"; do
+for f in "$HB" "$TPL/Formula/vibe-kit.rb.in" "$WF"; do
   [[ -f "$f" ]] || { fail "present" "missing ${f#"$ROOT"/}"; missing=1; }
 done
 [[ $missing -eq 0 ]] || { echo "=== results: $PASS passed, $FAIL failed ==="; exit 1; }
-pass "present" "renderer and three templates exist"
+pass "present" "renderer, formula template and release workflow exist"
+
+# Tap-level files belong to the shared tap, not to vibe: vibe must not ship templates for them.
+if [[ -e "$TPL/README.md.in" || -e "$TPL/verify.yml.in" ]]; then
+  fail "no-tap-templates" "packaging/homebrew still ships tap-level templates"
+else
+  pass "no-tap-templates" "vibe ships no tap README or tap CI template"
+fi
 
 sums_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 digest() { sums_of "$1" | cut -d' ' -f1; }
@@ -66,10 +74,8 @@ T1="$SCRATCH/tap1"
 make_tap "$T1"
 run_hb "$D1" "$T1"
 [[ $RC -eq 0 ]] && pass "render-ok" "renders a stable dist (exit 0)" || fail "render-ok" "exit $RC: $OUT"
-for f in Formula/vibe-kit.rb README.vibe.md .github/workflows/verify-vibe.yml; do
-  [[ -f "$T1/$f" ]] && pass "render-file" "wrote $f" || fail "render-file" "missing $f"
-done
 F1="$T1/Formula/vibe-kit.rb"
+[[ -f "$F1" ]] && pass "render-file" "wrote Formula/vibe-kit.rb" || fail "render-file" "missing Formula/vibe-kit.rb"
 F1_TXT="$(cat "$F1" 2>/dev/null)"
 has "$F1_TXT" "class VibeKit < Formula" && pass "formula-class" "formula class is VibeKit" || fail "formula-class" "no class"
 if printf '%s\n' "$F1_TXT" | grep -q '^  version "'; then
@@ -88,6 +94,7 @@ has "$F1_TXT" "on_macos do" && has "$F1_TXT" "on_linux do" && pass "formula-os" 
 has "$F1_TXT" 'bin.install "vibe"' && pass "formula-bin" "installs vibe into bin" || fail "formula-bin" "no bin.install"
 has "$F1_TXT" 'bin.install_symlink "vibe" => "vibe-spec"' && pass "formula-link-spec" "creates vibe-spec symlink" || fail "formula-link-spec" "no vibe-spec symlink"
 has "$F1_TXT" 'bin.install_symlink "vibe" => "vibe-flow"' && pass "formula-link-flow" "creates vibe-flow symlink" || fail "formula-link-flow" "no vibe-flow symlink"
+has "$F1_TXT" 'bin.install_symlink "vibe" => "vibekit"' && pass "formula-link-kit" "creates vibekit symlink" || fail "formula-link-kit" "no vibekit symlink"
 has "$F1_TXT" 'Regexp.escape(version.to_s)' && pass "formula-test-version" "test asserts version.to_s against --version" || fail "formula-test-version" "test does not assert the version"
 has "$F1_TXT" ':symlink?' && has "$F1_TXT" '.realpath' && pass "formula-test-links" "test asserts both symlinks resolve" || fail "formula-test-links" "test does not check symlink resolution"
 
@@ -106,133 +113,45 @@ PAIRS="$(awk '
   pass "formula-pairs" "all four url/sha256 pairs match the dist" || fail "formula-pairs" "pairs differ: $PAIRS"
 has "$PAIRS" "aarch64-unknown-linux-musl.tar.gz" && has "$PAIRS" "x86_64-unknown-linux-musl.tar.gz" &&
   pass "formula-musl" "Linux uses the musl tarballs" || fail "formula-musl" "Linux does not use musl"
-
-R1_TXT="$(cat "$T1/README.vibe.md" 2>/dev/null)"
-has "$R1_TXT" "brew install $TAP/vibe-kit" && pass "readme-install" "README gives the brew install command" || fail "readme-install" "no install command"
-has "$R1_TXT" "musl" && pass "readme-musl" "README states Linux uses musl builds" || fail "readme-musl" "README does not mention musl"
-has "$R1_TXT" "vibe-spec" && has "$R1_TXT" "vibe-flow" && pass "readme-links" "README explains the compatibility symlinks" || fail "readme-links" "README omits symlinks"
-if grep -q '{{' "$F1" "$T1/README.vibe.md" "$T1/.github/workflows/verify-vibe.yml"; then
-  fail "no-placeholders" "a rendered file still contains {{"
+if grep -q '{{' "$F1"; then fail "no-placeholders" "the rendered formula still contains {{"
 else pass "no-placeholders" "no unrendered placeholders remain"; fi
 
-V1_TXT="$(cat "$T1/.github/workflows/verify-vibe.yml" 2>/dev/null)"
-has "$V1_TXT" "ruby -c Formula/vibe-kit.rb" && pass "verify-ruby" "verify workflow runs ruby -c" || fail "verify-ruby" "no ruby -c"
-has "$V1_TXT" "brew audit --strict --online" && pass "verify-audit" "verify workflow audits online" || fail "verify-audit" "no audit"
-has "$V1_TXT" "$TAP" && pass "verify-tap" "verify workflow names the tap" || fail "verify-tap" "tap name missing"
-# ---- 1b. the tap check must be able to fail (vibe#168) ---------------------------
-# `style and audit` is the tap's only signal. A step that exits 0 because brew is
-# missing or the release host is unreachable is a SUCCESS check-run that inspected
-# nothing — an instrument that cannot fail. Assert the escape hatches are gone and,
-# stronger, that the extracted step bodies actually go red in both situations.
-step_body() { # <workflow> <step name>: print the run: | body at its original indent
-  awk -v want="$2" '
-    $0 == "      - name: " want { instep = 1; next }
-    instep && $0 == "        run: |" { inrun = 1; next }
-    instep && /^      - / { instep = 0 }
-    inrun {
-      if ($0 == "") { print ""; next }
-      if ($0 ~ /^          /) { print substr($0, 11); next }
-      exit
-    }
-  ' "$1"
-}
+# ---- 1b. the renderer owns one file in a shared tap ------------------------------
+# The tap also carries shards' packages and the tap-level README, packages.json and CI. A
+# render must leave every one of them byte-identical and create no project file beside them.
+T_OWN="$SCRATCH/tap-shared"
+make_tap "$T_OWN"
+printf 'tap readme\n' >"$T_OWN/README.md"
+printf '{"schema_version":1}\n' >"$T_OWN/packages.json"
+printf 'class ShardsCli < Formula\nend\n' >"$T_OWN/Formula/shards-cli.rb"
+mkdir -p "$T_OWN/Casks"
+printf 'cask "shards" do\nend\n' >"$T_OWN/Casks/shards.rb"
+printf 'name: Verify tap\n' >"$T_OWN/.github/workflows/verify.yml"
+SHARED=(README.md packages.json Formula/shards-cli.rb Casks/shards.rb .github/workflows/verify.yml)
+tap_files() { (cd "$1" && find . -type f -not -path './.git/*' | LC_ALL=C sort); }
+files_before="$(tap_files "$T_OWN")"
+before_shared="$(for f in "${SHARED[@]}"; do digest "$T_OWN/$f"; done)"
+run_hb "$D1" "$T_OWN"
+files_after="$(tap_files "$T_OWN")"
+after_shared="$(for f in "${SHARED[@]}"; do digest "$T_OWN/$f"; done)"
+[[ $RC -eq 0 && "$before_shared" == "$after_shared" ]] && pass "shared-untouched" "shared tap files are byte-identical after a render" ||
+  fail "shared-untouched" "rc=$RC or a shared tap file changed"
+[[ -f "$T_OWN/Formula/vibe-kit.rb" ]] && pass "shared-owned-written" "vibe writes its own Formula/vibe-kit.rb" || fail "shared-owned-written" "no Formula/vibe-kit.rb"
+added="$(LC_ALL=C comm -13 <(printf '%s\n' "$files_before") <(printf '%s\n' "$files_after"))"
+[[ "$added" == "./Formula/vibe-kit.rb" ]] && pass "shared-no-extra" "the only new file is Formula/vibe-kit.rb" || fail "shared-no-extra" "new files: $added"
 
-if printf '%s\n' "$V1_TXT" | grep -nE '^[[:space:]]*exit 0[[:space:]]*$' >/dev/null; then
-  fail "verify-no-escape" "rendered workflow still exits 0 on a skipped check: $(printf '%s\n' "$V1_TXT" | grep -nE 'exit 0' | tr '\n' ' ')"
+# ---- 1c. the release publishes exactly one file to the tap ----------------------
+W="$(cat "$WF")"
+has "$W" "sh scripts/release/homebrew.sh dist tap" && pass "wf-render" "release renders the formula into the tap" || fail "wf-render" "no homebrew.sh step"
+has "$W" "git -C tap add -- Formula/vibe-kit.rb" && pass "wf-add-one" "release stages only Formula/vibe-kit.rb" || fail "wf-add-one" "no single-file add"
+if printf '%s\n' "$W" | grep -Eq 'tap add( -A| \.| -- \.| --all)'; then
+  fail "wf-add-broad" "release stages more than the formula"
 else
-  pass "verify-no-escape" "no 'exit 0' escape hatch remains in the rendered workflow"
+  pass "wf-add-broad" "release never stages the whole tap"
 fi
-
-W1="$T1/.github/workflows/verify-vibe.yml"
-STYLE_BODY="$(step_body "$W1" "Tap style")"
-AUDIT_BODY="$(step_body "$W1" "Audit stable metadata (online)")"
-[[ -n "$STYLE_BODY" ]] && pass "verify-extract-style" "extracted the style step body" || fail "verify-extract-style" "could not extract the Tap style body"
-[[ -n "$AUDIT_BODY" ]] && pass "verify-extract-audit" "extracted the audit step body" || fail "verify-extract-audit" "could not extract the audit body"
-
-# A runner with no brew must be red, not green. The step body is run as-is with a
-# PATH that cannot see brew; 127 is bash's 'command not found', so this cannot pass
-# for an unrelated reason like an unset variable.
-NOBREW="$SCRATCH/no-brew-bin"
-mkdir -p "$NOBREW"
-env -i PATH="$NOBREW" HOME="$SCRATCH" GITHUB_WORKSPACE="$SCRATCH" \
-  "$RUN_BASH" -c "$STYLE_BODY" >"$SCRATCH/nobrew.out" 2>&1
-RC=$?
-[[ $RC -eq 127 ]] && pass "verify-style-red-without-brew" "style step exits 127 (brew: command not found), not 0" || fail "verify-style-red-without-brew" "rc=$RC with brew absent: $(tr '\n' ' ' <"$SCRATCH/nobrew.out")"
-
-# The network leg: a fake brew/curl/sleep on PATH. curl always fails, so the retry
-# loop must run out and exit non-zero; sleep is stubbed so the backoff costs nothing.
-FKB="$SCRATCH/fake-bin"
-mkdir -p "$FKB"
-printf '#!/bin/sh\nexit 0\n' >"$FKB/brew"
-printf '#!/bin/sh\nexit 0\n' >"$FKB/sleep"
-printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s"\nexit 22\n' "$SCRATCH/curl.log" >"$FKB/curl"
-chmod +x "$FKB/brew" "$FKB/sleep" "$FKB/curl"
-: >"$SCRATCH/curl.log"
-env -i PATH="$FKB:/usr/bin:/bin" HOME="$SCRATCH" TMPDIR="$SCRATCH" \
-  "$RUN_BASH" -c "$AUDIT_BODY" >"$SCRATCH/nonet.out" 2>&1
-RC=$?
-[[ $RC -ne 0 ]] && pass "verify-audit-red-without-network" "audit step exits $RC when the release host is unreachable" || fail "verify-audit-red-without-network" "audit step exited 0 with no network"
-has "$(cat "$SCRATCH/nonet.out")" "nothing was audited" && pass "verify-audit-says-nothing-ran" "failure names that nothing was audited" || fail "verify-audit-says-nothing-ran" "no diagnostic: $(tr '\n' ' ' <"$SCRATCH/nonet.out")"
-[[ "$(wc -l <"$SCRATCH/curl.log" | tr -d ' ')" == "3" ]] && pass "verify-audit-retries-3" "probe is attempted three times before failing" || fail "verify-audit-retries-3" "curl ran $(wc -l <"$SCRATCH/curl.log" | tr -d ' ') times"
-
-# Happy path: reachable host and a healthy brew must be green, and the audit must
-# actually be invoked — otherwise the red above could come from a step that never
-# reaches brew at all.
-printf '#!/bin/sh\nexit 0\n' >"$FKB/curl"
-printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s"\nexit 0\n' "$SCRATCH/brew.log" >"$FKB/brew"
-chmod +x "$FKB/curl" "$FKB/brew"
-: >"$SCRATCH/brew.log"
-env -i PATH="$FKB:/usr/bin:/bin" HOME="$SCRATCH" TMPDIR="$SCRATCH" \
-  "$RUN_BASH" -c "$AUDIT_BODY" >"$SCRATCH/happy.out" 2>&1
-RC=$?
-[[ $RC -eq 0 ]] && pass "verify-audit-green-when-reachable" "audit step exits 0 with a reachable host and healthy brew" || fail "verify-audit-green-when-reachable" "rc=$RC: $(tr '\n' ' ' <"$SCRATCH/happy.out")"
-has "$(cat "$SCRATCH/brew.log")" "audit --strict --online" && pass "verify-audit-invoked" "brew audit --strict --online is actually run" || fail "verify-audit-invoked" "brew audit never ran: $(tr '\n' ' ' <"$SCRATCH/brew.log")"
-
-# ---- one formula, one name -------------------------------------------------------
-# The workflow checks exactly one formula. A rename that reaches the formula file, the
-# path filter and ruby -c but not the audit target passes every other check here and
-# fails only on a macos runner at release time, so tie every brew target back to the
-# single Formula/<name>.rb the workflow is about.
-FNAME="$(basename "$F1" .rb)"
-WF_NAMES="$(printf '%s\n' "$V1_TXT" | grep -oE 'Formula/[A-Za-z0-9_.+-]+\.rb' |
-  sed -e 's|^Formula/||' -e 's|\.rb$||' | LC_ALL=C sort -u)"
-[[ "$WF_NAMES" == "$FNAME" ]] && pass "formula-name-refs" "workflow names only Formula/$FNAME.rb" ||
-  fail "formula-name-refs" "workflow names: $(printf '%s' "$WF_NAMES" | tr '\n' ' ')"
-
-# Formula named by each `brew <subcommand>` call in <text>; $tap/<name> and
-# tap/<name>.rb are reduced to <name>.
-brew_targets() { # <text> <subcommand>
-  printf '%s\n' "$1" | awk -v cmd="$2" '
-    {
-      line = $0
-      pat = "(^|[^[:alnum:]_-])brew[ \t]+" cmd "[ \t]+"
-      while (match(line, pat)) {
-        rest = substr(line, RSTART + RLENGTH)
-        n = split(rest, a, /[ \t]+/)
-        t = ""
-        for (i = 1; i <= n; i++) {
-          if (a[i] != "" && a[i] !~ /^-/) { t = a[i]; break }
-        }
-        gsub(/["`;]/, "", t)
-        if (t != "") print t
-        line = rest
-      }
-    }' | sed -e 's|.*/||' -e 's|\.rb$||'
-}
-AUDIT_TARGETS="$(brew_targets "$V1_TXT" audit)"
-[[ -n "$AUDIT_TARGETS" ]] && pass "audit-target" "workflow has a brew audit target" || fail "audit-target" "no brew audit target"
-TARGETS="$( { brew_targets "$V1_TXT" audit; brew_targets "$V1_TXT" style
-  brew_targets "$V1_TXT" install; brew_targets "$V1_TXT" test
-  brew_targets "$V1_TXT" upgrade; brew_targets "$R1_TXT" install
-  brew_targets "$R1_TXT" upgrade; } | LC_ALL=C sort -u)"
-[[ "$TARGETS" == "$FNAME" ]] && pass "formula-name-targets" "every brew target names $FNAME" ||
-  fail "formula-name-targets" "brew targets: $(printf '%s' "$TARGETS" | tr '\n' ' ')"
-[[ -f "$T1/Formula/$FNAME.rb" ]] && pass "formula-name-file" "Formula/$FNAME.rb exists" || fail "formula-name-file" "no Formula/$FNAME.rb"
-
-# Re-running is idempotent: same bytes, still exit 0.
-before="$(digest "$F1")"
-run_hb "$D1" "$T1"
-[[ $RC -eq 0 && "$(digest "$F1")" == "$before" ]] && pass "rerun" "re-rendering the same dist is idempotent" || fail "rerun" "rc=$RC or bytes changed"
+has "$W" "if: env.PRERELEASE != 'true'" && pass "wf-stable-only" "the tap is updated for stable releases only" || fail "wf-stable-only" "tap step not gated on stable"
+has "$W" "refusing to move the tap backwards" && pass "wf-no-rollback" "the tap cannot move to an older version" || fail "wf-no-rollback" "no rollback guard"
+has "$W" "HOMEBREW_TAP_TOKEN" && pass "wf-token" "the tap step reads HOMEBREW_TAP_TOKEN" || fail "wf-token" "no tap token"
 
 # ---- 2. dry run -----------------------------------------------------------------
 T2="$SCRATCH/tap-dry"
@@ -287,16 +206,19 @@ FR="$SCRATCH/fakeroot"
 mkdir -p "$FR/scripts/release" "$FR/packaging/homebrew/Formula"
 cp "$HB" "$FR/scripts/release/homebrew.sh"
 cp "$TPL/Formula/vibe-kit.rb.in" "$FR/packaging/homebrew/Formula/"
-cp "$TPL/README.md.in" "$FR/packaging/homebrew/"
-cp "$TPL/verify.yml.in" "$FR/packaging/homebrew/"
-printf '\n{{NOT_A_REAL_VALUE}}\n' >>"$FR/packaging/homebrew/README.md.in"
+printf '\n{{NOT_A_REAL_VALUE}}\n' >>"$FR/packaging/homebrew/Formula/vibe-kit.rb.in"
 T4="$SCRATCH/tap-ph"
 make_tap "$T4"
 OUT="$(sh "$FR/scripts/release/homebrew.sh" "$D1" "$T4" 2>&1)"; RC=$?
 [[ $RC -ne 0 ]] && has "$OUT" "unknown placeholder {{NOT_A_REAL_VALUE}}" && pass "unknown-placeholder" "an unknown placeholder is refused, not rendered empty" || fail "unknown-placeholder" "rc=$RC $OUT"
 [[ ! -e "$T4/Formula/vibe-kit.rb" ]] && pass "unknown-clean" "nothing is written when a placeholder is unknown" || fail "unknown-clean" "formula written"
 
-# ---- 6. usage and static checks --------------------------------------------------
+# ---- 6. idempotence --------------------------------------------------------------
+before="$(digest "$F1")"
+run_hb "$D1" "$T1"
+[[ $RC -eq 0 && "$(digest "$F1")" == "$before" ]] && pass "rerun" "re-rendering the same dist is idempotent" || fail "rerun" "rc=$RC or bytes changed"
+
+# ---- 7. usage and static checks --------------------------------------------------
 run_hb
 [[ $RC -eq 1 ]] && has "$OUT" "usage:" && pass "usage" "missing arguments print usage, exit 1" || fail "usage" "rc=$RC $OUT"
 run_hb "$D1" "$T1" --bogus
