@@ -2,15 +2,14 @@
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/img/banner-still.png">
-  <img src="docs/img/banner.gif" alt="Vibe Kit: vibe coding, with a spine." width="100%">
+  <img src="docs/img/banner.gif" alt="Vibe Kit: vibe coding with structure." width="100%">
 </picture>
 
 [![status](https://img.shields.io/badge/status-v0.4.0-D4FF00?style=flat&labelColor=0A0A0C&color=D4FF00)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-D4FF00?style=flat&labelColor=0A0A0C&color=D4FF00)](LICENSE)
 [![built with](https://img.shields.io/badge/built%20with-rust-D4FF00?style=flat&labelColor=0A0A0C&color=D4FF00)](#install)
-[![hosts](https://img.shields.io/badge/hosts-6-D4FF00?style=flat&labelColor=0A0A0C&color=D4FF00)](#hosts)
 
-**Vibe coding, with a spine.** Specs that outlive the chat, gated phases that stop agents from coding before there's a plan, and one config store for every agent you use. One Rust binary. Works with Claude Code, Codex, Droid, OpenCode, Hermes and OMP.
+**Vibe coding with structure.** Specs, a gated flow, headless review, task workspaces and one config store for every agent you use. One Rust binary.
 
 [Install](#install) · [Quickstart](#quickstart) · [How it works](#how-it-works) · [Hosts](#hosts) · [Roadmap](#roadmap)
 

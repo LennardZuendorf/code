@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Rebrand v8 — vibe coding with structure
+
+#### Changed
+
+- **Headline** is now "Vibe coding with structure." (was "Vibe coding, with a spine."). "The vibe coding
+  toolkit." is the category label for About fields and registries, never the headline.
+- **README, GitHub About and topics** use the v8 copy: five capabilities (spec, flow, review, task,
+  config); `code-review` topic added; the agents hosts badge is dropped because agents are named, not counted.
+- **Brand docs** describe two renderings of the mark (solid tile, matrix); the lime volt tile is retired.
+
 ## [0.4.0] - 2026-12-02 — one binary, one release, plugin install (vibe#38 #39 #110–#117)
 
 ### Added
