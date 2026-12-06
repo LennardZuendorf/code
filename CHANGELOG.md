@@ -8,9 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### 0.4.0 — one binary, one release, plugin install (vibe#38 #39 #110–#117)
+## [0.4.0] - 2026-12-02 — one binary, one release, plugin install (vibe#38 #39 #110–#117)
 
-#### Added
+### Added
 
 - **One binary, one release train.** The workspace version is the release version. A `v<semver>` tag
   builds `vibe` for `{x86_64,aarch64}-apple-darwin` and `{x86_64,aarch64}-unknown-linux-musl` and
@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wires the agents. `install.sh --version X.Y.Z`, `--bin-dir DIR` and `--from-source` are the only flags.
 - **Homebrew tap package.** `packaging/homebrew/` carries the formula, tap README and tap CI
   templates; `scripts/release/homebrew.sh <dist> <tap-checkout>` verifies `SHA256SUMS`, refuses
-  a prerelease unless explicitly allowed, and renders `Formula/vibe.rb` for
+  a prerelease unless explicitly allowed, and renders `Formula/vibe-kit.rb` for
   `LennardZuendorf/homebrew-tap` (shared with `shards-cli`, so vibe writes sibling files).
   Publishing the tap is a manual step after a release.
 - **`vibe install [hosts] [--global|--local]`** for claude, codex, droid, opencode, hermes and omp.
@@ -38,7 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   No Node, no Python and no repo checkout at runtime. Hooks fail open except a proven guard block.
 - `vibe-spec` and `vibe-flow` are multicall names for `vibe` (links created beside the binary).
 
-#### Changed
+### Changed
 
 - User-facing text cites `vibe flow state set`, `vibe flow orders` and `vibe flow policy decide`
   instead of `set-state.sh`, `orders.sh`, `detect-context.sh` and `node …/cli.mjs`: the shipped
@@ -47,7 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   twins byte-pin them, so they change when those twins retire.
 - The README install section and `flow/README.md` quickstart describe the two-command install.
 
-#### Removed
+### Removed
 
 - **`install.sh` installer logic** (local, `--global`, `--uninstall`, `--only`, `--platform`,
   `--with-plugins`, `--build-spec-bin`), replaced by the bootstrapper.
@@ -60,7 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stay in the tree only as the live twins that `oracles/check.sh` compares with the frozen oracles.
   Nothing that ships calls them; they are removed when the oracle freshness rule is retired.
 
-#### Migration
+### Migration
 
 `vibe install --local` on a repository with a legacy `.vibe/install-manifest.json` removes the wiring
 that manifest owns (`.claude/hooks/*`, its `settings.json` entries, the copied `.agents/skills/*`) and
@@ -69,13 +69,13 @@ installs the new way. The flow cursor and `docs/spec/` are never touched. Replac
 with `vibe uninstall --local`. `vibe uninstall` keeps the global store (`~/.config/vibe`) and the
 `vibe-spec` / `vibe-flow` links the bootstrapper made.
 
-### Hardening wave (earlier, unreleased)
+### Hardening wave (earlier)
 
 A hardening wave after a full audit of the harness: verified bug fixes, mechanical
 compound enforcement, a warnings relay, an honest-docs truth sweep, and a
 fresh-install stranger-eval pass that hardens the no-git / no-jq / no-awk targets.
 
-### Changed
+#### Changed
 
 - **Global store safety (C0)** — retain locks while owner death is unproven, keep blocking CLI work alive with a token-checked heartbeat, and retire ownership before releasing the filesystem lock. Keep imported credentials independently named and report Codex env-remapping skips. Confine projection to resolved configured roots while preserving intentional root/internal and read-only store links.
 
@@ -103,7 +103,7 @@ fresh-install stranger-eval pass that hardens the no-git / no-jq / no-awk target
   issue set under `docs/roadmap/` and posted to GitHub: 19 of 24 features are
   live issues under epic #22, with 5 held pending architecture design.
 
-### Added
+#### Added
 
 - **`vibe task` — task workspaces** (vibe#44, vibe#45, vibe#48, vibe#109, vibe#136,
   vibe#137): one folder per task with one git worktree per registered repository,
@@ -258,7 +258,7 @@ fresh-install stranger-eval pass that hardens the no-git / no-jq / no-awk target
   (hard blocks intercept file-tool calls only; `set-state.sh` is a writer, not
   a gate).
 
-### Simplified
+#### Simplified
 
 - **"Caveman" retired as the name of the style** — the shipped doctrine, the
   `AGENTS.md` template, the README, and the installer now name the ASD-STE100 rule
@@ -284,7 +284,7 @@ fresh-install stranger-eval pass that hardens the no-git / no-jq / no-awk target
   omit them and drive units from the core blocks (Goal / Requirements / Files /
   Test scenarios / Verification).
 
-### Fixed
+#### Fixed
 
 - **`merge-agents.sh link` never rewrites a symlink that points elsewhere** — an
   adapter such as `CLAUDE.md` that already links to another file was silently
@@ -547,5 +547,6 @@ First public release of vibe — a self-hosting bash/Markdown/JSON workflow harn
 - **Install tooling** — `install.sh` with `--only`, `--dry-run`, and
   `--uninstall`, a `doctor.sh` health check, and a `deps.json` manifest.
 
-[Unreleased]: https://github.com/LennardZuendorf/vibe/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/LennardZuendorf/vibe/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/LennardZuendorf/vibe/releases/tag/v0.4.0
 [0.1.0]: https://github.com/LennardZuendorf/vibe/releases/tag/v0.1.0
