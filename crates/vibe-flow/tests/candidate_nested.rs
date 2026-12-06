@@ -4,11 +4,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::atomic::{AtomicU32, Ordering},
 };
 use vibe_flow::candidate::{nested_repositories, snapshot, snapshot_tracked_untracked};
-
-static N: AtomicU32 = AtomicU32::new(0);
 
 fn git(root: &Path, args: &[&str]) {
     let out = Command::new("git")
@@ -37,23 +34,13 @@ fn git(root: &Path, args: &[&str]) {
 }
 
 struct Repo {
-    base: PathBuf,
+    /// Held only to keep the scratch owner alive; every path below outlives it otherwise.
+    _base: vibe_core::testscratch::Scratch,
     root: PathBuf,
 }
 
-impl Drop for Repo {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.base);
-    }
-}
-
 fn repo() -> Repo {
-    let base = std::env::temp_dir().join(format!(
-        "vibe-nested-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::SeqCst)
-    ));
-    let _ = fs::remove_dir_all(&base);
+    let base = vibe_core::testscratch::scratch("vibe-nested", "nested");
     let root = base.join("repo");
     fs::create_dir_all(&root).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
@@ -63,7 +50,7 @@ fn repo() -> Repo {
     git(&root, &["add", "-A"]);
     git(&root, &["commit", "-q", "-m", "init"]);
     let root = fs::canonicalize(&root).unwrap();
-    Repo { base, root }
+    Repo { _base: base, root }
 }
 
 fn nested_init(root: &Path, rel: &str) {

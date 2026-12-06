@@ -229,10 +229,8 @@ fn hook_fail_open_cases() {
     assert!(out.stderr.is_empty(), "{}", out.stderr);
 }
 
-fn home_path_for_raw() -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("vibe-test-emptybin-{}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    dir
+fn home_path_for_raw() -> vibe_core::testscratch::Scratch {
+    vibe_core::testscratch::scratch("vibe-test-emptybin", "raw")
 }
 
 #[cfg(unix)]

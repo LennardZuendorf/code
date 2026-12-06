@@ -4,23 +4,13 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::atomic::{AtomicU32, Ordering},
 };
 use vibe_core::dirs::Env;
 use vibe_flow::candidate;
 use vibe_flow::review::scratch::{Scratch, create_with_overlay_filter};
 
-static N: AtomicU32 = AtomicU32::new(0);
-
-fn tmp(tag: &str) -> PathBuf {
-    let p = std::env::temp_dir().join(format!(
-        "vibe-scratch-{tag}-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::SeqCst)
-    ));
-    let _ = fs::remove_dir_all(&p);
-    fs::create_dir_all(&p).unwrap();
-    fs::canonicalize(&p).unwrap()
+fn tmp(tag: &str) -> vibe_core::testscratch::Scratch {
+    vibe_core::testscratch::scratch("vibe-scratch", tag)
 }
 
 fn git(root: &Path, args: &[&str]) {
@@ -42,16 +32,11 @@ fn git(root: &Path, args: &[&str]) {
 }
 
 struct Sandbox {
-    base: PathBuf,
+    /// Held only to keep the scratch owner alive; paths are derived into the fields below.
+    _base: vibe_core::testscratch::Scratch,
     root: PathBuf,
     state: PathBuf,
     env: Env,
-}
-
-impl Drop for Sandbox {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.base);
-    }
 }
 
 fn sandbox() -> Sandbox {
@@ -75,7 +60,7 @@ fn sandbox() -> Sandbox {
         false,
     );
     Sandbox {
-        base,
+        _base: base,
         root,
         state,
         env,

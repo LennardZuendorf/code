@@ -231,18 +231,16 @@ mod tests {
         );
         drop(successor);
         assert!(!p.exists(), "successor must release its own lock");
-        let _ = fs::remove_dir_all(&d);
         assert!(
             verified.is_ok(),
             "legitimate successor rejected: {verified:?}"
         );
     }
 
-    fn dir(name: &str) -> PathBuf {
-        let d =
-            std::env::temp_dir().join(format!("vibe-core-test-lock-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&d);
-        d
+    /// Fresh exclusive scratch: the owner removes the directory at scope exit, so a
+    /// failing assertion leaks nothing either.
+    fn dir(name: &str) -> crate::testscratch::Scratch {
+        crate::testscratch::scratch("vibe-core-test-lock", name)
     }
 
     fn age(path: &Path, secs: u64) {
@@ -263,7 +261,6 @@ mod tests {
         assert!(matches!(Lock::acquire(&p, STALE).unwrap(), Acquired::Busy));
         drop(held);
         assert!(!p.exists());
-        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -287,7 +284,6 @@ mod tests {
         assert!(verify_path(&p).is_err());
         drop(held);
         assert!(p.exists());
-        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -304,7 +300,6 @@ mod tests {
             Lock::acquire(&p, STALE).unwrap(),
             Acquired::Got(_)
         ));
-        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -320,7 +315,6 @@ mod tests {
         age(&p, 120);
         refresh_path(&p);
         assert!(matches!(Lock::acquire(&p, STALE).unwrap(), Acquired::Busy));
-        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -337,7 +331,6 @@ mod tests {
         assert!(SystemTime::now().duration_since(before).unwrap() > Duration::from_secs(100));
         drop(held);
         assert_eq!(fs::read_to_string(&p).unwrap(), "999999999");
-        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -348,7 +341,6 @@ mod tests {
             Lock::acquire(&p, STALE).unwrap(),
             Acquired::Got(_)
         ));
-        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -366,7 +358,6 @@ mod tests {
             Lock::acquire(&p, STALE).unwrap(),
             Acquired::Got(_)
         ));
-        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -377,7 +368,6 @@ mod tests {
         fs::write(&p, "999").unwrap();
         assert!(matches!(Lock::acquire(&p, STALE).unwrap(), Acquired::Busy));
         assert!(p.exists());
-        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -397,6 +387,5 @@ mod tests {
             assert!(matches!(handle.join().unwrap(), Acquired::Busy));
         }
         assert_eq!(fs::read_to_string(&p).unwrap(), "999999999");
-        let _ = fs::remove_dir_all(&d);
     }
 }

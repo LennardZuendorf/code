@@ -9,11 +9,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
-    sync::atomic::{AtomicU32, Ordering},
     time::{Duration, Instant},
 };
-
-static N: AtomicU32 = AtomicU32::new(0);
 
 fn git(root: &Path, args: &[&str]) {
     let out = Command::new("git")
@@ -61,7 +58,7 @@ fn wrap(answer: &Value) -> String {
 }
 
 struct Fx {
-    base: PathBuf,
+    base: vibe_core::testscratch::Scratch,
     repo: PathBuf,
     state: PathBuf,
     store: PathBuf,
@@ -69,22 +66,9 @@ struct Fx {
     host: PathBuf,
 }
 
-impl Drop for Fx {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.base);
-    }
-}
-
 impl Fx {
     fn new(tag: &str) -> Fx {
-        let base = std::env::temp_dir().join(format!(
-            "vibe-cmd-{tag}-{}-{}",
-            std::process::id(),
-            N.fetch_add(1, Ordering::SeqCst)
-        ));
-        let _ = fs::remove_dir_all(&base);
-        fs::create_dir_all(&base).unwrap();
-        let base = fs::canonicalize(&base).unwrap();
+        let base = vibe_core::testscratch::scratch("vibe-cmd", tag);
         let repo = make_repo(&base);
         let (state, store, bin, host) = (
             base.join("state"),
@@ -129,7 +113,7 @@ impl Fx {
         let mut c = Command::new(env!("CARGO_BIN_EXE_vibe-flow"));
         c.env_clear()
             .env("PATH", format!("{}:/usr/bin:/bin", self.bin.display()))
-            .env("HOME", &self.base)
+            .env("HOME", &*self.base)
             .env("VIBE_STATE", &self.state)
             .env("VIBE_STORE", &self.store)
             .env("VIBE_FAKEHOST_MODE", "script")
