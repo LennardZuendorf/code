@@ -27,6 +27,19 @@ fn a_fixture_home_is_reclaimed_when_it_goes_out_of_scope() {
     );
 }
 
+#[test]
+fn a_task_fixture_keeps_its_scratch_root_alive_and_reclaims_it() {
+    let fx = common::ws::Fx::new("cost-owner");
+    assert!(
+        fx.base.is_dir(),
+        "the fixture handed out a path it had already deleted: the scratch owner was \
+         dropped at the end of `new` instead of being held by the fixture (#175's trap)"
+    );
+    let base = fx.base.clone();
+    drop(fx);
+    assert!(!base.exists(), "the fixture root must not outlive the test");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_copied_binary_shares_the_source_inode() {
