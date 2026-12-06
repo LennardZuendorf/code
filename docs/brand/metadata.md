@@ -1,12 +1,12 @@
 # Repo metadata (apply manually)
 
-**Description**
+**Description** (GitHub About, 141 chars; "The vibe coding toolkit." is the category label, the headline is "Vibe coding with structure.")
 
-> The vibe coding toolkit that runs everywhere. Specs, flows, steering, global config and worktree tasks in one harness-neutral CLI, MCP server and plugin for Claude Code, Codex, Droid, Hermes and OpenCode.
+> The vibe coding toolkit. Specs, a gated flow, headless review, task workspaces and one config store for every agent you use. One Rust binary.
 
 **Topics**
 
-`vibe-coding spec-driven-development agentic-coding claude-code codex opencode mcp developer-tools`
+`vibe-coding spec-driven-development agentic-coding code-review claude-code codex opencode mcp developer-tools`
 
 **Social preview**
 
@@ -15,5 +15,5 @@ Upload `docs/img/social-preview.png` in GitHub, Settings, Social preview. GitHub
 ```bash
 gh repo edit LennardZuendorf/vibe --description "<description above>" \
   --add-topic vibe-coding --add-topic spec-driven-development --add-topic agentic-coding \
-  --add-topic claude-code --add-topic codex --add-topic opencode --add-topic mcp --add-topic developer-tools
+  --add-topic code-review --add-topic claude-code --add-topic codex --add-topic opencode --add-topic mcp --add-topic developer-tools
 ```
