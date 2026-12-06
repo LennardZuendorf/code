@@ -20,7 +20,7 @@ fn run(args: &[&str]) -> (i32, String, String) {
 fn version_exits_zero() {
     let (code, out, _) = run(&["--version"]);
     assert_eq!(code, 0);
-    assert_eq!(out, "vibe-spec 0.4.0\n");
+    assert_eq!(out, format!("vibe-spec {}\n", env!("CARGO_PKG_VERSION")));
 }
 
 #[test]

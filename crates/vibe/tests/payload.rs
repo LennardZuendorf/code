@@ -12,7 +12,7 @@ use vibe::payload::{embedded_paths, hook_events, materialize};
 use vibe_core::dirs::Env;
 
 const BIN: &str = "/opt/vi be/bin/vibe";
-const VERSION: &str = "0.4.0";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn paths(home: &Home) -> Paths {
     let vars = [("HOME".to_string(), home.dir.to_string_lossy().into_owned())];

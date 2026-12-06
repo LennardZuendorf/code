@@ -5,7 +5,7 @@
   <img src="docs/img/banner.gif" alt="Vibe Kit: vibe coding with structure." width="100%">
 </picture>
 
-[![status](https://img.shields.io/badge/status-v0.4.0-D4FF00?style=flat&labelColor=0A0A0C&color=D4FF00)](CHANGELOG.md)
+[![status](https://img.shields.io/badge/status-v0.5.0-D4FF00?style=flat&labelColor=0A0A0C&color=D4FF00)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-D4FF00?style=flat&labelColor=0A0A0C&color=D4FF00)](LICENSE)
 [![built with](https://img.shields.io/badge/built%20with-rust-D4FF00?style=flat&labelColor=0A0A0C&color=D4FF00)](#install)
 
@@ -28,7 +28,7 @@
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/LennardZuendorf/vibe/v0.4.0/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/LennardZuendorf/vibe/v0.5.0/install.sh | sh
 vibe install
 ```
 
@@ -109,61 +109,43 @@ Any other agent that reads `AGENTS.md` still gets the rules as prose, without th
 
 ### Claude Code on the web
 
-A web session starts in a fresh container, so vibe has to be installed by the
-environment's setup script. Commit the repository's `AGENTS.md` vibe block first,
-from a local checkout: `vibe install --claude --local`. The script installs only
-the Claude plugin at user scope (`vibe install --claude-cloud`) and writes nothing to the repo.
-This is for Claude Code on the web only; other cloud agents (e.g. Codex cloud, Factory/Droid
-cloud) are not supported yet.
+A web session starts in a fresh container, so vibe is installed by the
+environment's setup script rather than committed as a hook. Commit the
+repository's `AGENTS.md` vibe block first, from a local checkout:
+`vibe install --claude --local`.
 
-Paste the script into the environment's settings (Claude Code on the web, environment,
-setup script), not a committed hook:
+Then paste this into the environment's setup script (Claude Code on the web →
+environment → setup script):
 
 ```bash
 #!/bin/bash
-# vibe for Claude Code on the web. Never stops the session from starting.
-VIBE_VERSION=0.4.0
-export PATH="$HOME/.local/bin:$PATH"
-if ! command -v claude >/dev/null 2>&1; then
-  for d in /opt/*/bin; do [ -x "$d/claude" ] && PATH="$d:$PATH"; done
-fi
-from_release() {
-  tmp=$(mktemp) || return 1
-  curl -fsSL "https://raw.githubusercontent.com/LennardZuendorf/vibe/v${VIBE_VERSION}/install.sh" -o "$tmp" \
-    && sh "$tmp" --version "$VIBE_VERSION"
-  rc=$?; rm -f "$tmp"; return "$rc"
-}
-from_git() {
-  command -v cargo >/dev/null 2>&1 || return 1
-  cargo install --locked --git https://github.com/LennardZuendorf/vibe --tag "v${VIBE_VERSION}" --root "$HOME/.local" vibe
-}
-if ! from_release; then
-  echo "vibe: release download failed; trying a git build" >&2
-  from_git || echo "vibe: git build failed or no cargo; session continues without vibe" >&2
-fi
-if command -v claude >/dev/null 2>&1; then
-  if ! command -v vibe >/dev/null 2>&1; then
-    echo "vibe: binary not on PATH after install; skipped" >&2
-  elif vibe install --help 2>&1 | grep -q -- '--claude-cloud'; then
-    vibe install --claude-cloud || echo "vibe: install --claude-cloud failed; session continues without vibe" >&2
+# vibe for Claude Code on the web. Never blocks the session.
+if curl -fsSL https://raw.githubusercontent.com/LennardZuendorf/vibe/main/install.sh -o "$HOME/.vibe-install.sh" \
+  && sh "$HOME/.vibe-install.sh"; then
+  if "$HOME/.local/bin/vibe" install --help 2>&1 | grep -q -- '--claude-cloud'; then
+    "$HOME/.local/bin/vibe" install --claude-cloud || echo "vibe: plugin step failed" >&2
   else
-    echo "vibe ${VIBE_VERSION} predates --claude-cloud; skipped" >&2
+    echo "vibe: installed version predates --claude-cloud; plugin skipped" >&2
   fi
 else
-  echo "vibe: claude CLI not on PATH; plugin skipped" >&2
+  echo "vibe: install failed; session continues without vibe" >&2
 fi
 exit 0
 ```
 
-- Every step soft-fails and the script always exits 0, so a failed install never blocks the session.
-- The version is pinned; bump `VIBE_VERSION` when you move to a newer release.
-- `--claude-cloud` ships in the first release after 0.4.0: `VIBE_VERSION` must be bumped to that release, until then the script skips the plugin step.
-- If the release download fails (a proxy can answer 403 for the release asset), the script builds the pinned tag from git with `cargo install`, when `cargo` exists; otherwise the session continues without vibe.
-- Allow these hosts in the environment's network settings: `github.com` (git and releases), `objects.githubusercontent.com` and `release-assets.githubusercontent.com` (release asset redirects), and `raw.githubusercontent.com` (`install.sh`). The git build also needs the package registries, which the default network allows.
-- A cold git build adds minutes to every container start. If it exceeds the setup time limit, build `vibe` into the environment's image instead and let the script find it on `PATH`.
+It installs the latest release and registers only the Claude plugin at user
+scope — nothing is written into the repo. No version is pinned: a container
+start always gets the current release, so a fix ships to cloud sessions without
+anyone editing the script, and the trade-off is that a bad release reaches them
+too. Pin with `sh "$HOME/.vibe-install.sh" --version X.Y.Z` if you need the old
+behaviour.
+
+- Every step soft-fails and the script exits 0, so a failed install never blocks a session.
+- Allow these hosts in the environment's network settings: `github.com` (git and releases), `objects.githubusercontent.com` and `release-assets.githubusercontent.com` (release asset redirects), and `raw.githubusercontent.com` (`install.sh`). Without them the release asset can answer 403 behind a proxy.
+- For a faster cold start, bake `vibe` into the environment image instead; the script's `vibe` lookup finds it on `PATH`.
 - Check the result in a session with `vibe doctor`.
-- Limits: `vibe uninstall --claude` reverses a cloud install only from its recorded state; a container
-  rebuilt without that state has nothing to reverse.
+- Limits: `vibe uninstall --claude` reverses a cloud install only from its recorded state; a container rebuilt without that state has nothing to reverse.
+- This is for Claude Code on the web. Other cloud agents (Codex cloud, Factory/Droid cloud) are not supported yet.
 
 **Hosts and scope.** `vibe install` takes host flags and a scope:
 

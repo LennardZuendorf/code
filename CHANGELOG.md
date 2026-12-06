@@ -8,6 +8,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-06 — six capabilities, one config store (vibe#163–#191)
+
+The release where the toolkit stops being four skills and a binary and becomes a
+shape: a root skill that routes, five capability skills that do the work, and one
+store the whole fleet projects from.
+
+### Added
+
+- **`vibe:config`, the sixth skill** — one store at `~/.config/vibe`, projected
+  into every agent host by `vibe install` and `vibe config sync`. The rule it
+  teaches: edit the store, then sync; never hand-edit a host file. (#188)
+- **Activation eval** (`eval/activation/`) — measures which skills an agent
+  actually loads, over 11 cases including two negative controls, by watching the
+  agent read a `SKILL.md`. Prints per-case `PASS/FAIL`, and exits **2** when it
+  cannot run and **1** when it cannot measure, so an unmeasured case can never
+  read as a pass. (#189)
+- **Claude Code on the web** — `vibe install --claude-cloud`, with a user-scope
+  marketplace, checkout-parent block and per-event hook roots. (#176)
+- **Repos without a spec root** are a recorded mode rather than a setup failure. (#173)
+- **`superpowers` and `feature-dev`** install from the official marketplace,
+  with CLI and `store.json` overrides. (#172)
+- **Headless `vibe review`** with gate-bound evidence. (#178)
+- **Plan gate** bound in the shipped flow instructions. (#171)
+
+### Changed
+
+- **Six skills, one router.** The root `vibe` skill routes; `spec`, `flow`,
+  `review`, `task` and `config` do the work. `using-spec` is gone — routing is
+  the root skill's job. (#185)
+- **The spec is context; features conform** (D56). (#174)
+- **The root skill reads cold** — no prior conversation needed. (#183)
+- **Brand v8: "Vibe coding with structure."** Two renderings of the mark (solid
+  tile, matrix); the lime volt tile is retired. "The vibe coding toolkit" is the
+  category label, never the headline. (#177, #187)
+- **README as a product page.** (#165)
+- **Homebrew tap templates** carry the `vibe install` step. (#179)
+- **CI: the rust legs are cached and `macos × 1.88` is retired.** It cost 23.7
+  minutes — the slowest job in the workflow, 4× its ubuntu twin — to prove "1.88
+  compiles on macOS", which no macOS user can hit. MSRV stays proven on ubuntu. (#191)
+
+### Fixed
+
+- **Three of five skill descriptions were invalid YAML.** `flow`, `review` and
+  `tasks` carried raw quotes inside a quoted scalar: strict parsers dropped the
+  skill, lenient ones truncated the description at the first inner quote, so the
+  trigger lists were invisible on a real host. All six are block scalars now, and
+  a guard fails the suite if any description is quoted. (#190)
+- **The tap check could not fail** (#169), and the release now audits `vibe-kit`
+  rather than `vibe`. (#163)
+- **Each feature owns one path.** (#180)
+- **Every fixture is reclaimed by its owner** — the scratch leaks that had been
+  accumulating `vibe-*` directories across runs are closed in `vibe-flow`,
+  `vibe-core`, `vibe-parity` and the CLI tests. (#160, #175, #181, #186)
+- **Off the yanked `pin-project-lite` pin.** (#170)
+- **Docs corrections:** the audit found claims that were false — a `cargo install`
+  recipe that no longer recreates links, stale tracker rows, a Homebrew command
+  that named the wrong formula. Corrected, with the crate READMEs written. (#182)
+
 ### Rebrand v8 — vibe coding with structure
 
 #### Changed
