@@ -141,6 +141,7 @@ fn install_fresh_home_wires_all_five() {
         ".agents/skills/spec",
         ".agents/skills/review",
         ".agents/skills/task",
+        ".agents/skills/config",
         ".agents/skills/a",
     ] {
         assert!(is_link(&home, rel), "{rel}");

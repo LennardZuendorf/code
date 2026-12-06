@@ -1,8 +1,8 @@
 //! Generates the table of files the `vibe` binary embeds (`$OUT_DIR/embedded.rs`).
 //!
 //! Two sources feed it. The plugin payload templates live in `crates/vibe/payload/`. The skills
-//! (`vibe`, `spec`, `flow`, `review`, `task`) are embedded from their repository sources,
-//! `vibe/`, `spec/`, `flow/`, `review/` and `tasks/`, because no checkout exists where the
+//! (`vibe`, `spec`, `flow`, `review`, `task`, `config`) are embedded from their repository sources,
+//! `vibe/`, `spec/`, `flow/`, `review/`, `tasks/` and `config/`, because no checkout exists where the
 //! binary runs. Each skill has an explicit allowlist of what it needs at runtime, so a new
 //! source-only file never ships by accident.
 //! Whatever the allowlist names, a `tests` directory at any depth and every dotfile are skipped
@@ -40,6 +40,8 @@ struct Skill {
 /// `review`: the skill is also the engine's single source: `brief.rs` embeds it and reads
 /// its fenced sections when building a brief, and the README explains the capability to a human.
 /// `task`: the agent-facing half of `vibe task`; the README is the human half.
+/// `config`: the store model — what `~/.config/vibe` holds, how install and sync project it, and
+/// why a host's own file is never the place to edit. The CLI reference stays in `docs/cli.md`.
 const SKILLS: &[Skill] = &[
     Skill {
         name: "vibe",
@@ -89,6 +91,12 @@ const SKILLS: &[Skill] = &[
         dir: "task",
         source: "tasks",
         allow: &["SKILL.md", "README.md"],
+    },
+    Skill {
+        name: "config",
+        dir: "config",
+        source: "config",
+        allow: &["SKILL.md"],
     },
 ];
 
