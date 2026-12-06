@@ -5,7 +5,7 @@ code:
   - "crates/vibe/src/cmd/doctor.rs"
   - "crates/vibe/src/localstate.rs"
   - "crates/vibe/src/legacy.rs"
-updated: 2026-11-29
+updated: 2026-12-04
 ---
 
 # Installer lifecycle
@@ -39,3 +39,14 @@ Stop gate in-process.
 
 `vibe doctor [hosts] [--local [DIR]] [--json]` checks plugin, hooks, hook binary
 version and store projection per host. Capability gaps are named findings; see [known guard gaps](../tech/cli/cli-binary.md).
+
+## Claude Code on the web
+
+`vibe install --claude-cloud` is the cloud setup-script path ([D57](../decisions/d57-claude-code-cloud-install.md)).
+It registers the marketplace at user scope, installs the plugin at project scope and
+sets Claude's `instructionFiles` option to `claude-md-and-agents-md` unless every scanned
+repo already reaches `AGENTS.md`. At a checkout parent it writes one marked block of
+`@<repo>/AGENTS.md` imports into `<cwd>/CLAUDE.md`. `vibe uninstall --claude` reverses it
+from the records. `vibe doctor` reports the cloud and instruction-reach checks. The README
+recipe tries the release, then a git build, and exits 0 either way. Hook roots at a
+checkout parent follow the event target; see D57.

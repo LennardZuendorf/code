@@ -61,6 +61,8 @@ Thirteen states with compound `<flow>.<phase>` names. `idle` is always legal and
 
 Audit repo files, harness data, the managed instructions block, and adapters; report missing and present items and preflight plugins. Apply only requested setup, merge without clobbering, and regenerate active rules. Create a spec root only when the user asked. Otherwise record spec-less mode in `.vibe/spec.json` (`"specMode": "spec-less"`) and continue; never create a spec root unasked.
 
+A Claude Code on the web session starts in a fresh container, so the environment's setup script installs vibe at user scope (`vibe install --claude-cloud`) and writes nothing into the repo. Commit the `AGENTS.md` vibe block from a local checkout first (`vibe install --claude --local`); write no hooks or settings into the repo. Point at the README's "Claude Code on the web" recipe for the script. Other cloud agents are not supported yet.
+
 ## strategy
 
 Strategy owns the spec's rules: principles, requirements, decisions and milestones (D56). This track needs a spec root (`vibe-spec root`); in a spec-less repo it is unavailable until `vibe spec init`. Read the hubs, the decisions index, open `questions/tension-*` notes and lessons, then shape direction through brainstorming. The human approves the direction at the gate. In `strategy.spec`, update the root hubs and rule notes, resolve or carry each tension note, validate, and record a durable lesson when one surfaced.

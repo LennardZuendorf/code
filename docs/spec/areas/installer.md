@@ -6,7 +6,7 @@ code:
   - "crates/vibe/src/cmd/install.rs"
   - "crates/vibe/src/payload.rs"
   - "crates/vibe/build.rs"
-updated: 2026-11-29
+updated: 2026-12-04
 ---
 
 # Installer
@@ -49,4 +49,4 @@ commands are the absolute `vibe` path plus `hook <event> --host <id>`.
 cursor, `.gitignore` lines; `vibe spec init` is only a printed Note. `vibe-spec` and
 `vibe-flow` multicall links are created beside the binary.
 
-Lifecycle (records, uninstall, migration, embedded data, doctor): [installer-lifecycle.md](installer-lifecycle.md).
+Lifecycle (records, uninstall, migration, embedded data, doctor, Claude Code on the web): [installer-lifecycle.md](installer-lifecycle.md).

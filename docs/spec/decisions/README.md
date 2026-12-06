@@ -53,3 +53,4 @@ Index of the architecture decisions; each decision is its own note in this folde
 - [D54 — Task workspaces: the shipped `vibe task` (v0.5)](d54-task-workspaces-and-the-full-vibe-cli.md)
 - [D55 — Two spec tools with an `op` discriminator, closed by `close`](d55-two-spec-tools-with-ops.md)
 - [D56 — The spec is context; features conform to it](d56-the-spec-is-context.md)
+- [D57 — Claude Code on the web installs through `--claude-cloud`](d57-claude-code-cloud-install.md)
