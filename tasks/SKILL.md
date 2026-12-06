@@ -1,6 +1,12 @@
 ---
 name: task
-description: "Use this ALWAYS when work spans two or more repositories, or needs its own folder and cursor: `vibe task start` gives it one git worktree per repository, a task-level spec folder outside every repository, and one flow cursor, so an interrupted task resumes. Trigger on "start a task", "work across repos", "open a workspace", "where a task stands", "archive/remove my task", or when the `vibe` root skill routes here. NOT a flow state and NOT a review: the five verbs are deterministic commands."
+description: >-
+  Use this ALWAYS when work spans two or more repositories, or needs its own folder and cursor:
+  `vibe task start` gives it one git worktree per repository, a task-level spec folder outside
+  every repository, and one flow cursor, so an interrupted task resumes. Trigger on "start a
+  task", "work across repos", "open a workspace", "where a task stands", "archive/remove my task",
+  or when the `vibe` root skill routes here. NOT a flow state and NOT a review: the five verbs are
+  deterministic commands.
 user-invocable: true
 argument-hint: "[start <id>|list|status [<id>]|archive <id>|remove <id>]"
 allowed-tools: Read, Bash

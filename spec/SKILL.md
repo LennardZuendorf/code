@@ -1,6 +1,11 @@
 ---
 name: spec
-description: "Use this ALWAYS for the spec layer: requirements, rules, decisions, milestones, the root hubs, a feature design or plan, and any edit under the spec root or docs/superpowers. It routes the work to `strategy.md` or `feature.md` and says where it is recorded. Trigger on spec, PRD, design doc, plan, roadmap, requirements, architecture decision, or \"how should X be built\". NOT the entry point — load `vibe` first — and NOT for explaining code with no change planned."
+description: >-
+  Use this ALWAYS for the spec layer: requirements, rules, decisions, milestones, the root hubs, a
+  feature design or plan, and any edit under the spec root or docs/superpowers. It routes the work
+  to `strategy.md` or `feature.md` and says where it is recorded. Trigger on spec, PRD, design
+  doc, plan, roadmap, requirements, architecture decision, or "how should X be built". NOT the
+  entry point — load `vibe` first — and NOT for explaining code with no change planned.
 user-invocable: true
 argument-hint: "[strategy|feature [<feature>]|interview [<feature>]|promote <feature>|diff <feature>|health|research <feature>|lessons-for <tag>|product|tech|design|plan|lessons|setup|validate]"
 allowed-tools:
