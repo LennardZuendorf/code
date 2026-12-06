@@ -1,13 +1,13 @@
 ---
 type: concept
-updated: 2026-11-29
+updated: 2026-12-05
 ---
 
 # Architecture Overview
 
 ```mermaid
 flowchart TD
-  HOST["Agent hosts: Claude Code, Codex, OpenCode, Droid"] -->|files, verbs, hooks| AD["Host adapters"]
+  HOST["Agent hosts: Claude Code, Codex, Droid, OpenCode, Hermes, OMP"] -->|files, verbs, hooks| AD["Host adapters"]
   AD --> CLI["vibe CLI"]
   CLI --> MEM["Memory"]
   CLI --> FLOW["Flow"]
