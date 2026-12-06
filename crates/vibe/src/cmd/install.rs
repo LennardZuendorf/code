@@ -141,7 +141,7 @@ pub fn resolve_scope(local: Option<Option<&Path>>, cwd: &Path) -> Result<Scope, 
 /// flow skill keeps the legacy `vibe` path (the parity corpus and the engine read it there),
 /// so the root `vibe` skill installs beside it as `vibe-root`. The name each `SKILL.md`
 /// declares is what the host shows; this list only proves a directory is a complete toolkit.
-const TOOLKIT_DIRS: [&str; 5] = ["vibe", "vibe-root", "spec", "review", "task"];
+const TOOLKIT_DIRS: [&str; 6] = ["vibe", "vibe-root", "spec", "review", "task", "config"];
 
 fn is_toolkit(dir: &Path) -> bool {
     TOOLKIT_DIRS

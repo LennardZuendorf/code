@@ -89,6 +89,8 @@ Workspaces live under `~/vibe-tasks`. `vibe task remove` refuses a workspace tha
 | task | One worktree per feature, one branch, one flow cursor | shipped |
 | steering | Budgeted instruction tiers: the right rule, at the right turn | [ PLANNED ] |
 
+Six skills ship with the binary — `vibe` at the root, then `vibe:spec`, `vibe:flow`, `vibe:review`, `vibe:task` and `vibe:config`.
+
 The full command guide is in [docs/cli.md](docs/cli.md).
 
 ## Hosts
