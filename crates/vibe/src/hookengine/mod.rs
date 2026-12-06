@@ -14,14 +14,19 @@
 //! - post-tool: spec validation, then acceptance context for a completed Claude delegate.
 //! - prompt: the flow content.
 //!
+//! At a checkout parent (a root with neither `.git` nor `.vibe`) the engine picks roots itself:
+//! a tool hook uses the repo holding its target; prompt, session-start and stop run once per
+//! child repo whose cursor is not idle, each answer under a `[<dir>]` heading.
+//!
 //! Hooks fail open: input the engine cannot read, an owner that panics, or an owner answer it
 //! cannot prove is a block all end as exit 0 with no output (D26).
 mod event;
 mod render;
 
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
 
@@ -99,11 +104,192 @@ fn absolute(cwd: &Path) -> PathBuf {
 
 // --- the owners ------------------------------------------------------------------------------
 
-/// Runs one `vibe-spec hook <sub>` over the owner payload.
-fn spec(event: &Event, sub: &str, payload: &[u8]) -> Owned {
+/// The most child repos a checkout parent fans out to.
+const MAX_CHILDREN: usize = 16;
+
+/// True when `dir` is itself a repo root: it holds `.git`, `.vibe`, the legacy `.agents/flow`
+/// or the legacy cursor `.agents/skills/vibe/state.json`.
+pub fn has_repo_marker(dir: &Path) -> bool {
+    dir.join(".git").exists()
+        || dir.join(".vibe").exists()
+        || dir.join(".agents/flow").exists()
+        || dir.join(".agents/skills/vibe/state.json").exists()
+}
+
+/// Every immediate, non-symlink child repo of `root`, sorted bytewise, uncapped. `None` when
+/// `root` is a repo itself or has no child repo.
+fn all_child_repos(root: &Path) -> Option<Vec<PathBuf>> {
+    if has_repo_marker(root) {
+        return None;
+    }
+    let mut repos: Vec<(OsString, PathBuf)> = std::fs::read_dir(root)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|entry| (entry.file_name(), entry.path()))
+        .filter(|(_, dir)| has_repo_marker(dir))
+        .collect();
+    if repos.is_empty() {
+        return None;
+    }
+    repos.sort_by(|a, b| a.0.as_encoded_bytes().cmp(b.0.as_encoded_bytes()));
+    Some(repos.into_iter().map(|(_, dir)| dir).collect())
+}
+
+/// The one stderr line a cap adds.
+fn cap_note(root: &Path, found: usize) -> Option<String> {
+    (found > MAX_CHILDREN).then(|| {
+        format!(
+            "vibe hook: {} has {found} repos \u{2014} using the first {MAX_CHILDREN}\n",
+            root.display()
+        )
+    })
+}
+
+/// The child repos of `root` when it is a checkout parent: its immediate, non-symlink
+/// subdirectories that are repo roots (see [`has_repo_marker`]), sorted bytewise and capped at
+/// 16, with the one stderr line a cap adds. `None` when `root` is a repo itself, or has no
+/// child repo: then nothing about the hook changes.
+pub fn child_repos(root: &Path) -> Option<(Vec<PathBuf>, Option<String>)> {
+    let mut repos = all_child_repos(root)?;
+    let note = cap_note(root, repos.len());
+    repos.truncate(MAX_CHILDREN);
+    Some((repos, note))
+}
+
+/// The child repos of the root today's resolution picks for `event`: every one for routing a
+/// tool target, and the capped list for fan-out, with the cap note.
+fn event_children(event: &Event) -> Option<(Vec<PathBuf>, Vec<PathBuf>, Option<String>)> {
+    let root = flow_paths(event, None).root().to_path_buf();
+    let all = all_child_repos(&root)?;
+    let note = cap_note(&root, all.len());
+    let capped = all.iter().take(MAX_CHILDREN).cloned().collect();
+    Some((all, capped, note))
+}
+
+/// `path` with `.` and `..` folded away, text only: `a/../b` becomes `b` whatever `a` is.
+fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push("..");
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Where the OS would land for `path`: every existing symlink on the way is followed
+/// (dangling ones too) and `..` steps up from where the link led. A component that does not
+/// exist is kept as written. A link loop stops the walk with the rest as written.
+fn resolved(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    let mut todo: VecDeque<OsString> = VecDeque::new();
+    let mut hops = 0;
+    let feed = |todo: &mut VecDeque<OsString>, path: &Path| {
+        for part in path.components().rev() {
+            todo.push_front(part.as_os_str().to_owned());
+        }
+    };
+    feed(&mut todo, path);
+    while let Some(part) = todo.pop_front() {
+        let part_path = Path::new(&part);
+        match part_path.components().next() {
+            Some(Component::RootDir | Component::Prefix(_)) => out = PathBuf::from(&part),
+            Some(Component::CurDir) | None => {}
+            Some(Component::ParentDir) => {
+                out.pop();
+            }
+            Some(Component::Normal(name)) => {
+                let next = out.join(name);
+                let link = std::fs::symlink_metadata(&next)
+                    .is_ok_and(|m| m.file_type().is_symlink())
+                    .then(|| std::fs::read_link(&next).ok())
+                    .flatten();
+                match link {
+                    Some(to) if hops < 40 => {
+                        hops += 1;
+                        feed(&mut todo, &to);
+                    }
+                    _ => out = next,
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The key of a file tool's target, in the order the owners read them.
+fn target_key(event: &Event) -> Option<(&'static str, String)> {
+    ["file_path", "notebook_path"].into_iter().find_map(|key| {
+        let text = event.tool_input.get(key)?.as_str()?;
+        (!text.is_empty()).then(|| (key, text.to_string()))
+    })
+}
+
+/// Where a tool target may be judged: a child repo with the target spelled under that repo's
+/// own path, or `None` for the resolved root.
+type Route = (Option<PathBuf>, PathBuf);
+
+/// The routes a file tool's target can take. The target is read three ways: with `..` folded
+/// away as text, as the OS would resolve it, and with `..` folded first and then resolved. Each
+/// way that lands in a child repo is a route there, spelled under that repo's own path so its
+/// owners can strip the root; a way that lands outside every child is a route to the resolved
+/// root. `children` is every child repo, not the fan-out cap.
+fn target_routes(children: &[PathBuf], event: &Event) -> Vec<Route> {
+    let Some((_, target)) = target_key(event) else {
+        return vec![(None, PathBuf::new())];
+    };
+    let raw = absolute_in(&event.cwd, Path::new(&target));
+    let folded = lexical(&raw);
+    let ways = [folded.clone(), resolved(&raw), resolved(&folded)];
+    let real: Vec<PathBuf> = children.iter().map(|c| resolved(c)).collect();
+    let mut routes: Vec<Route> = Vec::new();
+    for way in ways {
+        let hit = children.iter().zip(&real).find_map(|(child, real)| {
+            [child, real].into_iter().find_map(|base| {
+                way.strip_prefix(base)
+                    .ok()
+                    .map(|rest| (child.clone(), child.join(rest)))
+            })
+        });
+        let route = match hit {
+            Some((child, spelled)) => (Some(child), spelled),
+            None => (None, PathBuf::new()),
+        };
+        if !routes.contains(&route) {
+            routes.push(route);
+        }
+    }
+    routes
+}
+
+fn absolute_in(cwd: &Path, path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        absolute(cwd).join(path)
+    }
+}
+
+/// Runs one `vibe-spec hook <sub>` over the owner payload. With `root`, the owner sees that
+/// repo as its project: `CLAUDE_PROJECT_DIR` names it.
+fn spec(event: &Event, sub: &str, payload: &[u8], root: Option<&Path>) -> Owned {
+    let mut env: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
+    if let Some(root) = root {
+        env.insert(
+            OsString::from("CLAUDE_PROJECT_DIR"),
+            root.as_os_str().to_owned(),
+        );
+    }
     let runtime = vibe_spec::Runtime {
         cwd: absolute(&event.cwd),
-        env: std::env::vars_os().collect(),
+        env,
     };
     let argv = [
         OsString::from("vibe-spec"),
@@ -119,9 +305,9 @@ fn spec(event: &Event, sub: &str, payload: &[u8]) -> Owned {
     )
 }
 
-fn flow_paths(event: &Event) -> vibe_flow::paths::FlowPaths {
+fn flow_paths(event: &Event, root: Option<&Path>) -> vibe_flow::paths::FlowPaths {
     vibe_flow::paths::FlowPaths::resolve(
-        None,
+        root,
         None,
         &absolute(&event.cwd),
         &vibe_flow::paths::Process,
@@ -149,14 +335,17 @@ fn flow_context(out: vibe_flow::cmd::Outcome) -> Owned {
 
 /// The flow's prompt content: the level line, the orders on a moved cursor, the warnings
 /// relay and the drift nudge. Empty in a repo without flow.
-fn flow_prompt(event: &Event, payload: &[u8]) -> Owned {
-    flow_context(vibe_flow::hook::prompt(&flow_paths(event), payload))
+fn flow_prompt(event: &Event, payload: &[u8], root: Option<&Path>) -> Owned {
+    flow_context(vibe_flow::hook::prompt(&flow_paths(event, root), payload))
 }
 
 /// The flow's session-start content: the doctrine and the `session-start` channel, or only a
 /// staleness line on a resumed session. Empty in a repo without flow.
-fn flow_session_start(event: &Event, payload: &[u8]) -> Owned {
-    flow_context(vibe_flow::hook::session_start(&flow_paths(event), payload))
+fn flow_session_start(event: &Event, payload: &[u8], root: Option<&Path>) -> Owned {
+    flow_context(vibe_flow::hook::session_start(
+        &flow_paths(event, root),
+        payload,
+    ))
 }
 
 /// What the store's `AGENTS.md` is introduced with in the first-turn context; `vibe doctor`
@@ -201,11 +390,16 @@ fn store_instructions() -> Owned {
 }
 
 /// The pre-tool owners for one event.
-fn pre_tool_owners(host: Harness, event: &Event, payload: &[u8]) -> (Verdict, String) {
+fn pre_tool_owners(
+    host: Harness,
+    event: &Event,
+    payload: &[u8],
+    root: Option<&Path>,
+) -> (Verdict, String) {
     chain(vec![
-        Box::new(|| spec(event, "guard", payload)),
+        Box::new(|| spec(event, "guard", payload, root)),
         Box::new(|| {
-            let paths = flow_paths(event);
+            let paths = flow_paths(event, root);
             flow_owned(if host == Harness::Claude {
                 vibe_flow::hook::guard(&paths, payload)
             } else {
@@ -218,21 +412,72 @@ fn pre_tool_owners(host: Harness, event: &Event, payload: &[u8]) -> (Verdict, St
 /// The pre-tool decision. A patch (Hermes V4A `patch`, OpenCode/OMP patches, Codex `apply_patch`,
 /// Droid `ApplyPatch`) can name several files in one call, and the event carries one target:
 /// each file is judged on its own and any block wins.
-fn pre_tool(host: Harness, event: &Event, stdin: &[u8], payload: &[u8]) -> (Verdict, String) {
-    per_file(host, event, stdin, payload, pre_tool_owners)
+fn pre_tool(
+    host: Harness,
+    event: &Event,
+    stdin: &[u8],
+    payload: &[u8],
+    children: Option<&[PathBuf]>,
+) -> (Verdict, String) {
+    per_file(host, event, stdin, payload, children, pre_tool_owners)
+}
+
+/// A tool-event owner chain; `root` overrides the flow and spec root.
+type Owners = fn(Harness, &Event, &[u8], Option<&Path>) -> (Verdict, String);
+
+/// Runs `owners` on `event`. At a checkout parent each route of the target is judged on its
+/// own and the strictest verdict stands (block, then context, then pass): a child repo's route
+/// makes the event's cwd and the owners' root that repo and spells the target under it; a
+/// route outside every child, or no target, keeps today's root.
+fn targeted(
+    host: Harness,
+    event: &Event,
+    payload: &[u8],
+    children: Option<&[PathBuf]>,
+    owners: Owners,
+) -> (Verdict, String) {
+    let Some(children) = children else {
+        return owners(host, event, payload, None);
+    };
+    let mut verdicts = Vec::new();
+    let mut diag = String::new();
+    for (child, spelled) in target_routes(children, event) {
+        let (verdict, d) = match child {
+            Some(child) => {
+                let mut one = event.clone();
+                one.cwd.clone_from(&child);
+                if let (Some((key, _)), Value::Object(map)) =
+                    (target_key(event), &mut one.tool_input)
+                {
+                    map.insert(
+                        key.into(),
+                        Value::String(spelled.to_string_lossy().into_owned()),
+                    );
+                }
+                let payload = one.owner_payload(payload);
+                owners(host, &one, &payload, Some(&child))
+            }
+            None => owners(host, event, payload, None),
+        };
+        diag.push_str(&d);
+        verdicts.push(verdict);
+    }
+    (merge(verdicts), diag)
 }
 
 /// Runs `owners` once on `event`, or once per file of a patch with that file as the target.
+/// `children` is every child repo of a checkout parent, for routing the target.
 fn per_file(
     host: Harness,
     event: &Event,
     stdin: &[u8],
     payload: &[u8],
-    owners: fn(Harness, &Event, &[u8]) -> (Verdict, String),
+    children: Option<&[PathBuf]>,
+    owners: Owners,
 ) -> (Verdict, String) {
     let files = event::event_patch_files(host, event);
     if files.is_empty() {
-        return owners(host, event, payload);
+        return targeted(host, event, payload, children, owners);
     }
     let mut verdicts = Vec::new();
     let mut diag = String::new();
@@ -242,7 +487,7 @@ fn per_file(
         if let Value::Object(map) = &mut one.tool_input {
             map.insert("file_path".into(), Value::String(file));
         }
-        let (verdict, d) = owners(host, &one, &one.owner_payload(stdin));
+        let (verdict, d) = targeted(host, &one, &one.owner_payload(stdin), children, owners);
         diag.push_str(&d);
         let blocked = matches!(verdict, Verdict::Block(_));
         verdicts.push(verdict);
@@ -253,8 +498,13 @@ fn per_file(
     (merge(verdicts), diag)
 }
 
-fn post_tool_owners(_host: Harness, event: &Event, payload: &[u8]) -> (Verdict, String) {
-    chain(vec![Box::new(|| spec(event, "validate", payload))])
+fn post_tool_owners(
+    _host: Harness,
+    event: &Event,
+    payload: &[u8],
+    root: Option<&Path>,
+) -> (Verdict, String) {
+    chain(vec![Box::new(|| spec(event, "validate", payload, root))])
 }
 
 /// The store re-projection of `vibe hook session-start`: the notice line, when there is one.
@@ -287,6 +537,76 @@ fn chain(owners: Vec<Box<dyn FnOnce() -> Owned + '_>>) -> (Verdict, String) {
     (merge(verdicts), diag)
 }
 
+/// The verdict and diagnostics of the context and stop owners for one repo (`root`), or for the
+/// resolved root when `root` is `None`.
+fn repo_owners(
+    host: Harness,
+    kind: Kind,
+    event: &Event,
+    payload: &[u8],
+    root: Option<&Path>,
+) -> (Verdict, String) {
+    match kind {
+        Kind::Stop if event.stop_active => {
+            chain(vec![Box::new(|| spec(event, "validate", payload, root))])
+        }
+        Kind::Stop => chain(vec![
+            Box::new(|| flow_owned(vibe_flow::hook::stop(&flow_paths(event, root), payload))),
+            Box::new(|| spec(event, "validate", payload, root)),
+        ]),
+        Kind::Prompt if host == Harness::Hermes && event.first_turn => chain(vec![
+            Box::new(|| spec(event, "session-start", payload, root)),
+            Box::new(|| flow_session_start(event, payload, root)),
+            Box::new(|| flow_prompt(event, payload, root)),
+        ]),
+        Kind::Prompt => chain(vec![Box::new(|| flow_prompt(event, payload, root))]),
+        Kind::SessionStart => chain(vec![
+            Box::new(|| spec(event, "session-start", payload, root)),
+            Box::new(|| flow_session_start(event, payload, root)),
+        ]),
+        Kind::PreTool | Kind::PostTool => (Verdict::Pass, String::new()),
+    }
+}
+
+/// At a checkout parent: today's owners once per child that is not idle, each answer under a
+/// `[<dir>]` heading. Only an absent cursor or one that reads `idle` is skipped; a present
+/// cursor the flow cannot read runs the owners, which report it. Every child that blocks is named: the
+/// reasons join, one `[<dir>] <reason>` section per child in name order.
+fn fan_out(
+    host: Harness,
+    kind: Kind,
+    event: &Event,
+    stdin: &[u8],
+    children: &[PathBuf],
+) -> (Verdict, String) {
+    let mut verdicts = Vec::new();
+    let mut blocks = Vec::new();
+    let mut diag = String::new();
+    for child in children {
+        let paths = flow_paths(event, Some(child));
+        if vibe_flow::cursor::read_cursor(&paths).is_ok_and(|cursor| cursor.state == "idle") {
+            continue;
+        }
+        let mut one = event.clone();
+        one.cwd.clone_from(child);
+        let (verdict, d) = repo_owners(host, kind, &one, &one.owner_payload(stdin), Some(child));
+        diag.push_str(&d);
+        let name = child
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        match verdict {
+            Verdict::Context(text) => verdicts.push(Verdict::Context(format!("[{name}]\n{text}"))),
+            Verdict::Block(reason) => blocks.push(format!("[{name}] {reason}")),
+            Verdict::Pass => {}
+        }
+    }
+    if !blocks.is_empty() {
+        return (Verdict::Block(blocks.join("\n")), diag);
+    }
+    (merge(verdicts), diag)
+}
+
 fn execute(host: Harness, kind: Kind, stdin: &[u8]) -> Rendered {
     let Some(event) = parse(host, kind, stdin) else {
         return Rendered::silent();
@@ -294,20 +614,19 @@ fn execute(host: Harness, kind: Kind, stdin: &[u8]) -> Rendered {
     let payload = event.owner_payload(stdin);
     let mut notice = None;
     let mut head = String::new();
+    let children = event_children(&event);
+    if let Some((_, _, note)) = &children {
+        head.push_str(note.as_deref().unwrap_or_default());
+    }
+    let routing = children.as_ref().map(|(all, _, _)| all.as_slice());
     let (verdict, diag) = match kind {
-        Kind::PreTool => pre_tool(host, &event, stdin, &payload),
-        Kind::Stop if event.stop_active => {
-            chain(vec![Box::new(|| spec(&event, "validate", &payload))])
-        }
-        Kind::Stop => chain(vec![
-            Box::new(|| flow_owned(vibe_flow::hook::stop(&flow_paths(&event), &payload))),
-            Box::new(|| spec(&event, "validate", &payload)),
-        ]),
+        Kind::PreTool => pre_tool(host, &event, stdin, &payload, routing),
         Kind::PostTool => {
-            let (validation, diag) = per_file(host, &event, stdin, &payload, post_tool_owners);
+            let (validation, diag) =
+                per_file(host, &event, stdin, &payload, routing, post_tool_owners);
             let returned = if host == Harness::Claude {
                 flow_context(vibe_flow::hook::delegate_returned(
-                    &flow_paths(&event),
+                    &flow_paths(&event, None),
                     &payload,
                 ))
                 .verdict
@@ -316,23 +635,18 @@ fn execute(host: Harness, kind: Kind, stdin: &[u8]) -> Rendered {
             };
             (merge([validation, returned]), diag)
         }
-        Kind::Prompt if host == Harness::Hermes && event.first_turn => chain(vec![
-            Box::new(|| spec(&event, "session-start", &payload)),
-            Box::new(|| flow_session_start(&event, &payload)),
-            Box::new(|| flow_prompt(&event, &payload)),
-        ]),
-        Kind::Prompt => chain(vec![Box::new(|| flow_prompt(&event, &payload))]),
-        Kind::SessionStart => {
-            let (line, diag) = reprojection();
-            notice = line;
-            head = diag;
-            if host == Harness::Hermes {
+        Kind::Prompt | Kind::Stop | Kind::SessionStart => {
+            if kind == Kind::SessionStart {
+                let (line, diag) = reprojection();
+                notice = line;
+                head.insert_str(0, &diag);
+            }
+            if kind == Kind::SessionStart && host == Harness::Hermes {
                 chain(vec![Box::new(store_instructions)])
+            } else if let Some((_, capped, _)) = children {
+                fan_out(host, kind, &event, stdin, &capped)
             } else {
-                chain(vec![
-                    Box::new(|| spec(&event, "session-start", &payload)),
-                    Box::new(|| flow_session_start(&event, &payload)),
-                ])
+                repo_owners(host, kind, &event, &payload, None)
             }
         }
     };

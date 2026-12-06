@@ -133,6 +133,26 @@ enum CliResult {
     NoDir(PathBuf),
 }
 
+/// Runs `cmd` to completion with `stdin` on its standard input (empty when `None`).
+fn output_with_stdin(
+    cmd: &mut Command,
+    stdin: Option<&str>,
+) -> std::io::Result<std::process::Output> {
+    let Some(text) = stdin else {
+        return cmd.stdin(Stdio::null()).output();
+    };
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    if let Some(mut pipe) = child.stdin.take() {
+        // A child that exits before reading closes the pipe; its status says what happened.
+        let _ = std::io::Write::write_all(&mut pipe, text.as_bytes());
+    }
+    child.wait_with_output()
+}
+
 /// A failed call: the full line for the output, and the CLI's own words.
 struct CliFail {
     line: String,
@@ -193,8 +213,16 @@ fn run_cli(paths: &Paths, claude_bin: &str, op: &CliOp) -> Result<CliResult, Cli
             cmd.arg("plugin").args(args);
             format!("{} plugin {}", host.id(), args.join(" "))
         }
+        CliOp::Configure { plugin, .. } => {
+            cmd.args(["plugin", "configure", plugin, "--values-stdin"]);
+            format!("claude plugin configure {plugin}")
+        }
     };
-    let out = match cmd.stdin(Stdio::null()).output() {
+    let stdin = match op {
+        CliOp::Configure { values, .. } => Some(values.as_str()),
+        _ => None,
+    };
+    let out = match output_with_stdin(&mut cmd, stdin) {
         Ok(o) => o,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(CliResult::Missing),
         Err(e) => {
@@ -312,6 +340,26 @@ pub fn apply(
             } => Some((*host, *on_failure)),
             _ => None,
         };
+        if matches!(op, CliOp::Configure { .. }) {
+            if let Err(e) = verify_path(&lock) {
+                out.failed.push(e);
+                return (out, state);
+            }
+            refresh_path(&lock);
+            match run_cli(paths, claude_bin, op) {
+                Ok(CliResult::Done) => {
+                    ok.insert(i);
+                    out.applied.push(item.describe());
+                }
+                Ok(CliResult::Missing | CliResult::NoDir(_)) => out.notes.push(Note::Info(
+                    "claude: CLI not found \u{2014} plugin option not set".to_string(),
+                )),
+                Err(CliFail { line, .. }) => out.notes.push(Note::Info(format!(
+                    "{line} \u{2014} option not set, no record written"
+                ))),
+            }
+            continue;
+        }
         // A plugin call is a chain: once one fails, the rest for that host would fail for the
         // same reason. A host whose CLI is missing at an uninstall has nothing left to run.
         if let Some((host, _)) = plugin {

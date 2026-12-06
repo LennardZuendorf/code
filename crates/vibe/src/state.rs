@@ -27,6 +27,34 @@ pub struct Owned {
     /// Plugins vibe installed from the official marketplace, by harness id, as
     /// `<id>@<marketplace>` sorted.
     pub extra_plugins: BTreeMap<String, Vec<String>>,
+    /// The settings keys vibe wrote into a host's own settings file, by `<host>:<name>`
+    /// (`claude:instructionFiles`). Uninstall removes one only while its value is unchanged.
+    pub settings: BTreeMap<String, SettingRecord>,
+    /// The managed blocks vibe wrote into files outside any repository, by `<host>:<name>`
+    /// (`claude:checkout-parent`).
+    pub blocks: BTreeMap<String, BlockRecord>,
+}
+
+/// One managed block vibe wrote into a file outside any repository.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BlockRecord {
+    /// The file holding the block (absolute).
+    pub file: String,
+    /// The hash of the block body vibe wrote.
+    pub hash: String,
+    /// True when vibe created the file.
+    pub created: bool,
+}
+
+/// One key vibe set in a host's settings file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingRecord {
+    /// The settings file (absolute).
+    pub file: String,
+    /// The JSON pointer of the key inside the file.
+    pub pointer: String,
+    /// The value vibe set.
+    pub value: String,
 }
 
 /// One plugin install vibe ran through a host's plugin CLI; uninstall and upgrade reverse it.
@@ -46,6 +74,9 @@ pub struct PluginAction {
     pub scope: String,
     /// False while only the marketplace is registered: the install call has not succeeded (yet).
     pub installed: bool,
+    /// Where the host registered the marketplace (`user`). Absent in a record an earlier vibe
+    /// wrote, where Claude's project install declared the marketplace in the repository.
+    pub marketplace_scope: Option<String>,
 }
 
 /// The key of a plugin action: the host id, plus `@<repository>` for a project scope.
@@ -68,6 +99,8 @@ impl std::fmt::Debug for Owned {
             .field("created", &self.created)
             .field("plugin_actions", &self.plugin_actions)
             .field("extra_plugins", &self.extra_plugins)
+            .field("settings", &self.settings)
+            .field("blocks", &self.blocks)
             .finish()
     }
 }
@@ -148,6 +181,62 @@ fn plugin_actions(v: &Value) -> Result<BTreeMap<String, PluginAction>, String> {
                 vibe_bin: get("vibe_bin")?,
                 scope: get("scope")?,
                 installed: !matches!(entry.path(&["installed"]), Some(Value::Bool(false))),
+                marketplace_scope: entry
+                    .path(&["marketplace_scope"])
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            },
+        );
+    }
+    Ok(out)
+}
+
+fn settings(v: &Value) -> Result<BTreeMap<String, SettingRecord>, String> {
+    let obj = v
+        .as_object()
+        .ok_or("\"owned.settings\" must be an object")?;
+    let mut out = BTreeMap::new();
+    for (key, entry) in obj.iter() {
+        let get = |k: &str| {
+            entry
+                .path(&[k])
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .ok_or_else(|| format!("\"owned.settings\" entries need a \"{k}\" string"))
+        };
+        out.insert(
+            key.to_string(),
+            SettingRecord {
+                file: get("file")?,
+                pointer: get("pointer")?,
+                value: get("value")?,
+            },
+        );
+    }
+    Ok(out)
+}
+
+fn blocks(v: &Value) -> Result<BTreeMap<String, BlockRecord>, String> {
+    let obj = v.as_object().ok_or("\"owned.blocks\" must be an object")?;
+    let mut out = BTreeMap::new();
+    for (key, entry) in obj.iter() {
+        let text = |k: &str| {
+            entry
+                .path(&[k])
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .ok_or_else(|| format!("\"owned.blocks\" entries need a \"{k}\" string"))
+        };
+        let created = match entry.path(&["created"]) {
+            Some(Value::Bool(b)) => *b,
+            _ => return Err("\"owned.blocks\" entries need a \"created\" boolean".to_string()),
+        };
+        out.insert(
+            key.to_string(),
+            BlockRecord {
+                file: text("file")?,
+                hash: text("hash")?,
+                created,
             },
         );
     }
@@ -234,6 +323,12 @@ fn parse(root: &Value) -> Result<State, String> {
                 .insert(host.to_string(), strings(list, "owned.extra_plugins")?);
         }
     }
+    if let Some(v) = owned.get("settings") {
+        state.owned.settings = settings(v)?;
+    }
+    if let Some(v) = owned.get("blocks") {
+        state.owned.blocks = blocks(v)?;
+    }
     Ok(state)
 }
 
@@ -302,18 +397,19 @@ pub fn to_value(state: &State) -> Value {
             .plugin_actions
             .iter()
             .map(|(k, a)| {
-                (
-                    k.as_str(),
-                    obj(vec![
-                        ("marketplace_dir", Value::str(&a.marketplace_dir)),
-                        ("marketplace", Value::str(&a.marketplace)),
-                        ("plugin", Value::str(&a.plugin)),
-                        ("version", Value::str(&a.version)),
-                        ("vibe_bin", Value::str(&a.vibe_bin)),
-                        ("scope", Value::str(&a.scope)),
-                        ("installed", Value::Bool(a.installed)),
-                    ]),
-                )
+                let mut fields = vec![
+                    ("marketplace_dir", Value::str(&a.marketplace_dir)),
+                    ("marketplace", Value::str(&a.marketplace)),
+                    ("plugin", Value::str(&a.plugin)),
+                    ("version", Value::str(&a.version)),
+                    ("vibe_bin", Value::str(&a.vibe_bin)),
+                    ("scope", Value::str(&a.scope)),
+                ];
+                if let Some(ms) = &a.marketplace_scope {
+                    fields.push(("marketplace_scope", Value::str(ms)));
+                }
+                fields.push(("installed", Value::Bool(a.installed)));
+                (k.as_str(), obj(fields))
             })
             .collect());
         owned_fields.push(("plugin_actions", actions));
@@ -326,6 +422,42 @@ pub fn to_value(state: &State) -> Value {
             .map(|(h, ids)| (h.as_str(), string_array(ids)))
             .collect());
         owned_fields.push(("extra_plugins", extras));
+    }
+    if !state.owned.settings.is_empty() {
+        let entries = obj(state
+            .owned
+            .settings
+            .iter()
+            .map(|(k, r)| {
+                (
+                    k.as_str(),
+                    obj(vec![
+                        ("file", Value::str(&r.file)),
+                        ("pointer", Value::str(&r.pointer)),
+                        ("value", Value::str(&r.value)),
+                    ]),
+                )
+            })
+            .collect());
+        owned_fields.push(("settings", entries));
+    }
+    if !state.owned.blocks.is_empty() {
+        let entries = obj(state
+            .owned
+            .blocks
+            .iter()
+            .map(|(k, r)| {
+                (
+                    k.as_str(),
+                    obj(vec![
+                        ("file", Value::str(&r.file)),
+                        ("hash", Value::str(&r.hash)),
+                        ("created", Value::Bool(r.created)),
+                    ]),
+                )
+            })
+            .collect());
+        owned_fields.push(("blocks", entries));
     }
     let owned = obj(owned_fields);
     obj(vec![
@@ -411,6 +543,22 @@ impl State {
                         .insert(host.id().to_string(), plugins);
                 }
             }
+            OwnedEdit::Setting { key, record } => match record {
+                Some(r) => {
+                    self.owned.settings.insert(key, r);
+                }
+                None => {
+                    self.owned.settings.remove(&key);
+                }
+            },
+            OwnedEdit::Block { key, record } => match record {
+                Some(r) => {
+                    self.owned.blocks.insert(key, r);
+                }
+                None => {
+                    self.owned.blocks.remove(&key);
+                }
+            },
             OwnedEdit::Target { key, hash } => match hash {
                 Some(h) => {
                     self.targets.insert(key, h);
@@ -439,6 +587,12 @@ impl State {
         let id = h.id();
         let o = &self.owned;
         o.plugin_actions.keys().any(|k| is_host_key(k, h))
+            || o.settings
+                .keys()
+                .any(|k| k.strip_prefix(id).is_some_and(|r| r.starts_with(':')))
+            || o.blocks
+                .keys()
+                .any(|k| k.strip_prefix(id).is_some_and(|r| r.starts_with(':')))
             || o.plugins.keys().any(|k| is_host_key(k, h))
             || o.hooks.contains_key(id)
             || (h == Harness::Claude && !o.mcp_claude.is_empty())
@@ -461,6 +615,8 @@ impl State {
             + o.created.len()
             + o.plugin_actions.len()
             + o.extra_plugins.values().map(Vec::len).sum::<usize>()
+            + o.settings.len()
+            + o.blocks.len()
             + self.targets.len()
     }
 }
