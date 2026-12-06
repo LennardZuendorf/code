@@ -460,8 +460,8 @@ fn allow_validate(cx: &crate::api::Execution<'_>, cause: &str) -> (u8, Vec<u8>) 
     (0, Vec::new())
 }
 
-/// The router skill: frontmatter plus body (P4-R6).
-const USING_SPEC: &str = include_str!("../../../spec/using-spec/SKILL.md");
+/// The root skill: its `vibe:route` block is what a fresh session is told (P4-R6).
+const ROOT_SKILL: &str = include_str!("../../../vibe/SKILL.md");
 
 /// Which JSON shape the host harness reads from a `SessionStart` hook.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -492,12 +492,14 @@ fn env_root(cx: &crate::api::Execution<'_>) -> Option<std::ffi::OsString> {
     cx.var_os("VIBE_SPEC_ROOT")
 }
 
-/// The skill text after its frontmatter.
+/// The routing block of the root skill, between `<!-- vibe:route -->` and
+/// `<!-- /vibe:route -->`. It is the one text a fresh session is told, so it stays
+/// small enough to inject on every session (see `skill_is_within_budget`).
 fn router_body() -> &'static str {
-    USING_SPEC
-        .strip_prefix("---\n")
-        .and_then(|rest| rest.split_once("\n---\n"))
-        .map_or(USING_SPEC, |(_, body)| body)
+    ROOT_SKILL
+        .split_once("<!-- vibe:route -->\n")
+        .and_then(|(_, rest)| rest.split_once("\n<!-- /vibe:route -->"))
+        .map_or("", |(block, _)| block)
         .trim()
 }
 
@@ -522,7 +524,7 @@ fn touch_marker(project: &Path) -> Result<(), String> {
         .map_err(|e| format!(".vibe/spec-session cannot be written ({e})"))
 }
 
-/// `hook session-start`: injects the `using-spec` router and, inside a
+/// `hook session-start`: injects the root `vibe` skill's routing block and, inside a
 /// project with a spec root, touches `.vibe/spec-session`. Silent (`{}`)
 /// where no spec root exists: the router is for a repo that keeps a spec.
 /// A bad config or a missing named root still routes. Always exits 0.

@@ -155,19 +155,34 @@ for _a in spec-promoter spec-health; do
   assert_rc "skill-revision/6" "$_a description passes the lint ${out:+— $out}" 0 "$rc"
 done
 
-# --- skill-revision/7: using-spec precedence ---------------------------------
-_U="$REPO_ROOT/spec/using-spec/SKILL.md"
-_sc="$_P/using-spec-precedence.md"
-if pressure_ok "$_sc"; then pass "skill-revision/7" "using-spec-precedence.md carries RED and GREEN (or NO-RED) evidence"
-else fail "skill-revision/7" "using-spec-precedence.md carries RED and GREEN (or NO-RED) evidence: $_sc"; fi
-# The body after the frontmatter, counted as hook_session.rs skill_is_within_budget counts it.
-_w="$(awk 'NR == 1 && $0 == "---" { fm = 1; next } fm && $0 == "---" { fm = 0; next } !fm' "$_U" | wc -w | tr -d ' ')"
-if [[ "$_w" -le 250 ]]; then pass "skill-revision/7" "using-spec body is $_w words (ceiling 250)"
-else fail "skill-revision/7" "using-spec body is $_w words (ceiling 250)"; fi
-out="$(lint_description "$_U")"; rc=$?
-assert_rc "skill-revision/7" "using-spec description passes the lint ${out:+— $out}" 0 "$rc"
+# --- skill-revision/7: one router — the root `vibe` skill owns precedence -------
+# The retired using-spec router and its pressure scenario are gone on purpose: a
+# scenario that asks "which router wins" cannot exist when there is one router.
+_R="$REPO_ROOT/vibe/SKILL.md"
+if [[ -f "$_R" ]]; then pass "skill-revision/7" "the root vibe/SKILL.md exists"
+else fail "skill-revision/7" "the root vibe/SKILL.md is missing"; fi
+if [[ ! -e "$REPO_ROOT/spec/using-spec" ]]; then pass "skill-revision/7" "the retired spec/using-spec router is gone"
+else fail "skill-revision/7" "spec/using-spec still exists"; fi
+out="$(lint_frontmatter "$_R" "name description user-invocable argument-hint allowed-tools compatibility metadata" vibe)"; rc=$?
+assert_rc "skill-revision/7" "the root skill's frontmatter names it vibe ${out:+— $out}" 0 "$rc"
+out="$(lint_description "$_R" assertive)"; rc=$?
+assert_rc "skill-revision/7" "the root description passes the lint (assertive) ${out:+— $out}" 0 "$rc"
+for _cap in spec flow review task; do
+  if grep -qF "\`$_cap\`" "$_R"; then pass "skill-revision/7" "the root routes to \`$_cap\`"
+  else fail "skill-revision/7" "the root does not name \`$_cap\`"; fi
+done
+# The spec skill no longer claims first place over the whole session.
+if grep -qE 'before any other action|route here first' "$REPO_ROOT/spec/SKILL.md"; then
+  fail "skill-revision/7" "spec/SKILL.md still claims first place"
+else pass "skill-revision/7" "spec/SKILL.md claims no first place"; fi
+# The injected block, counted as hook_session.rs counts it.
+_w="$(awk '/<!-- vibe:route -->/{f=1; next} /<!-- \/vibe:route -->/{f=0} f' "$_R" | wc -w | tr -d ' ')"
+if [[ "$_w" -le 250 ]]; then pass "skill-revision/7" "the root route block is $_w words (ceiling 250)"
+else fail "skill-revision/7" "the root route block is $_w words (ceiling 250)"; fi
+if grep -qF 'Invoke `vibe` before you read files' "$_R"; then pass "skill-revision/7" "the root carries the invoke-before rule"
+else fail "skill-revision/7" "the root lacks the invoke-before rule"; fi
 if grep -qE 'words <= 250\b' "$REPO_ROOT/crates/vibe-spec/tests/hook_session.rs"; then
-  pass "skill-revision/7" "hook_session.rs caps the using-spec body at the same 250 words"
-else fail "skill-revision/7" "hook_session.rs caps the using-spec body at the same 250 words"; fi
+  pass "skill-revision/7" "hook_session.rs caps the injected block at the same 250 words"
+else fail "skill-revision/7" "hook_session.rs does not cap the injected block at 250 words"; fi
 
 rm -rf "$_sa"

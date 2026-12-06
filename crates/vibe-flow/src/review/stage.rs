@@ -13,6 +13,7 @@ use super::gate::{Outcome, REASON_NO_FEATURE, REASON_NO_REQUIREMENTS, REASON_ONE
 use super::host::{self, HostRun, Profile};
 use super::scratch::Scratch;
 use super::settings::{Settings, git};
+use super::skill;
 use super::spawn::{SpawnRequest, spawn};
 use super::store::{Prior, PriorState};
 use serde_json::{Value, json};
@@ -641,11 +642,20 @@ fn all(sh: &Shared) -> Vec<usize> {
     (0..sh.wts.len()).collect()
 }
 
-const S1_TASK: &str = "Check the change against the requirement above. Read the changed files and the code they touch. Report each requirement the change does not meet as a finding with category requirement. A requirement only a human can settle, such as a visual or manual check, goes into a top-level \"human_checks\" list of strings, not into findings.";
+/// The S-1 order: what this stage checks, read from the skill.
+pub fn s1_task() -> String {
+    skill::section("vibe:review:stage-s1")
+}
 
-const S2_TASK: &str = "Review the changed files in this worktree for defects. Read each changed file and what it calls. Report only defects the change introduced or exposed, with the file and line where the code is wrong.";
+/// The S-2 order: what this stage checks, read from the skill.
+pub fn s2_task() -> String {
+    skill::section("vibe:review:stage-s2")
+}
 
-const S3_TASK: &str = "Check the shared contracts across the worktrees: response fields, function signatures, configuration keys and file formats that one worktree changes and another still relies on. Report each mismatch as a finding with category contract whose evidence names both sides: one entry per side, each file prefixed with its worktree label (label/path). The stage reports of S-1 and S-2 are given as data.";
+/// The S-3 order: what this stage checks, read from the skill.
+pub fn s3_task() -> String {
+    skill::section("vibe:review:stage-s3")
+}
 
 pub fn s1(sh: &Shared, req: &Requirements) -> StageResult {
     let text = match req {
@@ -673,7 +683,7 @@ pub fn s1(sh: &Shared, req: &Requirements) -> StageResult {
         idxs: all(sh),
         tag: "s1",
         requirement: Some(text),
-        task: S1_TASK.into(),
+        task: s1_task(),
         reports: Vec::new(),
         prefix: None,
     };
@@ -723,7 +733,7 @@ pub fn s2(sh: &Shared) -> StageResult {
             idxs: vec![i],
             tag: "s2",
             requirement: None,
-            task: S2_TASK.into(),
+            task: s2_task(),
             reports: Vec::new(),
             prefix: (sh.wts.len() > 1).then(|| wt.label.clone()),
         };
@@ -801,7 +811,7 @@ pub fn s3(sh: &Shared, reports: &[Value]) -> StageResult {
         idxs: all(sh),
         tag: "s3",
         requirement: None,
-        task: S3_TASK.into(),
+        task: s3_task(),
         reports,
         prefix: None,
     };

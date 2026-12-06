@@ -1568,9 +1568,13 @@ test_f1_git_boundary
 # ── SF17/F25, skill-revision/3: description is trigger-first, ≤500 chars, no angle brackets ──
 test_sf17_description_budget() {
   local desc chars
-  desc="$(awk '/^description:/{f=1; sub(/^description:[[:space:]]*\|?[[:space:]]*/,""); if(length) print; next} f && /^[a-z_-]+:/{exit} f{sub(/^[[:space:]]+/,""); print}' "$SPEC_SKILL/SKILL.md" | tr '\n' ' ' | sed 's/[[:space:]]*$//')"
+  desc="$(awk '/^description:/{f=1; sub(/^description:[[:space:]]*\|?[[:space:]]*/,""); if(length) print; next} f && /^[a-z_-]+:/{exit} f{sub(/^[[:space:]]+/,""); print}' "$SPEC_SKILL/SKILL.md" | tr '\n' ' ' | sed 's/^"//; s/"$//' | sed 's/[[:space:]]*$//')"
   chars="${#desc}"
-  if [[ $chars -gt 20 && $chars -le 500 ]] && grep -qE '^(You MUST use this|Use when)' <<<"$desc" \
+  # The accepted openers are the trigger-first forms the skills ship with:
+  # `You MUST use this` (the original), `Use when`, and `Use this ALWAYS`
+  # (the assertive form the capability skills use). A description that merely
+  # describes the skill still fails, which is the point of the rule.
+  if [[ $chars -gt 20 && $chars -le 500 ]] && grep -qE '^(You MUST use this|Use when|Use this ALWAYS)' <<<"$desc" \
     && ! grep -qF 'Maintains' <<<"$desc" && ! grep -q '[<>]' <<<"$desc"; then
     pass SF17 "description is trigger-first, within 500 chars, no angle brackets ($chars chars)"
   else

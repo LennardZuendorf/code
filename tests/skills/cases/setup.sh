@@ -54,11 +54,31 @@ assert_rc "skill-revision/1" "default mode requires Use when" 1 "$rc"
 lint_description "$_t/first.md" >/dev/null; rc=$?
 assert_rc "skill-revision/1" "first person is a violation" 1 "$rc"
 
+# The quote exemption must not become an escape hatch: a quoted span is content,
+# but first person in the author's own words is still a violation.
+printf -- '---\nname: quoted\ndescription: Use when reviewing. "where are we" is fine here.\n---\n' > "$_t/quoted.md"
+lint_description "$_t/quoted.md" >/dev/null; rc=$?
+assert_rc "skill-revision/1" "a quoted user phrase is not a first-person violation" 0 "$rc"
+printf -- '---\nname: author\ndescription: Use when reviewing. I built this and we ship it.\n---\n' > "$_t/author.md"
+lint_description "$_t/author.md" >/dev/null; rc=$?
+assert_rc "skill-revision/1" "first person outside quotes still fails" 1 "$rc"
+
 long="$(printf 'x%.0s' $(seq 1 520))"
 printf -- '---\nname: long\ndescription: Use when %s\n---\n' "$long" > "$_t/long.md"
 out="$(lint_description "$_t/long.md")"; rc=$?
 assert_rc "skill-revision/1" "over 500 chars is a violation" 1 "$rc"
 assert_contains "skill-revision/1" "the violation names the length" "$out" "500"
+
+# The lint above only proves the linter works. This proves the product obeys it:
+# every shipped skill description is held to the same 500-char budget, so a new
+# skill cannot arrive with a description the linter would reject.
+_skill_viol=0
+for _s in vibe flow spec review tasks; do
+  _sk="$REPO_ROOT/$_s/SKILL.md"
+  [[ -s "$_sk" ]] || { _skill_viol=$((_skill_viol + 1)); echo "        missing: $_s/SKILL.md"; continue; }
+  lint_description "$_sk" assertive >/dev/null || { _skill_viol=$((_skill_viol + 1)); echo "        over budget: $_s/SKILL.md"; }
+done
+assert_eq "skill-revision/1" "all five shipped skill descriptions stay within the 500-char budget" "0" "$_skill_viol"
 
 # --- lint_frontmatter ---------------------------------------------------------
 out="$(lint_frontmatter "$_t/good.md" "name description" good)"; rc=$?
@@ -124,6 +144,8 @@ assert_eq "skill-revision/1" "fixed_root_hits skips the defining lines" "0" "$(f
 mkdir -p "$_t/repo/spec/sub" "$_t/repo/flow" "$_t/repo/.agents/skills"
 ln -s ../../spec "$_t/repo/.agents/skills/spec"
 ln -s ../../flow "$_t/repo/.agents/skills/vibe"
+ln -s ../../vibe "$_t/repo/.agents/skills/vibe-root"
+mkdir -p "$_t/repo/vibe"
 printf 'x\n' > "$_t/repo/spec/sub/a.md"
 cat > "$_t/repo/spec/SKILL.md" <<'FIX'
 See [a](sub/a.md#frag), [web](https://example.com/x), [anchor](#top) and [gone](sub/missing.md).

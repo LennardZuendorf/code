@@ -290,23 +290,35 @@ fn skills_copied_not_symlinked() {
     assert!(links.is_empty(), "codex and droid drop symlinks: {links:?}");
 
     for host in ["claude", "codex", "droid"] {
-        for skill in ["spec", "using-spec", "vibe"] {
+        // The installed directory is not always the name: the flow skill keeps `vibe` so the
+        // engine and the frozen corpus find it, and the root `vibe` skill is `vibe-root`.
+        for (dir, name) in [
+            ("vibe", "flow"),
+            ("vibe-root", "vibe"),
+            ("spec", "spec"),
+            ("review", "review"),
+            ("task", "task"),
+        ] {
             let skill_md = tree
-                .get(&format!("{host}/skills/{skill}/SKILL.md"))
-                .unwrap_or_else(|| panic!("{host}: no skills/{skill}/SKILL.md"));
+                .get(&format!("{host}/skills/{dir}/SKILL.md"))
+                .unwrap_or_else(|| panic!("{host}: no skills/{dir}/SKILL.md"));
             let Entry::File { bytes, .. } = skill_md else {
-                panic!("{host}/{skill}: SKILL.md is not a regular file");
+                panic!("{host}/{dir}: SKILL.md is not a regular file");
             };
+            let text = String::from_utf8_lossy(bytes);
+            assert!(text.starts_with("---\nname: "), "{host}/{dir}");
             assert!(
-                String::from_utf8_lossy(bytes).starts_with("---\nname: "),
-                "{host}/{skill}"
+                text.lines().any(|l| l == format!("name: {name}")),
+                "{host}/{dir}: frontmatter does not say `name: {name}`"
             );
         }
-        // using-spec ships as a sibling, never nested inside spec (vibe#71).
-        assert!(
-            !tree.contains_key(&format!("{host}/skills/spec/using-spec")),
-            "{host}: using-spec nested inside spec"
-        );
+        // The retired second router is gone for good (vibe#71, vibe#183).
+        for gone in ["using-spec", "spec-strategy", "spec-feature"] {
+            assert!(
+                !tree.contains_key(&format!("{host}/skills/{gone}/SKILL.md")),
+                "{host}: retired skill {gone} still ships"
+            );
+        }
     }
     // The runtime files the skills read are present, byte-for-byte what the repo ships.
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -317,13 +329,17 @@ fn skills_copied_not_symlinked() {
             "flow/content/policy.json",
         ),
         ("skills/vibe/SKILL.md", "flow/SKILL.md"),
+        ("skills/vibe-root/SKILL.md", "vibe/SKILL.md"),
+        ("skills/task/SKILL.md", "tasks/SKILL.md"),
+        ("skills/task/README.md", "tasks/README.md"),
         ("skills/spec/SKILL.md", "spec/SKILL.md"),
         ("skills/spec/reference/setup.md", "spec/reference/setup.md"),
         (
             "skills/spec/agents/spec-health.md",
             "spec/agents/spec-health.md",
         ),
-        ("skills/using-spec/SKILL.md", "spec/using-spec/SKILL.md"),
+        ("skills/review/SKILL.md", "review/SKILL.md"),
+        ("skills/review/README.md", "review/README.md"),
     ] {
         let Some(Entry::File { bytes, .. }) = tree.get(&format!("claude/{shipped}")) else {
             panic!("claude/{shipped} missing");
@@ -343,6 +359,71 @@ fn skills_copied_not_symlinked() {
             panic!("spec/scripts/{script}.sh missing");
         };
         assert!(exec, "{script}.sh lost its executable bit");
+    }
+}
+
+#[test]
+fn the_shipped_skill_set_is_exactly_five_named_skills() {
+    // The pin: the installed set is these names, no more and no fewer. A sixth skill, a
+    // renamed one, or the retired second router fails here — this is not a count.
+    const EXPECTED: [&str; 5] = ["flow", "review", "spec", "task", "vibe"];
+    let (_home, dir) = materialized("payload-skill-set");
+    let tree = snapshot(&dir);
+    let mut found: Vec<String> = tree
+        .iter()
+        .filter_map(|(path, entry)| {
+            let rest = path.strip_prefix("claude/skills/")?;
+            let (dir_name, file) = rest.split_once('/')?;
+            if file != "SKILL.md" {
+                return None;
+            }
+            let Entry::File { bytes, .. } = entry else {
+                return None;
+            };
+            let text = String::from_utf8_lossy(bytes);
+            Some(
+                text.lines()
+                    .find_map(|l| l.strip_prefix("name: "))
+                    .unwrap_or_else(|| panic!("{dir_name}/SKILL.md has no `name:`"))
+                    .to_string(),
+            )
+        })
+        .collect();
+    found.sort();
+    found.dedup();
+    assert_eq!(found, EXPECTED, "the installed skill set, by name, changed");
+    let mut dirs: Vec<&str> = tree
+        .keys()
+        .filter_map(|path| path.strip_prefix("claude/skills/"))
+        .filter_map(|rest| rest.split_once('/').map(|(dir, _)| dir))
+        .collect();
+    dirs.sort();
+    dirs.dedup();
+    assert_eq!(
+        dirs,
+        ["review", "spec", "task", "vibe", "vibe-root"],
+        "the installed directories changed"
+    );
+
+    for retired in ["using-spec", "spec-strategy", "spec-feature"] {
+        assert!(
+            !tree.contains_key(&format!("claude/skills/{retired}/SKILL.md")),
+            "retired skill `{retired}` is still installed"
+        );
+    }
+    // The root owns routing, and it is the one the installer requires first.
+    let root = tree
+        .get("claude/skills/vibe-root/SKILL.md")
+        .expect("the root vibe skill ships");
+    let Entry::File { bytes, .. } = root else {
+        panic!("vibe/SKILL.md is not a regular file");
+    };
+    let text = String::from_utf8_lossy(bytes);
+    for capability in ["`spec`", "`flow`", "`review`", "`task`"] {
+        assert!(
+            text.contains(capability),
+            "the root skill does not route to {capability}"
+        );
     }
 }
 
@@ -383,11 +464,13 @@ fn no_tests_or_source_only_artifacts_are_embedded() {
     }
     // Control: the filter is not vacuous.
     for must in [
+        "skills/vibe-root/SKILL.md",
         "skills/vibe/state-machine.json",
         "skills/vibe/content/policy.json",
         "skills/spec/reference/layered.md",
         "skills/spec/scripts/validate.sh",
-        "skills/using-spec/SKILL.md",
+        "skills/review/SKILL.md",
+        "skills/task/SKILL.md",
     ] {
         assert!(
             embedded.contains(&must),

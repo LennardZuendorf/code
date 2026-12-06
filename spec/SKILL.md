@@ -1,13 +1,6 @@
 ---
 name: spec
-description: |
-  You MUST use this before changing what the product does, how it is built,
-  or any file under the spec root (docs/spec) or docs/superpowers: features,
-  refactors, architecture, decisions, PRDs, plans, roadmaps, and also
-  one-line fixes, typos and new flags. "Quick" and "just fix it" still
-  route here first. Invoke it before reading files, before writing code,
-  before brainstorming alone, before answering "how should X be built",
-  and whenever the user mentions spec, PRD, design doc, plan, or roadmap.
+description: "Use this ALWAYS for the spec layer: requirements, rules, decisions, milestones, the root hubs, a feature design or plan, and any edit under the spec root or docs/superpowers. It routes the work to `strategy.md` or `feature.md` and says where it is recorded. Trigger on spec, PRD, design doc, plan, roadmap, requirements, architecture decision, or \"how should X be built\". NOT the entry point — load `vibe` first — and NOT for explaining code with no change planned."
 user-invocable: true
 argument-hint: "[strategy|feature [<feature>]|interview [<feature>]|promote <feature>|diff <feature>|health|research <feature>|lessons-for <tag>|product|tech|design|plan|lessons|setup|validate]"
 allowed-tools:
@@ -34,14 +27,17 @@ prompt holds your orders.
 code is truth, so when spec and code disagree, fix the spec in the same change.
 `<root>` is the directory `vibe-spec root` prints. Bundled commands are run, not read.
 
+`vibe` owns routing; this skill owns the spec layer once routed here.
+
 <HARD-GATE>
-Do not write code, plans, or design docs until this skill has routed the
-work. Routing is not optional. A reply to the user is not routing.
+Do not write code, plans or design docs before § Routing has a row for the work.
+A reply is not a route.
 </HARD-GATE>
 
 ## The Rule
 
-1. Invoke this skill before you act on any change to behaviour, structure, or docs.
+1. Load this skill when `vibe` routes spec work here, or the user names the spec, a PRD,
+   a design doc, a plan or a roadmap.
 2. Run `vibe-spec lessons-for <area tags>` for the area you touch, and read that
    area's hub. Read the whole `<root>/lessons.md` only at strategy and wrap-up.
    No root (exit 3), spec-less: create none unasked; report config errors (exit 2/3).
@@ -60,18 +56,18 @@ work. Routing is not optional. A reply to the user is not routing.
 | Bug | `superpowers:systematic-debugging`; fix in place | code; root-doc drift goes through the Strategy row |
 | Typo, rename, new flag (no behaviour question) | Edit directly; run `vibe-spec validate` if a spec changed | code |
 | Implementing an approved plan | Follow the plan; the design doc is frozen. | code and tests |
-| Question or investigation (not design: "how should we build X" is a feature) | Answer from the spec and the code | nothing |
+| Question (not design: "how should we build X" is a feature) | Answer from the spec and the code | nothing |
 | Feature wrap-up | Follow § Wrap-up | declared shape changes, `lessons.md` |
 | Fallback | Load [feature.md](feature.md) and run it | `<root>/features/<feature>/` |
 | No spec root (spec-less) | Create none; setup and quick only; offer `vibe spec init` for strategy or feature | code; receipt in `.vibe/run/flow/evidence/` |
 
-**Not for:** explaining code with no change planned, running tests, git housekeeping, formatting data.
+**Not for:** explaining unchanged code, running tests, git housekeeping, formatting data.
 
 Fallback only when: superpowers is not installed, your human partner says *self*,
 `.vibe/spec.json` sets `"featureLayer": "vibe"`, or OpenSpec interchange is
 required.
 
-One named buildable unit → feature. Spans every feature → strategy. Two rows fit → the heavier one.
+One buildable unit → feature. Spans every feature → strategy. Two rows fit → the heavier.
 
 A wrapped-up feature has no folder: route to its live surface, never restore it.
 
@@ -92,13 +88,13 @@ A wrapped-up feature has no folder: route to its live surface, never restore it.
 
 | Thought | Reality |
 |---|---|
-| "This is too small for a spec" | Small work routes too: bounded features to the bounded row, fixes to the quick-fix row. Route it. |
+| "This is too small for a spec" | Small work routes too: bounded features to the bounded row, fixes to the quick-fix row. |
 | "It's a one-line fix, I'll just fix it" | Quick fixes route to the bug/quick-fix row. Invoke this skill first. |
-| "It's a small targeted change, I'll read the file first" | Invoke this skill before reading code, in any permission mode. |
+| "It's a small change, I'll read the file first" | Invoke this skill before reading code, in any permission mode. |
 | "I'll update the spec after the code" | The spec leads. Route first. |
 | "The user only asked a question" | "How should we build X" is design. Route it. |
-| "I know this codebase" | Lessons exist because agents knew the codebase. Read them. |
-| "Superpowers will handle it" | Superpowers designs. This skill decides where it is recorded. Invoke both. |
+| "I know this codebase" | Lessons exist because agents knew it. Read them. |
+| "Superpowers will handle it" | Superpowers designs; this skill decides where it is recorded. Invoke both. |
 | "I'll write the feature spec into `<root>/features/`" | Only on a fallback trigger. Default is superpowers' own artifacts. |
 | "The plan already exists, I can edit the design doc" | Design docs are frozen during impl. Route back to design. |
 
@@ -114,7 +110,7 @@ A wrapped-up feature has no folder: route to its live surface, never restore it.
   Read [reference/layered.md](reference/layered.md) before you add a note.
 - **flat** (legacy): the root docs and templates in [reference/setup.md](reference/setup.md) § Flat layout apply.
 
-Root layer: persistent, high level, current only. Guides: [product](reference/product.md) · [tech](reference/tech.md) · [design](reference/design.md) · [plan](reference/plan.md).
+Root layer: persistent, current only. Guides: [product](reference/product.md) · [tech](reference/tech.md) · [design](reference/design.md) · [plan](reference/plan.md).
 
 Feature layer: branch-scoped, deleted before merge:
 
@@ -122,7 +118,7 @@ Feature layer: branch-scoped, deleted before merge:
 - Fallback: `<root>/features/<feature>/{product,tech}.md`, optional `design.md`, `plan.md` (unit IDs `<feature>/n`), `research.md`; rules in [feature.md](feature.md).
 
 Rules: read before write; root specs stay high level; one concern per doc (product
-docs hold no code, tech docs no UX opinion); link parent ↔ child both ways; load
+docs no code, tech docs no UX opinion); link parent ↔ child both ways; load
 only what the task needs.
 
 ## Wrap-up
@@ -131,7 +127,7 @@ Todo each step; mark done once its check passes.
 1. Preview: `vibe-spec promote <feature> --dry-run`; promote only declared shape
    changes, never rules (D56). Get a yes; apply via spec-promoter.
 2. Lesson: append one tagged entry to `<root>/lessons.md` only when a durable rule
-   surfaced (format: [strategy.md](strategy.md) § Lessons).
+   surfaced ([strategy.md](strategy.md) § Lessons).
 3. Resolve each `questions/tension-*` note in strategy or move it to the PR body; delete it.
    Fallback only: mark the feature DONE in the root Feature Sequence.
 4. Remove the feature layer: superpowers → `vibe-spec promote <feature> --done`;
@@ -146,8 +142,8 @@ Todo each step; mark done once its check passes.
 - spec-promoter ([agents/spec-promoter.md](agents/spec-promoter.md), model sonnet): Wrap-up step 1.
 - spec-health ([agents/spec-health.md](agents/spec-health.md), model haiku): `/spec health`.
 
-Dispatch `spec-promoter` with the feature name; show its dry run; after your human
-partner's yes, dispatch it again with "apply: yes". `DONE` or `DONE_WITH_CONCERNS` →
+Dispatch it with the feature name; show the dry run; after a yes, dispatch again
+with "apply: yes". `DONE` or `DONE_WITH_CONCERNS` →
 use the report; `NEEDS_CONTEXT` → supply it, re-dispatch once; `BLOCKED` or a second
 `NEEDS_CONTEXT` → do the step yourself. You run `--done` (step 4).
 
@@ -156,8 +152,8 @@ use the report; `NEEDS_CONTEXT` → supply it, re-dispatch once; `BLOCKED` or a 
 Run `vibe-spec promote` and `vibe-spec init` from the project root; other
 commands find the spec root from anywhere.
 
-A plain install ships no `vibe-spec`. If absent: say "vibe-spec is not
-installed", name the fix (`install.sh`,
+`install.sh` links `vibe-spec` beside the `vibe` binary, so a plain install has
+it. If genuinely absent, say "vibe-spec is not installed" and name the fix (`install.sh`,
 `cargo install --locked --path crates/vibe`):
 
 - `<root>` without the binary is `docs/spec/` if present, else the legacy flat root.

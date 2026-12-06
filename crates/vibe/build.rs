@@ -1,9 +1,10 @@
 //! Generates the table of files the `vibe` binary embeds (`$OUT_DIR/embedded.rs`).
 //!
 //! Two sources feed it. The plugin payload templates live in `crates/vibe/payload/`. The skills
-//! (`spec`, `using-spec`, `vibe`) are embedded from their repository sources, `spec/` and
-//! `flow/`, because no checkout exists where the binary runs. Each skill has an explicit
-//! allowlist of what it needs at runtime, so a new source-only file never ships by accident.
+//! (`vibe`, `spec`, `flow`, `review`, `task`) are embedded from their repository sources,
+//! `vibe/`, `spec/`, `flow/`, `review/` and `tasks/`, because no checkout exists where the
+//! binary runs. Each skill has an explicit allowlist of what it needs at runtime, so a new
+//! source-only file never ships by accident.
 //! Whatever the allowlist names, a `tests` directory at any depth and every dotfile are skipped
 //! (`.claude-plugin/` is a directory, so the payload manifest inside it ships).
 //!
@@ -15,23 +16,40 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// What one skill embeds: a name in the plugin, its source directory and the allowlist.
+/// What one skill embeds: the name Claude shows, the directory it installs to, its source
+/// directory and the allowlist.
 struct Skill {
+    /// The frontmatter `name:`. Claude reads the namespace from here, never from the path.
     name: &'static str,
+    /// The directory under `skills/`, hence also under `.agents/skills/` once installed.
+    /// It is *not* always the name: the flow skill keeps the legacy `vibe` path because the
+    /// frozen parity corpus and the engine read it, so the root `vibe` skill sits beside it.
+    dir: &'static str,
     source: &'static str,
     /// Regular files, relative to `source`, and directories (a trailing `/`) copied whole.
     allow: &'static [&'static str],
 }
 
-/// `spec`: the router, its guides and references, its agents, and the three scripts
-/// `SKILL.md` still names for a flat legacy root. `hooks/`, `tests/`, `AGENTS.md`,
-/// `using-spec/` (a sibling skill) and the other scripts are not referenced at runtime.
-/// `vibe`: the router, the state machine and the content and reference data the flow reads.
-/// The Node `engine/`, `bin/`, `hooks/`, `hooks-fallback/`, `scripts/` and `tests/` are
-/// source-only: `SKILL.md` calls `vibe flow …`, which the binary serves.
+/// `vibe`: the root. It only carries `SKILL.md`; it owns routing and points at the other four.
+/// `spec`: the spec layer, its guides and references, its agents, and the three scripts
+/// `SKILL.md` still names for a flat legacy root. `hooks/`, `tests/`, `AGENTS.md` and the other
+/// scripts are not referenced at runtime.
+/// `flow`: the state machine and the content and reference data the flow reads. The Node
+/// `engine/`, `bin/`, `hooks/`, `hooks-fallback/`, `scripts/` and `tests/` are source-only:
+/// `SKILL.md` calls `vibe flow …`, which the binary serves.
+/// `review`: the skill is also the engine's single source: `brief.rs` embeds it and reads
+/// its fenced sections when building a brief, and the README explains the capability to a human.
+/// `task`: the agent-facing half of `vibe task`; the README is the human half.
 const SKILLS: &[Skill] = &[
     Skill {
+        name: "vibe",
+        dir: "vibe-root",
+        source: "vibe",
+        allow: &["SKILL.md"],
+    },
+    Skill {
         name: "spec",
+        dir: "spec",
         source: "spec",
         allow: &[
             "SKILL.md",
@@ -46,12 +64,8 @@ const SKILLS: &[Skill] = &[
         ],
     },
     Skill {
-        name: "using-spec",
-        source: "spec/using-spec",
-        allow: &["SKILL.md"],
-    },
-    Skill {
-        name: "vibe",
+        name: "flow",
+        dir: "vibe",
         source: "flow",
         allow: &[
             "SKILL.md",
@@ -63,6 +77,18 @@ const SKILLS: &[Skill] = &[
             "reference/gsd-aliases.json",
             "reference/templates/AGENTS.md",
         ],
+    },
+    Skill {
+        name: "review",
+        dir: "review",
+        source: "review",
+        allow: &["SKILL.md", "README.md"],
+    },
+    Skill {
+        name: "task",
+        dir: "task",
+        source: "tasks",
+        allow: &["SKILL.md", "README.md"],
     },
 ];
 
@@ -81,7 +107,20 @@ fn main() -> Result<(), Box<dyn Error>> {
     for skill in SKILLS {
         let root = repo.join(skill.source);
         println!("cargo:rerun-if-changed={}", root.display());
-        let prefix = format!("skills/{}", skill.name);
+        // The installed path and the name in it must agree, or an agent reading
+        // `.agents/skills/<dir>/SKILL.md` gets a skill the host labels differently.
+        let text = fs::read_to_string(root.join("SKILL.md"))
+            .map_err(|e| format!("{}: {e}", root.join("SKILL.md").display()))?;
+        let want = format!("\nname: {}\n", skill.name);
+        if !text.starts_with(&format!("name: {}\n", skill.name)) && !text.contains(&want) {
+            return Err(format!(
+                "{}: SKILL.md does not declare `name: {}`",
+                root.display(),
+                skill.name
+            )
+            .into());
+        }
+        let prefix = format!("skills/{}", skill.dir);
         for entry in skill.allow {
             match entry.strip_suffix('/') {
                 Some(dir) => walk(&root.join(dir), &root, &prefix, &mut found)?,

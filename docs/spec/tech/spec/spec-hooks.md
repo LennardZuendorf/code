@@ -39,8 +39,8 @@ A timeout cancels and joins an admitted managed worker.
 In-flight Git commands and publication bookkeeping can exceed the budget.
 Unmanaged external lint keeps its fast timeout.
 
-Router: `hook session-start` prints the `using-spec` skill inside
-`<EXTREMELY_IMPORTANT>`, shaped for Claude, Cursor or generic hosts. It
+Router: `hook session-start` prints the root `vibe` skill's `vibe:route` block
+inside `<EXTREMELY_IMPORTANT>`, shaped for Claude, Cursor or generic hosts. It
 touches `.vibe/spec-session` and never writes through a symlink.
 
 Tooth (D47): `hook guard` exits 2 with one stderr line when the target is
