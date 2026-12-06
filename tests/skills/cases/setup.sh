@@ -216,7 +216,13 @@ assert_eq "cloud-install/13" "the block extractor sees a second line (the one-li
 
 # --- the cloud guidance lives in the `## setup` prose -------------------------
 _setup_prose="$(awk '/^## setup$/ { on = 1; next } on && /^## / { exit } on' "$REPO_ROOT/flow/SKILL.md")"
-assert_contains "cloud-install/13" "setup prose installs vibe at user scope from the environment script" "$_setup_prose" 'installs vibe at user scope ('
-assert_contains "cloud-install/13" "setup prose says to commit the AGENTS.md block first" "$_setup_prose" 'vibe block from a local checkout first'
+# A backtick inside a single-quoted string trips SC2016, and dropping it from
+# the expectation silently weakens the test rather than fixing it: the assertion
+# then passes even if the prose stops naming the flag. Build the backtick once
+# and keep the full phrase in a double-quoted expectation.
+_bt="$(printf '\140')"
+assert_contains "cloud-install/13" "setup prose installs vibe at user scope from the environment script" "$_setup_prose" "installs vibe at user scope (${_bt}vibe install --claude-cloud${_bt})"
+assert_contains "cloud-install/13" "setup prose says to commit the AGENTS.md block first" "$_setup_prose" "vibe block from a local checkout first"
+assert_contains "cloud-install/13" "setup prose names the AGENTS.md block it commits" "$_setup_prose" "${_bt}AGENTS.md${_bt}"
 assert_contains "cloud-install/13" "setup prose writes no hooks or settings into the repo" "$_setup_prose" 'write no hooks or settings into the repo'
 assert_contains "cloud-install/13" "setup prose points at the README cloud recipe" "$_setup_prose" '"Claude Code on the web" recipe'
