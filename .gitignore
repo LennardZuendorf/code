@@ -1,6 +1,7 @@
 .compound-engineering/*.local.yaml
 .claude/settings.local.json
 # Transient subagent worktrees (git-registered isolation copies, auto-cleaned)
+.worktrees/
 .claude/worktrees/
 .DS_Store
 
