@@ -1568,7 +1568,7 @@ test_f1_git_boundary
 # ── SF17/F25, skill-revision/3: description is trigger-first, ≤500 chars, no angle brackets ──
 test_sf17_description_budget() {
   local desc chars
-  desc="$(awk '/^description:/{f=1; sub(/^description:[[:space:]]*\|?[[:space:]]*/,""); if(length) print; next} f && /^[a-z_-]+:/{exit} f{sub(/^[[:space:]]+/,""); print}' "$SPEC_SKILL/SKILL.md" | tr '\n' ' ' | sed 's/^"//; s/"$//' | sed 's/[[:space:]]*$//')"
+  desc="$(awk '/^description:/{f=1; sub(/^description:[[:space:]]*[|>][-+]?[[:space:]]*/,""); if(length) print; next} f && /^[a-z_-]+:/{exit} f{sub(/^[[:space:]]+/,""); print}' "$SPEC_SKILL/SKILL.md" | tr '\n' ' ' | sed 's/^"//; s/"$//' | sed 's/[[:space:]]*$//')"
   chars="${#desc}"
   # The accepted openers are the trigger-first forms the skills ship with:
   # `You MUST use this` (the original), `Use when`, and `Use this ALWAYS`
