@@ -122,7 +122,7 @@ setup script), not a committed hook:
 ```bash
 #!/bin/bash
 # vibe for Claude Code on the web. Never stops the session from starting.
-VIBE_VERSION=0.4.0
+VIBE_VERSION=0.5.0
 export PATH="$HOME/.local/bin:$PATH"
 if ! command -v claude >/dev/null 2>&1; then
   for d in /opt/*/bin; do [ -x "$d/claude" ] && PATH="$d:$PATH"; done
@@ -157,7 +157,7 @@ exit 0
 
 - Every step soft-fails and the script always exits 0, so a failed install never blocks the session.
 - The version is pinned; bump `VIBE_VERSION` when you move to a newer release.
-- `--claude-cloud` ships in the first release after 0.4.0: `VIBE_VERSION` must be bumped to that release, until then the script skips the plugin step.
+- `--claude-cloud` ships in 0.5.0, so the snippet above installs the plugin step rather than skipping it.
 - If the release download fails (a proxy can answer 403 for the release asset), the script builds the pinned tag from git with `cargo install`, when `cargo` exists; otherwise the session continues without vibe.
 - Allow these hosts in the environment's network settings: `github.com` (git and releases), `objects.githubusercontent.com` and `release-assets.githubusercontent.com` (release asset redirects), and `raw.githubusercontent.com` (`install.sh`). The git build also needs the package registries, which the default network allows.
 - A cold git build adds minutes to every container start. If it exceeds the setup time limit, build `vibe` into the environment's image instead and let the script find it on `PATH`.
