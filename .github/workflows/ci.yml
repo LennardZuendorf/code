@@ -56,8 +56,25 @@ jobs:
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
           fi
 
-  check:
-    name: shellcheck + suites + validate
+  # The old `shellcheck + suites + validate` job ran six independent blocks in
+  # series and cost 20.5 min of wall-clock (47675415360). Its own log gives the
+  # shares, so the split below is sized by measured cost and not by directory:
+  #
+  #   shellcheck + frozen oracles + contracts   0.3 min
+  #   all 12 suites                             7.2 min  (flow 3.4, engine 3.1,
+  #                                              the other ten 0.7)
+  #   engine, jq stripped from PATH             2.7 min
+  #   engine, from a path containing a space    3.3 min
+  #   all 12 suites again, ambient CLAUDE_*     6.8 min
+  #   validate + drift + migrate                0.1 min
+  #
+  # No block consumes another's output, so each is its own job now and the
+  # family's wall-clock is its longest member instead of their sum.
+
+  lint:
+    # A .sh typo used to wait 20 minutes behind six suites to be reported. These
+    # checks are 16 s of the old job and they fail first now.
+    name: lint — shellcheck, frozen oracles, contracts
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -102,14 +119,52 @@ jobs:
       - name: Contracts (schemas, goldens, exit codes)
         run: bash contracts/run.sh
 
-      # js-core/8 fix round 2 (re-review Finding 5): this leg is the one that is
-      # SUPPOSED to have jq — the whole jq half of the parity matrix (30 legs
+  suites:
+    # The 12 suites sharded by MEASURED cost, not by directory: flow and engine
+    # are 89% of the 7.2 min a full pass takes, so they get a job each and the
+    # remaining ten share one (they total ~40 s). tests/run.sh does the selecting
+    # via VIBE_SUITES; an unknown suite name there is a hard error, so a typo
+    # cannot turn into "ran nothing, passed".
+    #
+    # Deliberately NOT gated on `changes.docs_only` like the rust and macOS legs:
+    # the skills suite lints the shipped markdown (skills/, AGENTS.md) and the
+    # flow suite's doctrine fixtures read the spec docs, while the docs-only
+    # classifier counts every *.md as prose. Gating this family would let a
+    # markdown edit ship unlinted and untested — exactly the
+    # instrument-that-cannot-fail defect this repo keeps finding.
+    name: suites — ${{ matrix.shard }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: flow
+            only: 'flow adapters hookshim'
+          - shard: engine
+            only: 'engine'
+          - shard: rest
+            only: 'spec oracles contracts literals skills bootstrap release homebrew'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20.19'
+
+      # js-core/8 fix round 2 (re-review Finding 5): this leg is the one that
+      # is SUPPOSED to have jq — the whole jq half of the parity matrix (30 legs
       # plus the KNOWN DIVERGENCE pin) skips without it, and a skip-everything
       # run still exits 0 on its own. Assert rather than install: if the
       # ubuntu-latest image ever drops preinstalled jq we want to hear about it
       # loudly, not paper over it and keep believing the matrix ran. (The macOS
       # job installs instead, because jq is genuinely not on every macOS image.)
-      - name: jq is present (this leg must run the jq half of the parity matrix)
+      # Only the engine shard runs that matrix, so only it asserts.
+      - name: jq is present (this shard must run the jq half of the parity matrix)
+        if: matrix.shard == 'engine'
         run: |
           if ! command -v jq >/dev/null 2>&1; then
             echo "jq is not on PATH — the jq half of the parity matrix cannot run on this leg" >&2
@@ -117,15 +172,31 @@ jobs:
           fi
           jq --version
 
-      # tests/run.sh builds and runs vibe-spec (literals suite, live checks), so
-      # the pinned toolchain must be installed before its first run.
+      # The literals suite shells out to `cargo test -p vibe-spec`, so the pinned
+      # toolchain must be installed before the `rest` shard runs. The other two
+      # shards are pure bash/node and skip it.
       - name: Toolchain (pinned by rust-toolchain.toml)
+        if: matrix.shard == 'rest'
         run: rustup toolchain install
 
-      # Runs all six suites (spec, flow, adapters, engine, oracles,
-      # contracts) via the combined aggregator — see tests/run.sh.
-      - name: Test suites
-        run: bash tests/run.sh
+      - name: Test suites (shard)
+        run: VIBE_SUITES="${{ matrix.only }}" bash tests/run.sh
+
+  engine-no-jq:
+    # Was 2.7 min inside the old check job; needs neither the rust toolchain nor
+    # the suites job's checkout state.
+    name: engine — suite with jq unreachable
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20.19'
 
       - name: Engine suite standalone (with jq stripped from PATH)
         # The combined run above exercises the engine suite with this
@@ -148,6 +219,21 @@ jobs:
           done
           PATH="$NOJQ_BIN" VIBE_NO_JQ=1 node flow/engine/tests/run.mjs
 
+  engine-spaced-path:
+    # Was 3.3 min inside the old check job (the tar copy is most of it).
+    name: engine — suite from a path containing a space
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20.19'
+
       # js-core/8 fix round 1 (review Minor 7): every *.mjs derives its own path
       # via fileURLToPath, never `new URL(import.meta.url).pathname`, because the
       # latter keeps percent-encoding and breaks on any path with a space. That
@@ -160,6 +246,29 @@ jobs:
           tar -cf - --exclude=.git . | tar -xf - -C "$SPACED"
           cd "$SPACED" && node flow/engine/tests/run.mjs
 
+  hermeticity:
+    # 6.8 min in the old check job. Kept as the FULL suite set, unchanged:
+    # narrowing it to `flow` (the suite that actually read the variable) would be
+    # cheaper and would also stop proving that the other eleven ignore an ambient
+    # CLAUDE_PROJECT_DIR. It runs in parallel, so the full rerun costs runner
+    # minutes, not wall-clock.
+    name: suites — ambient CLAUDE_PROJECT_DIR (hermeticity)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20.19'
+
+      # tests/run.sh runs the cargo live checks itself when cargo is present.
+      - name: Toolchain (pinned by rust-toolchain.toml)
+        run: rustup toolchain install
+
       # js-core/8 fix round 2 (re-review Minor 5, PRE-EXISTING since 8c97eff):
       # every Claude Code session exports CLAUDE_PROJECT_DIR, and the flow
       # suite's doctrine fixtures inherited it — reading the developer's live
@@ -170,6 +279,22 @@ jobs:
         env:
           CLAUDE_PROJECT_DIR: ${{ github.workspace }}
         run: bash tests/run.sh
+
+  validate:
+    # The live vibe-spec checks. They are 0.1 min once the workspace is built and
+    # they used to sit at the end of the 20.5-min job; they also own the cargo
+    # live checks that a `VIBE_SUITES` shard deliberately skips, so this job is
+    # where "the spec tree itself validates" is actually asserted.
+    name: spec — validate, drift, migrate sweep
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Toolchain (pinned by rust-toolchain.toml)
+        run: rustup toolchain install
 
       # P4-R17: the bash spec scripts hard-code the legacy root, so this repo's own
       # tree is checked by vibe-spec itself, on whichever root it sits.
@@ -191,9 +316,32 @@ jobs:
     # ubuntu job, invoked via the SYSTEM /bin/bash explicitly (not whatever
     # `bash` resolves to on PATH — GitHub's macOS runners also carry a
     # Homebrew bash 5+ that would silently mask a bash-3.2 regression).
-    name: macOS (bash 3.2) — suites
-    needs: [changes]
-    if: always() && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true')
+    #
+    # Sharded two ways because one macOS job running all 12 suites took 14.8 min
+    # (47675415360) — the longest job in the workflow once the rust legs are
+    # cached — and its own log says where: flow 7.7 min, engine 5.5 min, the
+    # other ten suites 1.5 min. Two shards put both long suites on their own
+    # runner (~7.7 and ~7.0) instead of queueing one behind the other. Every
+    # suite still runs, still under /bin/bash 3.2: this is the same 12 suites
+    # split in two, not a subset. It stays because it caught
+    # `printf: write error: Interrupted system call`, which linux never
+    # reproduced.
+    name: macOS (bash 3.2) — suites (${{ matrix.shard }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: flow
+            only: 'flow adapters hookshim'
+          - shard: rest
+            only: 'engine spec oracles contracts literals skills bootstrap release homebrew'
+    # No `docs_only` skip, for two reasons. The suites lint and read the markdown
+    # (the skills suite ships the docs, the flow suite's doctrine fixtures read
+    # the spec docs) while the classifier counts every *.md as prose, so skipping
+    # them on a docs change would let it ship unlinted. And a matrix job skipped
+    # by a job-level `if:` reports under its UNEXPANDED name — measured on #148 —
+    # which is a hole a merge queue can wait in forever. Always running keeps the
+    # expanded names on every PR.
     runs-on: macos-latest
     steps:
       - name: Checkout
@@ -221,11 +369,14 @@ jobs:
       - name: Ensure jq (not preinstalled on every macOS image)
         run: command -v jq >/dev/null 2>&1 || brew install jq
 
+      # Only the `rest` shard runs the literals suite, which shells out to
+      # `cargo test -p vibe-spec`.
       - name: Toolchain (pinned by rust-toolchain.toml)
+        if: matrix.shard == 'rest'
         run: rustup toolchain install
 
-      - name: Test suites (via the real macOS /bin/bash, not Homebrew's)
-        run: /bin/bash tests/run.sh
+      - name: Test suites (shard, via the real macOS /bin/bash, not Homebrew's)
+        run: VIBE_SUITES="${{ matrix.only }}" /bin/bash tests/run.sh
 
   rust-check:
     # F4: format, lint and dependency policy. cargo-deny enforces deny.toml:
@@ -273,6 +424,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       RUSTUP_TOOLCHAIN: stable
+      # Same reasoning as the matrix job: CI never reads symbols.
+      CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
       - name: Checkout
         if: needs.changes.outputs.docs_only != 'true'
@@ -283,6 +436,15 @@ jobs:
       - name: Toolchain
         if: needs.changes.outputs.docs_only != 'true'
         run: rustup toolchain install stable --profile minimal
+
+      # This is the one rust leg the cache change below it missed, and at 6.4 min
+      # (47675415360) it is the longest ubuntu job in the workflow — the leg every
+      # PR actually waits on. Keyed like its matrix twin so nothing collides.
+      - name: Cache cargo
+        if: needs.changes.outputs.docs_only != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ubuntu-latest-stable
 
       - name: Setup Node
         if: needs.changes.outputs.docs_only != 'true'

@@ -80,6 +80,50 @@ SUITE_SCRIPTS=(
   "tests/release-homebrew.sh"
 )
 
+# CI shards (see .github/workflows/ci.yml). VIBE_SUITES is a space- or
+# comma-separated subset of SUITE_NAMES; unset means "every suite", which is
+# what a contributor runs locally and what the macOS bash-3.2 leg of the full
+# set does.
+#
+# Two rules keep a shard from becoming an instrument that cannot fail:
+#   1. an unknown name is a hard error (exit 2) — a typo must not select
+#      nothing, run zero suites and exit 0;
+#   2. a shard announces its selection in the header and says the cargo live
+#      checks were skipped, because those have their own CI job. A shard's
+#      green is a statement about its own suites, never about the whole gate.
+# Copy the selection out and unset the variable before anything runs: the flow
+# suite executes a miniature copy of THIS script (js-core/8's interpreter probe),
+# and an inherited shard would silently turn that nested run into a partial one —
+# measured: the probe's "all three bash suites dispatched" assertion drops to 2.
+_SUITE_SELECT="${VIBE_SUITES:-}"
+unset VIBE_SUITES
+SHARDED=0
+[[ -n "$_SUITE_SELECT" ]] && SHARDED=1
+
+_in_selection() { # <suite>
+  case " ${_SUITE_SELECT//,/ } " in
+    *" $1 "*) return 0 ;;
+  esac
+  return 1
+}
+
+if [[ "$SHARDED" -eq 1 ]]; then
+  for _want in ${_SUITE_SELECT//,/ }; do
+    _known=0
+    _k=0
+    while [[ "$_k" -lt "${#SUITE_NAMES[@]}" ]]; do
+      [[ "${SUITE_NAMES[$_k]}" == "$_want" ]] && _known=1
+      _k=$((_k + 1))
+    done
+    if [[ "$_known" -eq 0 ]]; then
+      echo "VIBE_SUITES: '$_want' is not a suite (known: ${SUITE_NAMES[*]:-})" >&2
+      exit 2
+    fi
+  done
+  echo "=== shard: ${_SUITE_SELECT} (of: ${SUITE_NAMES[*]:-}) ==="
+  echo "=== cargo live checks are NOT part of a shard — the ci 'spec — validate' job runs them ==="
+fi
+
 overall=0
 results=()
 
@@ -88,6 +132,12 @@ while [[ "$i" -lt "${#SUITE_NAMES[@]}" ]]; do
   suite="${SUITE_NAMES[$i]}"
   interpreter="${SUITE_INTERPRETERS[$i]}"
   script="${SUITE_SCRIPTS[$i]}"
+
+  if [[ "$SHARDED" -eq 1 ]] && ! _in_selection "$suite"; then
+    i=$((i + 1))
+    continue
+  fi
+  _started=$SECONDS
 
   echo "########################################"
   echo "### suite: $suite"
@@ -102,10 +152,11 @@ while [[ "$i" -lt "${#SUITE_NAMES[@]}" ]]; do
     rc=$?
   fi
 
+  _elapsed=$((SECONDS - _started))
   if [[ "$rc" -eq 0 ]]; then
-    results+=("PASS  $suite")
+    results+=("PASS  $suite (${_elapsed}s)")
   else
-    results+=("FAIL  $suite (exit $rc)")
+    results+=("FAIL  $suite (exit $rc, ${_elapsed}s)")
     overall=1
   fi
   echo ""
@@ -128,7 +179,10 @@ run_live() { # <name> <command...>
   fi
   echo ""
 }
-if command -v cargo >/dev/null 2>&1; then
+if [[ "$SHARDED" -eq 1 ]]; then
+  echo "  note: VIBE_SUITES is set — the live vibe-spec checks are skipped here;" >&2
+  echo "        the ci 'spec — validate' job runs validate, check-drift and the migrate sweep" >&2
+elif command -v cargo >/dev/null 2>&1; then
   run_live "vibe-spec validate" cargo run -q --locked -p vibe-spec -- validate --strict
   run_live "vibe-spec check-drift" cargo run -q --locked -p vibe-spec -- check-drift
 else
@@ -137,11 +191,18 @@ fi
 
 echo "========================================"
 echo "=== combined test summary ==="
+if [[ "$SHARDED" -eq 1 ]]; then
+  echo "  shard: ${_SUITE_SELECT} (this is a subset — cargo live checks run in the ci 'spec — validate' job)"
+fi
 for line in ${results[@]+"${results[@]}"}; do
   echo "  $line"
 done
 if [[ "$overall" -eq 0 ]]; then
-  echo "=== ALL SUITES PASSED ==="
+  if [[ "$SHARDED" -eq 1 ]]; then
+    echo "=== ALL SHARD SUITES PASSED ==="
+  else
+    echo "=== ALL SUITES PASSED ==="
+  fi
 else
   echo "=== SUITE FAILURES DETECTED ==="
 fi
