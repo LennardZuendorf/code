@@ -80,6 +80,31 @@ for _s in vibe flow spec review tasks; do
 done
 assert_eq "skill-revision/1" "all five shipped skill descriptions stay within the 500-char budget" "0" "$_skill_viol"
 
+# A description must be a BLOCK SCALAR, never a quoted one-liner. The trigger
+# phrases are full of quotes ("where are we", "archive my task"); inside a
+# double-quoted YAML scalar each one needs escaping, and a missing backslash
+# makes the frontmatter invalid — a strict parser drops the skill, a lenient one
+# truncates the description at the first inner quote, so the triggers vanish.
+# That is exactly what shipped in the five-skill change: flow, review and task
+# were invalid YAML while every check stayed green.
+_quoting_bad=0
+for _s in vibe flow spec review tasks; do
+  _line="$(awk '/^description:/{print; exit}' "$REPO_ROOT/$_s/SKILL.md")"
+  case "$_line" in
+    "description: >-"|"description: |-"|"description: |"|"description: >") ;;
+    *) _quoting_bad=$((_quoting_bad + 1)); echo "        quoted, not a block scalar: $_s/SKILL.md" ;;
+  esac
+done
+assert_eq "skill-revision/1" "every shipped description is a block scalar" "0" "$_quoting_bad"
+# Negative half: the predicate must actually fail a quoted description.
+printf -- '---\nname: q\ndescription: "Use this ALWAYS when \\"x\\" appears"\n---\n' > "$_t/quoted-desc.md"
+_line="$(awk '/^description:/{print; exit}' "$_t/quoted-desc.md")"
+case "$_line" in
+  "description: >-"|"description: |-"|"description: |"|"description: >") _q=0 ;;
+  *) _q=1 ;;
+esac
+assert_eq "skill-revision/1" "a quoted description is flagged by the block-scalar rule" "1" "$_q"
+
 # --- lint_frontmatter ---------------------------------------------------------
 out="$(lint_frontmatter "$_t/good.md" "name description" good)"; rc=$?
 assert_rc "skill-revision/1" "lint_frontmatter passes a clean file" 0 "$rc"

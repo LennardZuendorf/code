@@ -1,6 +1,12 @@
 ---
 name: vibe
-description: "Use this ALWAYS as the entry point in a repo managed by vibe: invoke it BEFORE reading files, planning, answering design questions, or writing code. It owns the cursor and the precedence and loads the one capability skill the request needs. Trigger on any request to build, add, fix, refactor, review, verify or plan; on \"set up vibe\", \"repair the harness\" or \"what next\"; on any /flow command, any vibe-flow state, or a live .vibe cursor. NOT for code explanation with no change planned."
+description: >-
+  Use this ALWAYS as the entry point in a repo managed by vibe: invoke it BEFORE reading files,
+  planning, answering design questions, or writing code. It owns the cursor and the precedence and
+  loads the one capability skill the request needs. Trigger on any request to build, add, fix,
+  refactor, review, verify or plan; on "set up vibe", "repair the harness" or "what next"; on any
+  /flow command, any vibe-flow state, or a live .vibe cursor. NOT for code explanation with no
+  change planned.
 user-invocable: true
 argument-hint: "[spec|flow|review|task]"
 allowed-tools: Read, Edit, Write, Bash
