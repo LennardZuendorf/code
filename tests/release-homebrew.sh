@@ -127,13 +127,13 @@ printf 'class ShardsCli < Formula\nend\n' >"$T_OWN/Formula/shards-cli.rb"
 mkdir -p "$T_OWN/Casks"
 printf 'cask "shards" do\nend\n' >"$T_OWN/Casks/shards.rb"
 printf 'name: Verify tap\n' >"$T_OWN/.github/workflows/verify.yml"
-SHARED=(README.md packages.json Formula/shards-cli.rb Casks/shards.rb .github/workflows/verify.yml)
+shared_digests() { for f in README.md packages.json Formula/shards-cli.rb Casks/shards.rb .github/workflows/verify.yml; do digest "$T_OWN/$f"; done; }
 tap_files() { (cd "$1" && find . -type f -not -path './.git/*' | LC_ALL=C sort); }
 files_before="$(tap_files "$T_OWN")"
-before_shared="$(for f in "${SHARED[@]}"; do digest "$T_OWN/$f"; done)"
+before_shared="$(shared_digests)"
 run_hb "$D1" "$T_OWN"
 files_after="$(tap_files "$T_OWN")"
-after_shared="$(for f in "${SHARED[@]}"; do digest "$T_OWN/$f"; done)"
+after_shared="$(shared_digests)"
 [[ $RC -eq 0 && "$before_shared" == "$after_shared" ]] && pass "shared-untouched" "shared tap files are byte-identical after a render" ||
   fail "shared-untouched" "rc=$RC or a shared tap file changed"
 [[ -f "$T_OWN/Formula/vibe-kit.rb" ]] && pass "shared-owned-written" "vibe writes its own Formula/vibe-kit.rb" || fail "shared-owned-written" "no Formula/vibe-kit.rb"
