@@ -17,19 +17,18 @@ pub const START: &str = "<!-- vibe:instructions:start -->";
 pub const END: &str = "<!-- vibe:instructions:end -->";
 /// The title the template puts above the block.
 const TITLE: &str = "# AGENTS.md \u{2014} vibe Engineering Guide";
-/// The comment above the ignore lines.
-const IGNORE_COMMENT: &str = "# vibe runtime state (not memory)";
-/// The runtime paths a repository's own `.gitignore` carries. Deliberately per-file, never a
-/// directory: `.vibe/` also holds committed config (`.vibe/spec.json`, `.vibe/flow.json`,
+/// The comment above the ignore lines. Everything the harness writes at repository scope lives
+/// under `.vibe/run/`, so one directory line hides it all. That directory ignore also hides any
+/// future file put there: a file that must be committed can never live under `.vibe/run/` without
+/// an explicit `!` re-include below it.
+const IGNORE_COMMENT: &str = "# vibe runtime state (not memory): .vibe/run/ is never committed; anything committable there needs an explicit ! re-include";
+/// The runtime paths this repository's own `.gitignore` carries. Deliberately one directory, and
+/// never `.vibe/` itself: that holds committed config (`.vibe/spec.json`, `.vibe/flow.json`,
 /// `.vibe/instruct.json`, `.vibe/blocks/`, `.vibe/providers/` — see
-/// `docs/spec/platform/file-layout.md`), so a blanket `.vibe/` line would make that config
-/// uncommittable. Widening this list is the safe direction; narrowing the pattern is not.
-const IGNORE_LINES: [&str; 4] = [
-    ".vibe/run/",
-    ".vibe/last-inject",
-    ".vibe/spec-session",
-    ".vibe/install-state.json",
-];
+/// `docs/spec/platform/file-layout.md`), so a blanket `.vibe/` line would make it uncommittable.
+/// A repository installed before the layout move keeps its four per-file lines; they are harmless
+/// and uninstall still removes exactly what its record lists, so nothing is deleted here.
+const IGNORE_LINES: [&str; 1] = [".vibe/run/"];
 /// The flow cursor of a repository.
 pub const CURSOR: &str = ".vibe/run/flow/state.json";
 /// Where earlier layouts kept the cursor; a live cursor there must not be shadowed.

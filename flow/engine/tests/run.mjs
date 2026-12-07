@@ -514,7 +514,7 @@ export function makeHookSandbox({ cursor, includeDetect = true, gitInit = false 
 //   <outer>/sub/.agents/skills/vibe/{state.json, state-machine.json, SKILL.md,
 //     scripts/detect-context.sh, evidence/quick.md}
 //   <outer>/sub/src.txt
-//   <outer>/sub/.vibe/last-inject   tracked, so an edit reports the FILE (a
+//   <outer>/sub/.vibe/run/last-inject   tracked, so an edit reports the FILE (a
 //                                   wholly-untracked .vibe/ collapses to one
 //                                   directory row without -uall)
 //
@@ -547,8 +547,8 @@ export function makeNestedSandbox({ cursor, trackProject = true } = {}) {
   const receipt = path.join(vibeDir, 'evidence', 'quick.md');
   writeFileSync(receipt, 'commands + output\n');
   writeFileSync(path.join(dir, 'src.txt'), 'v1\n');
-  mkdirSync(path.join(dir, '.vibe'), { recursive: true });
-  writeFileSync(path.join(dir, '.vibe', 'last-inject'), 'idle\n');
+  mkdirSync(path.join(dir, '.vibe', 'run'), { recursive: true });
+  writeFileSync(path.join(dir, '.vibe', 'run', 'last-inject'), 'idle\n');
 
   if (!trackProject) writeFileSync(path.join(outer, 'README.md'), 'outer\n');
 

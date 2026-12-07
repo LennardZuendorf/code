@@ -87,13 +87,21 @@ fn local_install_seeds_cursor_only_when_absent() {
     let agents = read(&repo.join("AGENTS.md"));
     assert!(agents.contains(START) && agents.contains(END), "{agents}");
     let ignore = read(&repo.join(".gitignore"));
-    for line in [
-        ".vibe/run/",
+    assert_eq!(
+        ignore.lines().filter(|l| *l == ".vibe/run/").count(),
+        1,
+        "{ignore}"
+    );
+    // One directory line, not the pre-layout per-file list: install-state now lives under run/.
+    for old in [
         ".vibe/last-inject",
         ".vibe/spec-session",
         ".vibe/install-state.json",
     ] {
-        assert_eq!(ignore.lines().filter(|l| *l == line).count(), 1, "{ignore}");
+        assert!(
+            !ignore.lines().any(|l| l == old),
+            "{old} must not be a new line: {ignore}"
+        );
     }
     // A live cursor of an earlier layout must not be shadowed by a seeded idle one.
     let other = home.path("legacy-cursor");
@@ -291,14 +299,14 @@ fn local_uninstall_reverses_only_recorded_actions() {
     write(&repo.join(".opencode/plugins/other.ts"), "// mine\n");
     assert_ok(&local(&home, &kit, &repo, &["--opencode"]));
     assert!(repo.join(".opencode/plugins/vibe.ts").is_file());
-    assert!(repo.join(".vibe/install-state.json").is_file());
+    assert!(repo.join(".vibe/run/install-state.json").is_file());
     let out = uninstall_local(&home, &repo, &[]);
     assert_ok(&out);
     assert_eq!(read(&repo.join("AGENTS.md")), prose);
     assert_eq!(read(&repo.join(".gitignore")), "target/\n.vibe/run/\n");
     assert!(!repo.join(".opencode/plugins/vibe.ts").exists());
     assert_eq!(read(&repo.join(".opencode/plugins/other.ts")), "// mine\n");
-    assert!(!repo.join(".vibe/install-state.json").exists());
+    assert!(!repo.join(".vibe/run/install-state.json").exists());
     assert!(
         repo.join(".opencode/plugins").is_dir(),
         "the user's dir stays"
@@ -311,6 +319,56 @@ fn local_uninstall_reverses_only_recorded_actions() {
         "{}",
         again.text()
     );
+}
+
+#[test]
+fn installing_over_a_pre_layout_record_migrates_it() {
+    let (home, kit, repo) = setup("legacy-state-migration");
+    let user = "target/\n";
+    let old_lines = [
+        "# vibe runtime state (not memory)",
+        ".vibe/run/",
+        ".vibe/last-inject",
+        ".vibe/spec-session",
+        ".vibe/install-state.json",
+    ];
+    write(
+        &repo.join(".gitignore"),
+        &format!("{user}{}\n", old_lines.join("\n")),
+    );
+    // Exactly what the pre-layout install recorded: the comment and four lines, and the block.
+    write(
+        &repo.join(".vibe/install-state.json"),
+        "{\"v\":1,\"records\":[{\"kind\":\"lines\",\"path\":\".gitignore\",\"lines\":[\"# vibe runtime state (not memory)\",\".vibe/run/\",\".vibe/last-inject\",\".vibe/spec-session\",\".vibe/install-state.json\"]},{\"kind\":\"block\",\"path\":\"AGENTS.md\"}]}\n",
+    );
+    assert_ok(&local(&home, &kit, &repo, &["--opencode"]));
+    // The record moved, and the lines the old install added are still in it.
+    assert!(
+        !repo.join(".vibe/install-state.json").exists(),
+        "the pre-layout record file is gone"
+    );
+    let moved = read(&repo.join(".vibe/run/install-state.json"));
+    for line in [
+        ".vibe/run/",
+        ".vibe/last-inject",
+        ".vibe/install-state.json",
+    ] {
+        assert!(moved.contains(line), "{line} lost from {moved}");
+    }
+    // The four old lines are never deleted by install; only a record removal takes them.
+    let ignore = read(&repo.join(".gitignore"));
+    for line in old_lines {
+        assert_eq!(
+            ignore.lines().filter(|l| *l == line).count(),
+            1,
+            "{line}: {ignore}"
+        );
+    }
+    // Uninstall removes exactly what the record lists and restores what the user wrote.
+    assert_ok(&uninstall_local(&home, &repo, &[]));
+    assert_eq!(read(&repo.join(".gitignore")), user);
+    assert!(!repo.join("AGENTS.md").exists());
+    assert!(!repo.join(".vibe/run/install-state.json").exists());
 }
 
 #[test]
@@ -329,15 +387,15 @@ fn local_uninstall_removes_the_files_vibe_created() {
 fn local_uninstall_with_empty_records_fails_loudly() {
     let (home, _kit, repo) = setup("local-empty-records");
     let empty = "{\"v\":1,\"records\":[]}\n";
-    write(&repo.join(".vibe/install-state.json"), empty);
+    write(&repo.join(".vibe/run/install-state.json"), empty);
     write(&repo.join("AGENTS.md"), &format!("{START}\nx\n{END}\n"));
     let out = uninstall_local(&home, &repo, &[]);
     assert_eq!(out.code, 1, "{}\n{}", out.text(), out.stderr);
     assert!(out.text().contains("no records"), "{}", out.text());
-    assert_eq!(read(&repo.join(".vibe/install-state.json")), empty);
+    assert_eq!(read(&repo.join(".vibe/run/install-state.json")), empty);
     assert!(read(&repo.join("AGENTS.md")).contains("\nx\n"));
     // A record file that cannot be read is no clean restore either.
-    write(&repo.join(".vibe/install-state.json"), "not json");
+    write(&repo.join(".vibe/run/install-state.json"), "not json");
     assert_eq!(uninstall_local(&home, &repo, &[]).code, 1);
 }
 
@@ -467,7 +525,7 @@ fn legacy_manifest_wiring_removed_user_files_kept() {
     assert_eq!(read(&repo.join("docs/spec/plan.md")), "plan\n");
     assert!(repo.join(".agents/skills/vibe/SKILL.md").is_file());
     // The new install ran: records and the managed block are there.
-    assert!(repo.join(".vibe/install-state.json").is_file());
+    assert!(repo.join(".vibe/run/install-state.json").is_file());
     assert!(read(&repo.join("AGENTS.md")).contains(START));
     // Second run: no manifest, nothing more to migrate.
     let before = tree(&repo);
@@ -694,7 +752,7 @@ fn multicall_names_dispatch_in_the_build_tree_too() {
 // --- fix round 1: record paths, pointer records, coverage ---------------------------------
 
 fn records_file(repo: &Path) -> PathBuf {
-    repo.join(".vibe/install-state.json")
+    repo.join(".vibe/run/install-state.json")
 }
 
 fn global_state(home: &Home) -> PathBuf {
@@ -904,18 +962,12 @@ fn gitignore_lines_match_whole_lines_only() {
     assert_ok(&local(&home, &kit, &repo, &["--opencode"]));
     let ignore = read(&repo.join(".gitignore"));
     assert!(ignore.starts_with(user), "{ignore}");
-    for line in [
-        ".vibe/run/",
-        ".vibe/last-inject",
-        ".vibe/spec-session",
-        ".vibe/install-state.json",
-    ] {
-        assert_eq!(
-            ignore.lines().filter(|l| *l == line).count(),
-            1,
-            "{line}: {ignore}"
-        );
-    }
+    assert_eq!(
+        ignore.lines().filter(|l| *l == ".vibe/run/").count(),
+        1,
+        "{ignore}"
+    );
+    // Old per-file lines are the user's text here and are never re-added by this install.
     let first = tree(&repo);
     assert_ok(&local(&home, &kit, &repo, &["--opencode"]));
     assert_eq!(tree(&repo), first);
@@ -950,9 +1002,9 @@ fn gitignore_never_hides_the_committed_vibe_config() {
     // Ignored: the paths the layout doc calls never-committed runtime state.
     for runtime in [
         ".vibe/run/flow/state.json",
-        ".vibe/last-inject",
-        ".vibe/spec-session",
-        ".vibe/install-state.json",
+        ".vibe/run/last-inject",
+        ".vibe/run/spec-session",
+        ".vibe/run/install-state.json",
     ] {
         assert!(ignored(&repo, runtime), "{runtime} must be ignored");
     }
@@ -1440,7 +1492,7 @@ fn set_key(repo: &Path) -> Option<String> {
 }
 
 fn setting_records(repo: &Path) -> usize {
-    read(&repo.join(".vibe/install-state.json"))
+    read(&repo.join(".vibe/run/install-state.json"))
         .matches("\"kind\": \"setting\"")
         .count()
 }
@@ -1488,7 +1540,7 @@ fn instruction_files_condition_matrix() {
         );
         assert_eq!(setting_records(&repo), usize::from(written), "{name}");
         if written {
-            let st = read(&repo.join(".vibe/install-state.json"));
+            let st = read(&repo.join(".vibe/run/install-state.json"));
             assert!(st.contains(IF_POINTER), "{name}: {st}");
             assert!(st.contains(".claude/settings.json"), "{name}: {st}");
         }
@@ -1567,7 +1619,7 @@ fn uninstall_removes_the_setting_only_when_the_value_is_unchanged() {
     assert_ok(&out);
     assert_eq!(read(&repo.join(".claude/settings.json")), edited);
     assert!(out.text().contains("instructionFiles"), "{}", out.text());
-    assert!(!repo.join(".vibe/install-state.json").exists());
+    assert!(!repo.join(".vibe/run/install-state.json").exists());
 }
 
 /// cloud-install/9 (T5): with no records the refusal stays, names every candidate with its
@@ -1576,7 +1628,7 @@ fn uninstall_removes_the_setting_only_when_the_value_is_unchanged() {
 fn recordless_uninstall_lists_candidates_and_changes_nothing() {
     let (home, _kit, repo) = setup("recordless-candidates");
     write(
-        &repo.join(".vibe/install-state.json"),
+        &repo.join(".vibe/run/install-state.json"),
         "{\"v\":1,\"records\":[]}\n",
     );
     write(&repo.join("AGENTS.md"), &format!("{START}\nx\n{END}\n"));
@@ -1605,7 +1657,7 @@ fn recordless_uninstall_lists_candidates_and_changes_nothing() {
     // A repo with none of the candidates names none.
     let (home, _kit, bare) = setup("recordless-bare");
     write(
-        &bare.join(".vibe/install-state.json"),
+        &bare.join(".vibe/run/install-state.json"),
         "{\"v\":1,\"records\":[]}\n",
     );
     let out = uninstall_local(&home, &bare, &[]);

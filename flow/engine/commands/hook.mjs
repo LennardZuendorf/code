@@ -98,15 +98,15 @@ function toPosix(p) {
 // `recordInject()` writes every turn. That wedges the only blocking tooth in
 // the repo, with no exit but `set-state.sh idle`.
 //
-// Fixed belt AND braces: install.sh gitignores `.vibe/last-inject` alongside
-// the cursor, the evidence dir and the warnings log (step 5), so on a current
-// install git never reports it at all — and this exclusion catches the targets
-// that gitignore cannot: an install made before the marker existed, or one
-// whose `.gitignore` a project edited.
+// Fixed belt AND braces: install.sh gitignores `.vibe/run/`, which holds the
+// cursor, the evidence dir, the warnings log and the inject marker (step 5), so
+// on a current install git never reports the marker at all — and this exclusion
+// catches the targets that gitignore cannot: an install made before the marker
+// existed, or one whose `.gitignore` a project edited.
 //
-// Deliberately NARROW — EXACTLY three paths, all of them written by this
-// harness itself: the evidence directory (as before), the warnings relay log,
-// and the inject marker. Nothing else under `.vibe/` is excluded: a project's
+// Deliberately NARROW — the run directory and the two legacy paths, all written
+// by this harness itself: the evidence directory (as before), the warnings relay
+// log, and the inject marker. Nothing else under `.vibe/` is excluded: a project's
 // own authored blocks (`.vibe/blocks/**`) change what every later turn injects,
 // so editing one after the receipt was written IS a change the receipt no
 // longer describes, and it must still block.
@@ -114,7 +114,7 @@ function toPosix(p) {
 // The paths compared here are PROJECT-relative: gitPorcelain() strips the
 // `rev-parse --show-prefix` of a project that sits below the git toplevel
 // (review-hardening/9). Before that, a nested project's own marker arrived as
-// `sub/.vibe/last-inject` and never matched.
+// `sub/.vibe/run/last-inject` and never matched.
 //
 // That precision is only real because gitPorcelain() asks for `-uall` (see its
 // own note). Without it git collapses a wholly-untracked `.vibe/` to a single
@@ -673,7 +673,7 @@ function cursorStateFeature(vibeDir) {
 // receipt passes), and it cannot distinguish this harness's own runtime marker
 // from a project's authored blocks sitting in the same directory (so excluding
 // one means excluding the other). `-uall` gives one row per file and both
-// properties come back: `.vibe/last-inject` is excluded by name, and
+// properties come back: `.vibe/run/last-inject` is excluded, and
 // `.vibe/blocks/team.md` blocks, on the porcelain git really emits.
 //
 // It also makes the engine STRICTER than the frozen bash oracle

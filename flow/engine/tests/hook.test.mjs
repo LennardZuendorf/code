@@ -299,7 +299,7 @@ test('inject: the recorded key is the cursor the payload was composed FOR, writt
   const sb = makeTriggerSandbox({ flow: 'feature', phase: 'impl', feature: 'demo', updated: '2026-01-01T00:00:00Z' });
   try {
     quietTurn(sb);
-    assertEqual(readFileSync(path.join(sb.dir, '.vibe', 'last-inject'), 'utf8'), 'feature.impl demo\n');
+    assertEqual(readFileSync(path.join(sb.dir, '.vibe', 'run', 'last-inject'), 'utf8'), 'feature.impl demo\n');
   } finally {
     sb.cleanup();
   }
@@ -310,7 +310,7 @@ test('inject: a BROKEN edge marker fails open — the edge payload repeats rathe
   try {
     // A directory where the marker file belongs: unreadable and unwritable, so
     // neither the compare nor the record can succeed on any turn.
-    mkdirSync(path.join(sb.dir, '.vibe', 'last-inject'), { recursive: true });
+    mkdirSync(path.join(sb.dir, '.vibe', 'run', 'last-inject'), { recursive: true });
     for (const turn of [1, 2]) {
       const result = quietTurn(sb);
       assertEqual(result.code, 0, `turn ${turn} must still exit 0`);
@@ -393,7 +393,7 @@ test('inject: a content tree with NO edge channel keeps the raw orders on every 
     // left the marker permanently absent, so cursorChangedSince() answered
     // "moved" forever — a cursor that is always wrong rather than sometimes.
     assertEqual(
-      readFileSync(path.join(sb.dir, '.vibe', 'last-inject'), 'utf8'),
+      readFileSync(path.join(sb.dir, '.vibe', 'run', 'last-inject'), 'utf8'),
       'idle\n',
       'every composed turn records the cursor it was composed for, edge channel or not',
     );
@@ -1550,7 +1550,7 @@ test('vibe-review/11: frontmatter parsing — trimming, NUL bytes, the 32-line w
 //
 // Found on a real install, not theorized: install, one inject turn, then a
 // `*.verify` state with a receipt written moments earlier. `recordInject()`
-// creates `.vibe/last-inject`, nothing gitignored it, and `git status
+// creates `.vibe/run/last-inject`, nothing gitignored it, and `git status
 // --porcelain` collapses the wholly-untracked directory to a single `?? .vibe/`
 // line — which the staleness scan read as "changed after it was written" and
 // BLOCKED, over a path the human never touched. That wedges the only blocking
@@ -1624,13 +1624,13 @@ test('runGateHook predicate 2: the inject marker never stales the receipt, on th
   try {
     // Exactly what one inject turn leaves behind on a target that does not
     // gitignore it (an install made before the marker existed).
-    mkdirSync(path.join(sb.dir, '.vibe'), { recursive: true });
-    writeFileSync(path.join(sb.dir, '.vibe', 'last-inject'), 'quick.verify\n');
+    mkdirSync(path.join(sb.dir, '.vibe', 'run'), { recursive: true });
+    writeFileSync(path.join(sb.dir, '.vibe', 'run', 'last-inject'), 'quick.verify\n');
 
     const porcelain = realPorcelain(sb);
     assertEqual(
       porcelain,
-      '?? .vibe/last-inject\0',
+      '?? .vibe/run/last-inject\0',
       'floor: git enumerates the marker as its own row (this is what -uall buys; plain --porcelain says `?? .vibe/`)',
     );
     assertEqual(
@@ -1650,13 +1650,14 @@ test('runGateHook predicate 2: the inject marker never stales the receipt, on th
 test('runGateHook predicate 2: an authored block under .vibe/blocks STILL stales the receipt (real porcelain)', () => {
   const sb = makeRealGitFixture();
   try {
+    mkdirSync(path.join(sb.dir, '.vibe', 'run'), { recursive: true });
     mkdirSync(path.join(sb.dir, '.vibe', 'blocks'), { recursive: true });
-    writeFileSync(path.join(sb.dir, '.vibe', 'last-inject'), 'quick.verify\n');
+    writeFileSync(path.join(sb.dir, '.vibe', 'run', 'last-inject'), 'quick.verify\n');
     writeFileSync(path.join(sb.dir, '.vibe', 'blocks', 'team.md'), 'authored\n');
 
     assertEqual(
       realPorcelain(sb),
-      '?? .vibe/blocks/team.md\0?? .vibe/last-inject\0',
+      '?? .vibe/blocks/team.md\0?? .vibe/run/last-inject\0',
       'floor: the marker and the authored block are SEPARATE rows — the whole premise of the exclusion',
     );
     const result = gateOnRealGit(sb);
@@ -1670,10 +1671,10 @@ test('runGateHook predicate 2: an authored block under .vibe/blocks STILL stales
 // The shipped install: `.gitignore` carries the marker (install.sh step 5), so
 // git never mentions it at all — and the authored block still blocks.
 test('runGateHook predicate 2: with the marker gitignored, only the authored block reaches the scan', () => {
-  const sb = makeRealGitFixture({ gitignore: '.vibe/last-inject' });
+  const sb = makeRealGitFixture({ gitignore: '.vibe/run/last-inject' });
   try {
-    mkdirSync(path.join(sb.dir, '.vibe'), { recursive: true });
-    writeFileSync(path.join(sb.dir, '.vibe', 'last-inject'), 'quick.verify\n');
+    mkdirSync(path.join(sb.dir, '.vibe', 'run'), { recursive: true });
+    writeFileSync(path.join(sb.dir, '.vibe', 'run', 'last-inject'), 'quick.verify\n');
     assertEqual(realPorcelain(sb), '', 'floor: the belt alone already hides the marker');
     assertEqual(gateOnRealGit(sb).code, 0);
 
@@ -1730,9 +1731,9 @@ test('runGateHook predicate 2: a foreign untracked directory is enumerated per f
 test('runGateHook predicate 2: the marker is excluded in its TRACKED spelling as well', () => {
   const sb = makeRealGitFixture();
   try {
-    mkdirSync(path.join(sb.dir, '.vibe'), { recursive: true });
-    writeFileSync(path.join(sb.dir, '.vibe', 'last-inject'), 'quick.verify\n');
-    assertEqual(gateWithPorcelain(sb, [[' M', '.vibe/last-inject']]).code, 0);
+    mkdirSync(path.join(sb.dir, '.vibe', 'run'), { recursive: true });
+    writeFileSync(path.join(sb.dir, '.vibe', 'run', 'last-inject'), 'quick.verify\n');
+    assertEqual(gateWithPorcelain(sb, [[' M', '.vibe/run/last-inject']]).code, 0);
   } finally {
     sb.cleanup();
   }
@@ -1848,10 +1849,10 @@ test('review-hardening/9: nested project — changes outside it and its own runt
   try {
     sb.withCeiling(() => {
       writeFileSync(path.join(sb.outer, 'other.txt'), 'outside the project\n');
-      writeFileSync(path.join(sb.dir, '.vibe', 'last-inject'), 'quick.verify\n');
+      writeFileSync(path.join(sb.dir, '.vibe', 'run', 'last-inject'), 'quick.verify\n');
       writeFileSync(sb.warnLogPath, 'gate: something\n');
       const top = runCommand('git', ['-C', sb.outer, 'status', '--porcelain', '-uall'], { cwd: sb.outer }).stdout;
-      for (const row of ['?? other.txt', ' M sub/.vibe/last-inject', '?? sub/.agents/skills/vibe/warnings.log']) {
+      for (const row of ['?? other.txt', ' M sub/.vibe/run/last-inject', '?? sub/.agents/skills/vibe/warnings.log']) {
         assert(top.includes(row), `floor: git reports ${JSON.stringify(row)}; got ${JSON.stringify(top)}`);
       }
       assertEqual(

@@ -918,7 +918,7 @@ export function checkContent(ctx, content = loadContent(ctx.root, ctx.vibeDir)) 
 }
 
 // ---------------------------------------------------------------------------
-// Edge detection — `.vibe/last-inject`, the per-project record of which
+// Edge detection — `.vibe/run/last-inject`, the per-project record of which
 // cursor state the last inject already carried the `edge` channels for.
 //
 // The KEY a caller passes in is the cursor state plus feature, one line —
@@ -937,12 +937,12 @@ export function checkContent(ctx, content = loadContent(ctx.root, ctx.vibeDir)) 
 // turn simply finds no stored key and re-emits the edge payload again.
 // ---------------------------------------------------------------------------
 
-export const LAST_INJECT_RELPATH = path.join(VIBE_DIR_RELPATH, 'last-inject');
+export const LAST_INJECT_RELPATH = path.join(VIBE_DIR_RELPATH, 'run', 'last-inject');
 
 // A bad root (not a non-empty string) has no directory to touch at all — NOT
 // '.', which would silently redirect the read/write onto the process's own
 // CWD (fix round 1, Minor: `recordInject(undefined, key)` was writing
-// `./.vibe/last-inject` into whatever directory happened to be current).
+// `./.vibe/run/last-inject` into whatever directory happened to be current).
 // Returns undefined for a bad root; callers below treat that as "there is no
 // file", never as "look in '.'".
 function lastInjectPath(root) {
@@ -989,11 +989,11 @@ export function cursorChangedSince(root, key) {
 }
 
 // recordInject(root, key) — writes the CANONICALIZED `key` to
-// `.vibe/last-inject` atomically (temp file in the same directory, then
+// `.vibe/run/last-inject` atomically (temp file in the same directory, then
 // rename — the pattern json.mjs's writeJsonAtomic uses; this is plain text,
 // one line, not JSON, so it does not route through that JSON-specific
-// writer). Creates `.vibe/` if needed. Every failure — a root with nowhere
-// to write, an unwritable directory, a `.vibe` path blocked by a
+// writer). Creates `.vibe/run/` if needed. Every failure — a root with nowhere
+// to write, an unwritable directory, a `.vibe/run` path blocked by a
 // pre-existing non-directory file, a full disk — is swallowed: this function
 // NEVER throws. Losing one recorded inject is recoverable (the next turn's
 // cursorChangedSince just fails open again); a hook that throws here would

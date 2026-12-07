@@ -16,7 +16,7 @@ Part of [Installer](installer.md).
 
 - Global `state.json`: plugin actions (key `<host>` or `<host>@<repo>`), links, MCP,
   projection hashes. The store `~/.config/vibe` survives uninstall.
-- `<repo>/.vibe/install-state.json`: pointer records `plugin`, `file`, `config` (actions
+- `<repo>/.vibe/run/install-state.json`: pointer records `plugin`, `file`, `config` (actions
   live in global state), `block`, `lines`, `cursor`.
 - `vibe uninstall` reverses recorded actions only. A pointer with no global record exits 1
   with a recovery hint (remove by hand, delete the record file). A missing host CLI drops
@@ -28,6 +28,10 @@ Part of [Installer](installer.md).
 `vibe install --local` on a repo with `.vibe/install-manifest.json` removes exactly the
 actions it lists (`.claude/hooks/*`, `settings.json` merges) and the manifest; copied
 `.agents/skills/*` stay. No manifest, nothing touched. Spec root and cursor are never touched.
+
+The install record lives at `.vibe/run/install-state.json`. A pre-layout
+`.vibe/install-state.json` is read as a fallback and removed once the next install or uninstall
+saves the record under `run/`; the ignore lines that record lists are still removed by uninstall.
 
 ## Embedded flow data
 

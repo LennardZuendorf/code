@@ -60,9 +60,9 @@ fn cursor_and_other_shapes() {
 #[test]
 fn writes_the_session_marker() {
     let p = rooted("session-marker");
-    assert!(!p.join(".vibe/spec-session").exists());
+    assert!(!p.join(".vibe/run/spec-session").exists());
     run(&p, &[]);
-    assert!(p.join(".vibe/spec-session").is_file());
+    assert!(p.join(".vibe/run/spec-session").is_file());
 }
 
 #[test]
@@ -135,7 +135,7 @@ fn symlinked_vibe_dir_is_not_followed() {
     let out = common::spec_stdin(&p, &["hook", "session-start"], &[], &payload(&p));
     assert_eq!(out.code, 0);
     assert!(injected(&serde_json::from_slice(&out.stdout).unwrap()));
-    assert!(!outside.join("spec-session").exists());
+    assert!(!outside.join("run/spec-session").exists());
     let want = format!("{LINE_SYMLINK}.vibe is a symlink");
     assert_eq!(
         out.stderr.lines().filter(|l| *l == want).count(),
@@ -150,13 +150,13 @@ fn symlinked_vibe_dir_is_not_followed() {
 fn symlinked_marker_is_not_followed() {
     let p = rooted("session-link-file");
     common::write(&p, "target.txt", "keep");
-    fs::create_dir_all(p.join(".vibe")).unwrap();
-    std::os::unix::fs::symlink(p.join("target.txt"), p.join(".vibe/spec-session")).unwrap();
+    fs::create_dir_all(p.join(".vibe/run")).unwrap();
+    std::os::unix::fs::symlink(p.join("target.txt"), p.join(".vibe/run/spec-session")).unwrap();
     let out = common::spec_stdin(&p, &["hook", "session-start"], &[], &payload(&p));
     assert_eq!(out.code, 0);
     assert!(injected(&serde_json::from_slice(&out.stdout).unwrap()));
     assert_eq!(fs::read(p.join("target.txt")).unwrap(), b"keep");
-    let want = format!("{LINE_SYMLINK}.vibe/spec-session is a symlink");
+    let want = format!("{LINE_SYMLINK}.vibe/run/spec-session is a symlink");
     assert_eq!(
         out.stderr.lines().filter(|l| *l == want).count(),
         1,
@@ -195,7 +195,7 @@ fn bad_input_still_routes() {
 fn second_run_refreshes_the_marker() {
     let p = rooted("session-mtime");
     run(&p, &[]);
-    let marker = p.join(".vibe/spec-session");
+    let marker = p.join(".vibe/run/spec-session");
     let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
     fs::File::options()
         .write(true)
@@ -229,7 +229,7 @@ fn the_env_root_is_honoured() {
     let (code, v) = run(&p, &[("VIBE_SPEC_ROOT", "custom")]);
     assert_eq!(code, 0);
     assert!(injected(&v), "{v}");
-    assert!(p.join(".vibe/spec-session").is_file());
+    assert!(p.join(".vibe/run/spec-session").is_file());
     let q = common::project("session-env-none");
     common::write(&q, "custom/README.md", "# Spec\n");
     run(&q, &[]);

@@ -1138,7 +1138,7 @@ fn cli_prompt_and_session_start_are_silent_in_a_repo_without_flow() {
         assert_eq!(code, 0, "{err}");
         assert!(out.is_empty(), "{kind}: {}", String::from_utf8_lossy(&out));
         assert!(
-            !proj.join(".vibe/last-inject").exists(),
+            !proj.join(".vibe/run/last-inject").exists(),
             "{kind} wrote state"
         );
     }
@@ -1865,7 +1865,7 @@ fn context_of(out: &[u8]) -> Option<String> {
 /// Forgets what the prompt hook last injected, so a repeat run speaks the same bytes.
 fn forget_injection(parent: &Path) {
     for entry in fs::read_dir(parent).unwrap().flatten() {
-        let _ = fs::remove_file(entry.path().join(".vibe/last-inject"));
+        let _ = fs::remove_file(entry.path().join(".vibe/run/last-inject"));
     }
 }
 

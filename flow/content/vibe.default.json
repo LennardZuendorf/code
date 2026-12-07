@@ -13,7 +13,7 @@
       "blocks": ["flow.level"]
     },
     "user-prompt.edge": {
-      "$comment": "EDGE cadence — only on the turn after the flow cursor moves (tracked in .vibe/last-inject). This channel CARRIES the orders: when it is configured the inject hook stops emitting them separately, which is the whole point of classing the payload.",
+      "$comment": "EDGE cadence — only on the turn after the flow cursor moves (tracked in .vibe/run/last-inject). This channel CARRIES the orders: when it is configured the inject hook stops emitting them separately, which is the whole point of classing the payload.",
       "render": "summary",
       "trigger": "edge",
       "budget": 15,

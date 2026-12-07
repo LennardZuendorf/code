@@ -100,9 +100,9 @@ fn changed_without_git_uses_the_session_marker() {
             .set_modified(t(s))
             .unwrap();
     };
-    write(&p, ".vibe/spec-session", "");
+    write(&p, ".vibe/run/spec-session", "");
     set("docs/spec/a.md", 0);
-    set(".vibe/spec-session", 100);
+    set(".vibe/run/spec-session", 100);
     set("docs/spec/b.md", 200);
     set("docs/spec/README.md", 0);
     let (_, v) = json(&p, &["--changed"]);
@@ -133,12 +133,12 @@ fn hook_validate_post_tool_use() {
 #[test]
 fn hook_validate_stop() {
     let p = tree("vh-stop");
-    write(&p, ".vibe/spec-session", "");
+    write(&p, ".vibe/run/spec-session", "");
     let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
     for f in [
         "docs/spec/a.md",
         "docs/spec/README.md",
-        ".vibe/spec-session",
+        ".vibe/run/spec-session",
     ] {
         fs::File::options()
             .write(true)
