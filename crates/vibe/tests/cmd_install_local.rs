@@ -923,6 +923,62 @@ fn gitignore_lines_match_whole_lines_only() {
     assert_eq!(read(&repo.join(".gitignore")), user);
 }
 
+/// `git check-ignore -q` in `repo`, with the developer's own git config out of the way.
+fn ignored(repo: &Path, rel: &str) -> bool {
+    Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["check-ignore", "-q", "--", rel])
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .status()
+        .unwrap()
+        .success()
+}
+
+/// The repo-scope ignore list must stay surgical. `.vibe/` carries committed config as well as
+/// runtime state (`docs/spec/platform/file-layout.md`: `spec.json`, `flow.json`, `instruct.json`,
+/// `blocks/`, `providers/` are committed; only `run/` and `local/` are not), so a blanket
+/// `.vibe/` line would make that config uncommittable without anything going red — the
+/// install would look correct while `.vibe/spec.json` silently stopped being a tracked file.
+#[test]
+fn gitignore_never_hides_the_committed_vibe_config() {
+    let (home, kit, _) = setup("gitignore-committed");
+    let repo = home.path("guarded-repo");
+    common::git::init_repo(&repo);
+    assert_ok(&local(&home, &kit, &repo, &["--opencode"]));
+    // Ignored: the paths the layout doc calls never-committed runtime state.
+    for runtime in [
+        ".vibe/run/flow/state.json",
+        ".vibe/last-inject",
+        ".vibe/spec-session",
+        ".vibe/install-state.json",
+    ] {
+        assert!(ignored(&repo, runtime), "{runtime} must be ignored");
+    }
+    // Not ignored: the config and blocks a target repo commits.
+    for config in [
+        ".vibe/spec.json",
+        ".vibe/flow.json",
+        ".vibe/instruct.json",
+        ".vibe/blocks/review.md",
+        ".vibe/providers/flow.json",
+    ] {
+        assert!(
+            !ignored(&repo, config),
+            "{config} must stay committable, not ignored"
+        );
+    }
+    // The install's own spec-less record is one of them: it must be visible to `git status` so a
+    // user can commit it, not swallowed by the ignore list. `ls-files --others` names the file
+    // itself; `status --porcelain` collapses a fully-untracked directory to `.vibe/`.
+    let untracked = common::git::git(&repo, &["ls-files", "--others", "--exclude-standard"]);
+    assert!(
+        untracked.lines().any(|l| l == ".vibe/spec.json"),
+        "spec-less mode must be committable; untracked files say:\n{untracked}"
+    );
+}
+
 #[test]
 fn flow_dir_legacy_cursor_blocks_seeding_and_survives() {
     let (home, kit, repo) = setup("legacy-flow-cursor");
