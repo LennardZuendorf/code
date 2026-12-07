@@ -1,4 +1,4 @@
-//! `<repo>/.vibe/install-state.json`: what `vibe install --local` did in one repository.
+//! `<repo>/.vibe/run/install-state.json`: what `vibe install --local` did in one repository.
 //!
 //! Each record is one action. `vibe uninstall --local` reverses these and nothing else.
 //!
@@ -30,6 +30,12 @@ use crate::paths::Paths;
 
 /// The record file of the repository `repo`.
 pub fn file(repo: &Path) -> PathBuf {
+    repo.join(".vibe").join("run").join("install-state.json")
+}
+
+/// Where installs before the layout move kept the record file. Read as a fallback and removed
+/// once the record has been saved at [`file`]; never written.
+fn legacy_file(repo: &Path) -> PathBuf {
     repo.join(".vibe").join("install-state.json")
 }
 
@@ -347,12 +353,11 @@ fn guarded(paths: &Paths, repo: &Path) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// Loads the records of `repo`. `Ok(None)` when the file does not exist; a file that cannot be
-/// read or parsed is an error, never an empty list.
-pub fn load(paths: &Paths, repo: &Path) -> Result<Option<LocalState>, String> {
-    let path = guarded(paths, repo)?;
+/// Reads and parses one record file. `Ok(None)` when it does not exist.
+fn read_state(paths: &Paths, path: &Path) -> Result<Option<LocalState>, String> {
+    paths.guard_parent(path)?;
     let shown = path.display();
-    match fs::symlink_metadata(&path) {
+    match fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{shown}: {e}")),
         Ok(m) if m.file_type().is_symlink() => {
@@ -360,27 +365,51 @@ pub fn load(paths: &Paths, repo: &Path) -> Result<Option<LocalState>, String> {
         }
         Ok(_) => {}
     }
-    let bytes = fs::read(&path).map_err(|e| format!("{shown}: {e}"))?;
+    let bytes = fs::read(path).map_err(|e| format!("{shown}: {e}"))?;
     let text = String::from_utf8(bytes).map_err(|_| format!("{shown}: not valid UTF-8"))?;
     LocalState::parse(&text)
         .map(Some)
         .map_err(|e| format!("{shown}: {e}"))
 }
 
-/// Writes the records of `repo` atomically. An empty list removes the file instead.
+/// Loads the records of `repo`: the current path first, then the pre-layout one. `Ok(None)` when
+/// neither file exists; a file that cannot be read or parsed is an error, never an empty list.
+pub fn load(paths: &Paths, repo: &Path) -> Result<Option<LocalState>, String> {
+    guarded(paths, repo)?;
+    if let Some(state) = read_state(paths, &file(repo))? {
+        return Ok(Some(state));
+    }
+    read_state(paths, &legacy_file(repo))
+}
+
+/// Removes the pre-layout record file once the current one holds. A non-regular file there is not
+/// a record this module wrote, so it is left alone.
+fn remove_legacy(repo: &Path) -> Result<(), String> {
+    let legacy = legacy_file(repo);
+    match fs::symlink_metadata(&legacy) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("{}: {e}", legacy.display())),
+        Ok(m) if !m.file_type().is_file() => Ok(()),
+        Ok(_) => fs::remove_file(&legacy).map_err(|e| format!("{}: {e}", legacy.display())),
+    }
+}
+
+/// Writes the records of `repo` atomically, then removes the pre-layout file if one is still
+/// there. An empty list removes the file instead (and the legacy one).
 pub fn save(paths: &Paths, repo: &Path, state: &LocalState) -> Result<(), String> {
     let path = guarded(paths, repo)?;
     if state.records.is_empty() {
         return match fs::remove_file(&path) {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Ok(()) => remove_legacy(repo),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => remove_legacy(repo),
             Err(e) => Err(format!("{}: {e}", path.display())),
         };
     }
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    vibe_core::fs::write_atomic(&path, state.to_text().as_bytes()).map_err(|e| e.to_string())
+    vibe_core::fs::write_atomic(&path, state.to_text().as_bytes()).map_err(|e| e.to_string())?;
+    remove_legacy(repo)
 }
 
 #[cfg(test)]
@@ -400,7 +429,7 @@ mod tests {
         ));
         s.add(Record::lines(
             ".gitignore",
-            vec![".vibe/run/".into(), ".vibe/last-inject".into()],
+            vec![".vibe/run/".into(), ".vibe/run/last-inject".into()],
             false,
         ));
         s.add(Record::cursor(".vibe/run/flow/state.json"));

@@ -660,13 +660,13 @@ fn local_uninstall_reverses_only_the_named_hosts() {
     assert_ok(&out);
     assert!(!repo.join(".opencode/plugins/vibe.ts").exists());
     // Claude's pointer and the repository's own init stay until the last host goes.
-    let recs = fs::read_to_string(repo.join(".vibe/install-state.json")).unwrap();
+    let recs = fs::read_to_string(repo.join(".vibe/run/install-state.json")).unwrap();
     assert!(recs.contains("\"claude\""), "{recs}");
     assert!(!recs.contains("\"opencode\""), "{recs}");
     assert!(repo.join("AGENTS.md").is_file());
     let out = home.vibe(&["uninstall", "--claude", "--local", r], &[]);
     assert_ok(&out);
-    assert!(!repo.join(".vibe/install-state.json").exists());
+    assert!(!repo.join(".vibe/run/install-state.json").exists());
     assert!(!repo.join("AGENTS.md").exists());
     // A host with no pointer here is a note, not a failure.
     let out = home.vibe(&["uninstall", "--omp", "--local", r], &[]);
@@ -877,7 +877,7 @@ fn setting_reversal_fails_on_symlink_unreadable_or_invalid_json() {
             out.text()
         );
         assert!(
-            r.join(".vibe/install-state.json").exists(),
+            r.join(".vibe/run/install-state.json").exists(),
             "{case}: the records stay for a re-run"
         );
         if case == "symlink" {
@@ -929,7 +929,7 @@ fn a_refused_local_setting_reversal_changes_nothing_and_a_rerun_finishes() {
     let (agents, ignore, records) = (
         snap("AGENTS.md"),
         snap(".gitignore"),
-        snap(".vibe/install-state.json"),
+        snap(".vibe/run/install-state.json"),
     );
     let global = fs::read(state_path(&home)).unwrap();
     clear_claude_log(&home);
@@ -938,13 +938,13 @@ fn a_refused_local_setting_reversal_changes_nothing_and_a_rerun_finishes() {
     assert_eq!(calls(&home), Vec::<String>::new(), "no plugin CLI call");
     assert_eq!(snap("AGENTS.md"), agents);
     assert_eq!(snap(".gitignore"), ignore);
-    assert_eq!(snap(".vibe/install-state.json"), records);
+    assert_eq!(snap(".vibe/run/install-state.json"), records);
     assert_eq!(fs::read(state_path(&home)).unwrap(), global);
     fs::remove_file(&file).unwrap();
     fs::rename(&other, &file).unwrap();
     let out = home.vibe(&["uninstall", "--local", rs], &[]);
     assert_eq!(out.code, 0, "{}\n{}", out.text(), out.stderr);
-    assert!(!r.join(".vibe/install-state.json").exists());
+    assert!(!r.join(".vibe/run/install-state.json").exists());
 }
 
 // cloud-install/15 review nit: a reversal keeps the trailing newline an install writes.

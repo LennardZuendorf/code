@@ -198,7 +198,8 @@ fn bootstrap_matches_install_sh_on_shared_files() {
         .join("\n");
     assert!(!task_stanza.is_empty(), "task ignore stanza is empty");
     // By design the two differ in location: the repo-local install edits the tracked
-    // `.gitignore` (which also lists `last-inject`, `spec-session` and `install-state.json`),
+    // `.gitignore` (which also lists `last-inject`, `spec-session` and `install-state.json`
+    // in pre-layout installs),
     // while the task bootstrap ignores the run directory, which holds the cursor, through the
     // worktree's `info/exclude` so it never edits a tracked file. The run-directory line itself
     // (anchored in the exclude file) must match.

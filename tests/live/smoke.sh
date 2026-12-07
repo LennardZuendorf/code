@@ -489,7 +489,7 @@ residue_re() { # <home|repo>
   local common
   case "$1" in
     home) common='^\./\.config/vibe/' ;;
-    repo) common='^\./\.vibe/(run/|last-inject|spec-session)' ;; # the cursor is the user's; run/ is runtime state
+    repo) common='^\./\.vibe/run/' ;; # the cursor is the user's; run/ is runtime state
   esac
   case "$HOST:$1" in
     claude:home) echo "$common|^\./\.claude/(\.claude\.json|backups/|settings\.json |plugins/(installed_plugins|known_marketplaces)\.json |plugins/cache/vibe/)" ;;
@@ -526,7 +526,7 @@ residue_clean() {
   local dir="$1" bad="" f
   while IFS= read -r f; do
     case "$f" in
-      ./.config/vibe/* | ./.claude/plugins/cache/* | ./.claude/backups/* | ./.claude/.claude.json | ./.vibe/run/* | ./.vibe/last-inject | ./.omp/logs/* | ./.factory/logs/*) continue ;;
+      ./.config/vibe/* | ./.claude/plugins/cache/* | ./.claude/backups/* | ./.claude/.claude.json | ./.vibe/run/* | ./.omp/logs/* | ./.factory/logs/*) continue ;;
     esac
     if grep -qi vibe "$dir/$f" 2>/dev/null; then bad="$bad $f"; fi
   done <"$T/out/$3.residue"
@@ -604,10 +604,10 @@ leg_local() {
     show "$ERR"
   fi
   show "$OUT" 14
-  if [ -f "$r/.vibe/run/flow/state.json" ] && [ -f "$r/AGENTS.md" ] && [ -f "$r/.vibe/install-state.json" ]; then
+  if [ -f "$r/.vibe/run/flow/state.json" ] && [ -f "$r/AGENTS.md" ] && [ -f "$r/.vibe/run/install-state.json" ]; then
     pass local-init "repo init: AGENTS.md block, flow cursor, install-state.json"
   else
-    fail local-init "repo init files missing (AGENTS.md, .vibe/run/flow/state.json, .vibe/install-state.json)"
+    fail local-init "repo init files missing (AGENTS.md, .vibe/run/flow/state.json, .vibe/run/install-state.json)"
   fi
   # A bare repo: the flow data comes from the binary, so the flow must work right after install.
   run "$r" - vibe flow state set feature.design smoke

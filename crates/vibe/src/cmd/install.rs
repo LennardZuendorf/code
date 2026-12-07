@@ -684,7 +684,7 @@ fn plugin_records(state: &State, harnesses: &[Harness], repo: &Path) -> Vec<Reco
     out
 }
 
-/// Keeps `<repo>/.vibe/install-state.json` in step with what holds on disk now: every
+/// Keeps `<repo>/.vibe/run/install-state.json` in step with what holds on disk now: every
 /// expected record that holds is added, nothing is dropped. Returns the line to print when it
 /// was written.
 fn record_local(

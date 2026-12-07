@@ -734,6 +734,9 @@ fn run_local(
     }
     if rest.is_empty() {
         localstate::save(paths, repo, &LocalState::default())?;
+        // The record now lives under `run/`; drop each directory that the removal emptied, from
+        // the deepest up. A cursor keeps `run/` (and so `.vibe/`) in place.
+        let _ = fs::remove_dir(repo.join(".vibe/run"));
         let _ = fs::remove_dir(repo.join(".vibe"));
         outcome.applied.push(line);
         return Ok(outcome);
@@ -748,7 +751,7 @@ fn run_local(
     }
     Ok(outcome)
 }
-/// Runs `vibe uninstall --local`: reverses the records of `<repo>/.vibe/install-state.json`
+/// Runs `vibe uninstall --local`: reverses the records of `<repo>/.vibe/run/install-state.json`
 /// and nothing else. The spec root and the flow cursor are never touched. A record file with
 /// no records is a failure, not a clean restore. A failed or refused step keeps the records,
 /// so a re-run finishes the job.

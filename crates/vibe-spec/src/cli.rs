@@ -124,7 +124,7 @@ enum Command {
         /// Same as `--format json`.
         #[arg(long)]
         json: bool,
-        /// Keep the findings of files changed in git (or since `.vibe/spec-session`), and of the tree.
+        /// Keep the findings of files changed in git (or since `.vibe/run/spec-session`), and of the tree.
         #[arg(long, conflicts_with = "file")]
         changed: bool,
         /// Keep only this file's findings.

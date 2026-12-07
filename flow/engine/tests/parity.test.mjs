@@ -1224,7 +1224,7 @@ for (const mode of JQ_MODES) {
       sb.withCeiling(() => {
         writeFileSync(path.join(sb.dir, 'src.txt'), 'v2\n');
         const freshRuntime = () => {
-          writeFileSync(path.join(sb.dir, '.vibe', 'last-inject'), 'quick.verify\n');
+          writeFileSync(path.join(sb.dir, '.vibe', 'run', 'last-inject'), 'quick.verify\n');
           writeFileSync(sb.warnLogPath, 'gate: something\n');
         };
         assertDivergentRow('nested', threeWay(sb, mode, freshRuntime), 'src.txt');
@@ -1241,12 +1241,12 @@ for (const mode of JQ_MODES) {
     try {
       sb.withCeiling(() => {
         const freshRuntime = () => {
-          writeFileSync(path.join(sb.dir, '.vibe', 'last-inject'), 'quick.verify\n');
+          writeFileSync(path.join(sb.dir, '.vibe', 'run', 'last-inject'), 'quick.verify\n');
           writeFileSync(sb.warnLogPath, 'gate: something\n');
         };
         freshRuntime();
         const rows = runCommand('git', ['status', '--porcelain', '-z', '--', '.'], { cwd: sb.dir }).stdout;
-        for (const row of [' M sub/.vibe/last-inject', '?? sub/.agents/skills/vibe/warnings.log']) {
+        for (const row of [' M sub/.vibe/run/last-inject', '?? sub/.agents/skills/vibe/warnings.log']) {
           assert(rows.includes(`${row}\0`), `floor: git reports ${JSON.stringify(row)} per file; got ${JSON.stringify(rows)}`);
         }
         const legs = threeWay(sb, mode, freshRuntime);
