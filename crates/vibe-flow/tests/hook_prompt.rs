@@ -156,12 +156,15 @@ fn prompt_missing_or_corrupt_marker_reads_as_moved() {
     let root = flow_root("prompt-marker");
     cursor(&root, "feature.design", Some("auth"));
     let _ = turn(&root);
-    assert!(root.join(".vibe/last-inject").is_file(), "marker recorded");
-    fs::write(root.join(".vibe/last-inject"), "").unwrap();
+    assert!(
+        root.join(".vibe/run/last-inject").is_file(),
+        "marker recorded"
+    );
+    fs::write(root.join(".vibe/run/last-inject"), "").unwrap();
     assert!(turn(&root).contains("skill=vibe"), "empty marker re-emits");
-    fs::remove_file(root.join(".vibe/last-inject")).unwrap();
+    fs::remove_file(root.join(".vibe/run/last-inject")).unwrap();
     assert!(turn(&root).contains("skill=vibe"), "absent marker re-emits");
-    fs::write(root.join(".vibe/last-inject"), [0xff, 0xfe, b'\n']).unwrap();
+    fs::write(root.join(".vibe/run/last-inject"), [0xff, 0xfe, b'\n']).unwrap();
     assert!(
         turn(&root).contains("skill=vibe"),
         "corrupt marker re-emits"
@@ -422,19 +425,19 @@ fn session_start_startup_resets_edge_marker() {
     cursor(&root, "feature.design", Some("auth"));
     assert!(turn(&root).contains("skill=vibe"), "edge on the first turn");
     assert!(!turn(&root).contains("skill=vibe"), "consumed");
-    assert!(root.join(".vibe/last-inject").is_file());
+    assert!(root.join(".vibe/run/last-inject").is_file());
 
     // A new session (startup, clear or compact) at the unchanged cursor.
     for source in ["startup", "clear", "compact"] {
         let _ = turn(&root);
-        assert!(root.join(".vibe/last-inject").is_file());
+        assert!(root.join(".vibe/run/last-inject").is_file());
         let out = session_start(
             &paths_for(&root),
             format!("{{\"source\":\"{source}\"}}").as_bytes(),
         );
         assert_eq!(out.code, 0);
         assert!(
-            !root.join(".vibe/last-inject").exists(),
+            !root.join(".vibe/run/last-inject").exists(),
             "{source} must reset the marker"
         );
         // The orders re-emit once, then stay quiet again.
@@ -449,7 +452,7 @@ fn session_start_startup_resets_edge_marker() {
     // An absent or unreadable source is not a resume: it resets too.
     let _ = turn(&root);
     let _ = session_start(&paths_for(&root), b"not json");
-    assert!(!root.join(".vibe/last-inject").exists());
+    assert!(!root.join(".vibe/run/last-inject").exists());
 }
 
 #[test]
@@ -457,10 +460,13 @@ fn session_start_resume_keeps_edge_marker() {
     let root = flow_root("session-resume-keeps");
     cursor(&root, "feature.design", Some("auth"));
     let _ = turn(&root);
-    let before = fs::read(root.join(".vibe/last-inject")).unwrap();
+    let before = fs::read(root.join(".vibe/run/last-inject")).unwrap();
     let out = session_start(&paths_for(&root), br#"{"source":"resume"}"#);
     assert_eq!(out.code, 0);
-    assert_eq!(fs::read(root.join(".vibe/last-inject")).unwrap(), before);
+    assert_eq!(
+        fs::read(root.join(".vibe/run/last-inject")).unwrap(),
+        before
+    );
     assert!(
         !turn(&root).contains("skill=vibe"),
         "resume must not re-emit"
@@ -473,12 +479,13 @@ fn session_start_never_resets_through_a_link() {
     let root = flow_root("session-reset-link");
     cursor(&root, "feature.design", Some("auth"));
     let elsewhere = support::scratch("session-reset-link-target");
-    fs::write(elsewhere.join("last-inject"), "feature.design auth\n").unwrap();
+    fs::create_dir_all(elsewhere.join("run")).unwrap();
+    fs::write(elsewhere.join("run/last-inject"), "feature.design auth\n").unwrap();
     fs::remove_dir_all(root.join(".vibe")).unwrap();
     std::os::unix::fs::symlink(&elsewhere, root.join(".vibe")).unwrap();
     let _ = session_start(&paths_for(&root), br#"{"source":"startup"}"#);
     assert!(
-        elsewhere.join("last-inject").is_file(),
-        "removed through a link"
+        elsewhere.join("run/last-inject").is_file(),
+        "reset the marker through a linked .vibe"
     );
 }

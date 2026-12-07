@@ -308,8 +308,8 @@ your-repo/                     # after `vibe install --local`
 ├── .claude/ .codex/ .factory/ # per host: project plugin registration and settings (the plugin carries the hooks)
 ├── .opencode/ …               # OpenCode and OMP: the vibe.ts hook shim and commands
 ├── .agents/skills/            # spec, using-spec, vibe (materialized from the binary)
-├── .vibe/install-state.json   # what this install created; `vibe uninstall --local` reverses it
-├── .vibe/run/flow/state.json  # the flow cursor (gitignored)
+├── .vibe/run/                 # runtime only, gitignored: install record, flow cursor, markers
+├── .vibe/install-state.json   # (pre-layout installs; read, migrated under run/ on the next install)
 ├── docs/spec/                 # your durable project memory (never touched by install)
 └── AGENTS.md                  # merged instructions block (CLAUDE.md may symlink here)
 ```

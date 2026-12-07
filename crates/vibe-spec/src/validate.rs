@@ -94,7 +94,7 @@ fn under_root(project: &Path, display: &str, cwd: &Path, file: &str) -> Option<S
 }
 
 /// The files `--changed` keeps, project-relative. Git first; without a work
-/// tree, files under the root newer than `.vibe/spec-session`; without that
+/// tree, files under the root newer than `.vibe/run/spec-session`; without that
 /// marker, None (every file).
 fn changed_set(
     cx: &crate::api::Execution<'_>,
@@ -124,7 +124,7 @@ fn changed_set(
                 .collect(),
         );
     }
-    let since = std::fs::metadata(project.join(".vibe/spec-session"))
+    let since = std::fs::metadata(project.join(".vibe/run/spec-session"))
         .and_then(|m| m.modified())
         .ok()?;
     let mut out = BTreeSet::new();

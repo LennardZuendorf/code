@@ -185,7 +185,7 @@ injected on *this* turn. Three classes, and a channel that declares none is
 | Trigger | Fires | Why |
 |---|---|---|
 | `level` | **every turn** | standing facts. This is the only payload that pays prompt-cache rent on every turn, so it stays tiny and byte-stable |
-| `edge` | only on the turn **after the flow cursor moves** | the expensive payload — the full orders. The cursor key of the last inject is recorded in `.vibe/last-inject`; a missing or unreadable marker means "everything is an edge", so a first inject after install still carries the orders |
+| `edge` | only on the turn **after the flow cursor moves** | the expensive payload — the full orders. The cursor key of the last inject is recorded in `.vibe/run/last-inject`; a missing or unreadable marker means "everything is an edge", so a first inject after install still carries the orders |
 | `event` | only on a turn where **something happened** | a drift nudge or queued warnings. Worth saying when it occurred, worth nothing when it did not |
 
 | Channel | Trigger | Form | Default blocks |
@@ -241,9 +241,9 @@ under `placeholders`. An unknown placeholder stays literal and `--check` reports
 Degrade: no content tree, a malformed `vibe.json`, or no `node` means less
 injected text — never a failed hook. `--check` is the only place those errors
 become a non-zero exit. Edge detection fails **open**: an absent, unreadable,
-empty or corrupt `.vibe/last-inject` reads as "the cursor moved", so the worst
-case is one extra turn of the full orders. `install.sh` gitignores that marker
-alongside the cursor, the evidence receipts and the warnings log.
+empty or corrupt `.vibe/run/last-inject` reads as "the cursor moved", so the worst
+case is one extra turn of the full orders. `install.sh` gitignores `.vibe/run/`,
+which holds the cursor, the receipts, the warnings log and that marker.
 
 The `agents-md` channel is the one that must survive a **node-less** target,
 because on a hookless host `AGENTS.md` is the only carrier there is. So
@@ -407,7 +407,7 @@ The flow half. Addressed at runtime under `.agents/skills/flow/`.
 | [content/vibe.default.json](content/vibe.default.json) | shipped channel + block defaults (a project's `vibe.json` merges over it) |
 | [content/blocks/](content/blocks) | shipped content blocks (flow level/edge/invariants, style, delegation) |
 | [engine/](engine) | legacy Node engine, kept as the live twin of the frozen JS oracles (`oracles/check.sh`); not shipped — the `vibe` binary serves `vibe flow …` |
-| `.vibe/last-inject` *(project root)* | edge-detection marker — gitignored runtime state, like the cursor |
+| `.vibe/run/last-inject` *(project root)* | edge-detection marker — gitignored runtime state, like the cursor |
 | [scripts/](scripts/) | the scripts above |
 | [reference/deps.json](reference/deps.json) | dependency manifest (the table above) |
 | [reference/adapters.json](reference/adapters.json) | adapter definitions consumed by setup / merge |

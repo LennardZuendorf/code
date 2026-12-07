@@ -17,7 +17,7 @@
 //!
 //! Emission order: drift, level, edge, event channel, standing rules, warnings.
 //!
-//! Edge detection is the one-line marker `.vibe/last-inject` holding
+//! Edge detection is the one-line marker `.vibe/run/last-inject` holding
 //! `<state> <feature>`. Fail-open by design, the inverse of the guard's
 //! fail-closed: an absent, unreadable or corrupt marker reads as "moved", which
 //! costs one extra edge payload and never loses one. It is written only after
@@ -180,7 +180,7 @@ fn edge_text(paths: &FlowPaths, state: &str, feature: &str, machine: Option<&Mac
 // ---------------------------------------------------------------------------
 
 fn marker_path(paths: &FlowPaths) -> PathBuf {
-    paths.root().join(".vibe").join("last-inject")
+    paths.root().join(".vibe").join("run").join("last-inject")
 }
 
 /// The one producer of the canonical key, used by writer and reader alike: a
@@ -198,17 +198,33 @@ fn cursor_moved(paths: &FlowPaths, key: &str) -> bool {
     stored.is_empty() || stored != key
 }
 
+/// True when `path` (under `root`) or any directory between the two is a symlink. The hook
+/// never writes or removes a marker through one: that would leave files outside the project.
+fn crosses_link(root: &Path, path: &Path) -> bool {
+    let Ok(rel) = path.strip_prefix(root) else {
+        return true;
+    };
+    let mut cur = root.to_path_buf();
+    for comp in rel.components() {
+        cur.push(comp.as_os_str());
+        if std::fs::symlink_metadata(&cur).is_ok_and(|m| m.file_type().is_symlink()) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Best-effort: a marker that cannot be written costs one extra edge payload.
 /// Never writes through a link, never fails the hook.
 fn record_marker(paths: &FlowPaths, key: &str) {
     let marker = marker_path(paths);
+    if crosses_link(paths.root(), &marker) {
+        return;
+    }
     let Some(dir) = marker.parent() else {
         return;
     };
-    let is_link = |path: &Path| {
-        std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
-    };
-    if is_link(dir) || is_link(&marker) || std::fs::create_dir_all(dir).is_err() {
+    if std::fs::create_dir_all(dir).is_err() {
         return;
     }
     let _ = write_atomic(&marker, format!("{key}\n").as_bytes());
@@ -219,13 +235,7 @@ fn record_marker(paths: &FlowPaths, key: &str) {
 /// through a link: a linked `.vibe` or a linked marker is left alone.
 fn reset_marker(paths: &FlowPaths) {
     let marker = marker_path(paths);
-    let Some(dir) = marker.parent() else {
-        return;
-    };
-    let is_link = |path: &Path| {
-        std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
-    };
-    if is_link(dir) || is_link(&marker) {
+    if crosses_link(paths.root(), &marker) {
         return;
     }
     let _ = std::fs::remove_file(&marker);

@@ -99,7 +99,7 @@ Global is the default: `~/.config/vibe` projected into each host's user-level co
 `vibe install --local [DIR]` adds a repository-scoped projection for `DIR` (the git root of the
 current directory when omitted): the host's normal *project* config, the managed `AGENTS.md` block
 and seeded flow cursor in the repository, skills under `.agents/skills/`, and the actions recorded
-in `.vibe/install-state.json`. The store stays global; the local projection is what changes per
+in `.vibe/run/install-state.json`. The store stays global; the local projection is what changes per
 repository. A global `vibe config sync` does not refresh a local projection — re-run `vibe install
 --local` in that repository after a store edit.
 

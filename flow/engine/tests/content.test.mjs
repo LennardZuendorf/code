@@ -1051,7 +1051,7 @@ test("shipped: the repo's own AGENTS.md vibe:rules block is in sync with the age
 });
 
 // ---------------------------------------------------------------------------
-// Edge detection — `.vibe/last-inject`
+// Edge detection — `.vibe/run/last-inject`
 // ---------------------------------------------------------------------------
 
 // The documented key shape: cursor state plus feature, one line — built from
@@ -1148,7 +1148,7 @@ test('content: a bad root (not a non-empty string) never touches the process CWD
 test('content: a MISSING last-inject file is fail-open true (a first inject after install must carry the full orders)', () => {
   const sb = makeHookSandbox();
   try {
-    assert(!existsSync(path.join(sb.dir, '.vibe', 'last-inject')), 'precondition: nothing has ever been recorded');
+    assert(!existsSync(path.join(sb.dir, '.vibe', 'run', 'last-inject')), 'precondition: nothing has ever been recorded');
     assertEqual(cursorChangedSince(sb.dir, 'anything'), true);
   } finally {
     sb.cleanup();
@@ -1158,7 +1158,7 @@ test('content: a MISSING last-inject file is fail-open true (a first inject afte
 test('content: an UNREADABLE last-inject (a directory sits where the file should be) is fail-open true, never throws', () => {
   const sb = makeHookSandbox();
   try {
-    mkdirSync(path.join(sb.dir, '.vibe', 'last-inject'), { recursive: true });
+    mkdirSync(path.join(sb.dir, '.vibe', 'run', 'last-inject'), { recursive: true });
     assertEqual(cursorChangedSince(sb.dir, 'anything'), true);
   } finally {
     sb.cleanup();
@@ -1168,8 +1168,8 @@ test('content: an UNREADABLE last-inject (a directory sits where the file should
 test('content: an EMPTY last-inject is fail-open true', () => {
   const sb = makeHookSandbox();
   try {
-    mkdirSync(path.join(sb.dir, '.vibe'), { recursive: true });
-    writeFileSync(path.join(sb.dir, '.vibe', 'last-inject'), '');
+    mkdirSync(path.join(sb.dir, '.vibe', 'run'), { recursive: true });
+    writeFileSync(path.join(sb.dir, '.vibe', 'run', 'last-inject'), '');
     assertEqual(cursorChangedSince(sb.dir, 'anything'), true);
   } finally {
     sb.cleanup();
@@ -1179,8 +1179,8 @@ test('content: an EMPTY last-inject is fail-open true', () => {
 test('content: a CORRUPT last-inject (garbage bytes, never a real key) is fail-open true', () => {
   const sb = makeHookSandbox();
   try {
-    mkdirSync(path.join(sb.dir, '.vibe'), { recursive: true });
-    writeFileSync(path.join(sb.dir, '.vibe', 'last-inject'), Buffer.from([0x00, 0x01, 0xff, 0xfe, 0x0a]));
+    mkdirSync(path.join(sb.dir, '.vibe', 'run'), { recursive: true });
+    writeFileSync(path.join(sb.dir, '.vibe', 'run', 'last-inject'), Buffer.from([0x00, 0x01, 0xff, 0xfe, 0x0a]));
     assertEqual(cursorChangedSince(sb.dir, 'anything'), true);
   } finally {
     sb.cleanup();
@@ -1210,7 +1210,7 @@ test('content: recordInject writes atomically — no stray temp file survives a 
   const sb = makeHookSandbox();
   try {
     recordInject(sb.dir, keyFor(sb));
-    const entries = readdirSync(path.join(sb.dir, '.vibe'));
+    const entries = readdirSync(path.join(sb.dir, '.vibe', 'run'));
     assertEqual(entries, ['last-inject'], 'only the final file remains, no .tmp leftovers');
   } finally {
     sb.cleanup();
@@ -1492,7 +1492,7 @@ test('review-hardening/11: the .vibe/blocks root itself symlinked outside the re
   const out = makeEscapeFixture();
   const sb = makeContentSandbox({ defaults: LEAK_DEFAULTS, blocks: { 'a/one.md': BLOCK('a.one', 'A summary') } });
   try {
-    mkdirSync(path.join(sb.dir, '.vibe'), { recursive: true });
+    mkdirSync(path.join(sb.dir, '.vibe', 'run'), { recursive: true });
     const link = path.join(sb.dir, '.vibe', 'blocks');
     symlinkSync(out.dir, link);
     const content = loadContent(sb.dir, sb.vibeDir);

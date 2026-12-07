@@ -855,8 +855,10 @@ fn predicate_tdd(state: &str, changed: &str) -> Option<String> {
     None
 }
 
-/// The paths this harness itself writes on the turns it is gating. Exactly
-/// three, so a project's own `.vibe/blocks/**` still counts as a change.
+/// The paths this harness itself writes on the turns it is gating. `run/` covers the cursor,
+/// evidence and the inject marker, so a project's own `.vibe/blocks/**` still counts as a change.
+/// The bare marker stays excluded as the pre-layout location, so an install upgraded in place
+/// does not wedge the gate on a stale one.
 fn own_runtime_state(paths: &FlowPaths, path: &str) -> bool {
     let evidence = paths.posix_relative(&paths.legacy_evidence_dir());
     if path.starts_with(".vibe/run/")
@@ -1883,7 +1885,7 @@ mod tests {
         let tree = tree_from(
             true,
             Status::Output(
-                b"?? .agents/skills/vibe/evidence/feature-auth.md\0?? .agents/skills/vibe/warnings.log\0?? .vibe/last-inject\0"
+                b"?? .agents/skills/vibe/evidence/feature-auth.md\0?? .agents/skills/vibe/warnings.log\0?? .vibe/run/last-inject\0"
                     .to_vec(),
             ),
         );

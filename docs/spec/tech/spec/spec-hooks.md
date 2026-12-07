@@ -31,7 +31,7 @@ the spec tooth are independent: both must allow.
 
 `validate --changed` keeps the findings of changed spec files from `git status
 --porcelain=v1 -z --untracked-files=all`, falls back to mtime against
-`.vibe/spec-session`, and keeps tree-level findings. `validate --file <path>`
+`.vibe/run/spec-session`, and keeps tree-level findings. `validate --file <path>`
 keeps one file's findings. `--format hook` prints hook JSON. Validate hooks
 always exit 0.
 These limits bound validation work, not managed cleanup.
@@ -41,7 +41,7 @@ Unmanaged external lint keeps its fast timeout.
 
 Router: `hook session-start` prints the root `vibe` skill's `vibe:route` block
 inside `<EXTREMELY_IMPORTANT>`, shaped for Claude, Cursor or generic hosts. It
-touches `.vibe/spec-session` and never writes through a symlink.
+touches `.vibe/run/spec-session` and never writes through a symlink.
 
 Tooth (D47): `hook guard` exits 2 with one stderr line when the target is
 under the spec root, is `.vibe/spec.json`, or is under
