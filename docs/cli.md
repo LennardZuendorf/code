@@ -135,3 +135,13 @@ bash tests/run.sh       # the full suite; must reach ALL SUITES PASSED
 ```
 
 The suite covers the spec, flow, adapters, hook shims, engine, oracles, contracts, literal checks, skills, bootstrap, release and live `vibe-spec` checks. CI runs it on Linux and macOS, alongside `shellcheck`, strict spec validation and drift checks.
+
+To run one group of suites — what CI does, so no single job is the queue's bottleneck — set `VIBE_SUITES` to any subset of those names:
+
+```bash
+VIBE_SUITES="flow adapters hookshim" bash tests/run.sh   # one shard
+```
+
+A shard prints its selection in the header, reports `ALL SHARD SUITES PASSED`, and
+skips the live `vibe-spec` checks (CI runs those in its own `spec — validate` job).
+An unknown suite name exits 2, so a typo cannot quietly pass by running nothing.

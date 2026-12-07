@@ -1248,3 +1248,9 @@ Tags make entries retrievable — scan for tags matching the work in hand.
 **Rule:** After restoring a mutant, `touch` the file (or write it fresh) so it is newer than the last build; confirm the real tree passes on a forced rebuild before trusting any mutant verdict.
 **Tags:** testing, mutation-testing, cargo, verification
 **Date:** 2026-12-04
+
+### Split a CI job by measured cost, not by directory
+**Pattern:** The `shellcheck + suites + validate` job took 20.5 min while every other leg finished in under 7. Its own log says where the time was: the twelve suites 7.2 min (flow 3.4, engine 3.1), two engine variants 6.0, a full hermeticity rerun 6.8 — while shellcheck, the frozen oracles, the contracts goldens and the live validation were under 20 s together. Splitting "by directory" (skills / flow / spec / install) would have kept flow and engine, 89% of the suite time, inside one leg.
+**Rule:** Read per-step timings out of the job's own log before splitting it, and cut where the time actually is. The shard selector must reject an unknown suite name with a non-zero exit, and a shard must print that it is a subset: a green shard is a claim about its own suites, never about the whole gate.
+**Tags:** ci, wall-clock, testing, github-actions
+**Date:** 2026-12-06
