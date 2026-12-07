@@ -2,11 +2,17 @@ name: clean-install
 
 # Clean-machine check (#113, #39): on an ephemeral runner with no Rust toolchain on PATH, install
 # the published release through the curl one-liner, then walk the install lifecycle.
-# Run it after the owner has published a release:
-#   gh workflow run clean-install.yml -f tag=v0.4.0-rc
 # The tag selects both the install.sh revision and the release assets, so they always match.
+#
+# It runs automatically when a release is published. That trigger is the point: this workflow
+# existed for months with `workflow_dispatch` alone and had **zero runs**, so neither v0.4.0 nor
+# v0.5.0 had ever been proven installable on a machine without Rust. A gate nobody triggers is
+# not a gate — it cannot report its own failure. Manual runs stay for re-checking an old tag:
+#   gh workflow run clean-install.yml -f tag=v0.4.0-rc
 
 on:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -31,7 +37,8 @@ jobs:
       # real home; the runner is an ephemeral VM, so installing into it is safe.
       - name: Install from the release, then install, doctor, re-install, uninstall
         env:
-          TAG: ${{ inputs.tag }}
+          # A release event carries the tag in its payload; a manual run passes it as an input.
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
           REPO: ${{ github.repository }}
         shell: bash
         run: |
