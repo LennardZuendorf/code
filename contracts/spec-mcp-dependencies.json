@@ -1527,7 +1527,7 @@
         ]
       },
       {
-        "package": "serde_json@1.0.154",
+        "package": "serde_json@1.0.157",
         "name": "serde_json",
         "kinds": [
           {
@@ -1635,7 +1635,7 @@
         ]
       },
       {
-        "package": "serde_json@1.0.154",
+        "package": "serde_json@1.0.157",
         "name": "serde_json",
         "kinds": [
           {
@@ -1726,7 +1726,7 @@
         ]
       },
       {
-        "package": "serde_json@1.0.154",
+        "package": "serde_json@1.0.157",
         "name": "serde_json",
         "kinds": [
           {
@@ -1923,7 +1923,7 @@
   },
   {
     "name": "serde_json",
-    "version": "1.0.154",
+    "version": "1.0.157",
     "source": "registry+https://github.com/rust-lang/crates.io-index",
     "features": [
       "alloc",
@@ -2629,7 +2629,7 @@
         ]
       },
       {
-        "package": "serde_json@1.0.154",
+        "package": "serde_json@1.0.157",
         "name": "serde_json",
         "kinds": [
           {
@@ -2687,7 +2687,7 @@
         ]
       },
       {
-        "package": "serde_json@1.0.154",
+        "package": "serde_json@1.0.157",
         "name": "serde_json",
         "kinds": [
           {
@@ -2715,7 +2715,7 @@
         ]
       },
       {
-        "package": "serde_json@1.0.154",
+        "package": "serde_json@1.0.157",
         "name": "serde_json",
         "kinds": [
           {
@@ -2753,7 +2753,7 @@
         ]
       },
       {
-        "package": "serde_json@1.0.154",
+        "package": "serde_json@1.0.157",
         "name": "serde_json",
         "kinds": [
           {
@@ -2801,7 +2801,7 @@
         ]
       },
       {
-        "package": "serde_json@1.0.154",
+        "package": "serde_json@1.0.157",
         "name": "serde_json",
         "kinds": [
           {
