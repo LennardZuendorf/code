@@ -87,13 +87,22 @@ fn local_install_seeds_cursor_only_when_absent() {
     let agents = read(&repo.join("AGENTS.md"));
     assert!(agents.contains(START) && agents.contains(END), "{agents}");
     let ignore = read(&repo.join(".gitignore"));
-    for line in [
+    assert_eq!(
+        ignore.lines().filter(|l| *l == ".vibe/").count(),
+        1,
+        "{ignore}"
+    );
+    // The whole directory is ignored, so none of the old per-file lines is written.
+    for stale in [
         ".vibe/run/",
         ".vibe/last-inject",
         ".vibe/spec-session",
         ".vibe/install-state.json",
     ] {
-        assert_eq!(ignore.lines().filter(|l| *l == line).count(), 1, "{ignore}");
+        assert!(
+            !ignore.lines().any(|l| l == stale),
+            "stale per-file line {stale}: {ignore}"
+        );
     }
     // A live cursor of an earlier layout must not be shadowed by a seeded idle one.
     let other = home.path("legacy-cursor");
@@ -904,23 +913,66 @@ fn gitignore_lines_match_whole_lines_only() {
     assert_ok(&local(&home, &kit, &repo, &["--opencode"]));
     let ignore = read(&repo.join(".gitignore"));
     assert!(ignore.starts_with(user), "{ignore}");
-    for line in [
-        ".vibe/run/",
-        ".vibe/last-inject",
-        ".vibe/spec-session",
-        ".vibe/install-state.json",
-    ] {
-        assert_eq!(
-            ignore.lines().filter(|l| *l == line).count(),
-            1,
-            "{line}: {ignore}"
-        );
-    }
+    assert_eq!(
+        ignore.lines().filter(|l| *l == ".vibe/").count(),
+        1,
+        "{ignore}"
+    );
     let first = tree(&repo);
     assert_ok(&local(&home, &kit, &repo, &["--opencode"]));
     assert_eq!(tree(&repo), first);
     assert_ok(&uninstall_local(&home, &repo, &[]));
     assert_eq!(read(&repo.join(".gitignore")), user);
+}
+
+/// A repo carrying the four per-file lines a past install wrote keeps them; the directory
+/// line arrives once, and uninstall removes only that line.
+#[test]
+fn migration_keeps_the_four_old_lines_and_adds_the_directory() {
+    let (home, kit, repo) = setup("gitignore-migrate");
+    let old = "# vibe runtime state (not memory)\n\
+               .vibe/run/\n\
+               .vibe/last-inject\n\
+               .vibe/spec-session\n\
+               .vibe/install-state.json\n\
+               target/\n";
+    write(&repo.join(".gitignore"), old);
+    assert_ok(&local(&home, &kit, &repo, &["--opencode"]));
+    let ignore = read(&repo.join(".gitignore"));
+    assert!(ignore.starts_with(old), "{ignore}");
+    assert_eq!(
+        ignore.lines().filter(|l| *l == ".vibe/").count(),
+        1,
+        "{ignore}"
+    );
+    assert_ok(&uninstall_local(&home, &repo, &[]));
+    assert_eq!(read(&repo.join(".gitignore")), old);
+}
+
+/// The directory line covers a runtime file that does not exist yet, so a runtime that grows
+/// a file needs no second install to keep the user's repo clean.
+#[test]
+fn the_directory_line_ignores_future_runtime_files() {
+    let (home, kit, _) = setup("gitignore-dir");
+    let repo = home.path("dir-repo");
+    common::git::init_repo(&repo);
+    assert_ok(&local(&home, &kit, &repo, &["--opencode"]));
+    let hit = common::git::git(
+        &repo,
+        &["check-ignore", "-v", "--", ".vibe/run/not-yet-written.json"],
+    );
+    assert!(
+        hit.split('\t')
+            .next()
+            .is_some_and(|src| src.ends_with(".vibe/")),
+        "a future runtime file under .vibe/ is not ignored: {hit:?}"
+    );
+    // The runtime state never shows up as untracked noise after a command the user did not run.
+    let status = common::git::git(&repo, &["status", "--porcelain"]);
+    assert!(
+        !status.contains(".vibe"),
+        "runtime state is visible: {status}"
+    );
 }
 
 #[test]

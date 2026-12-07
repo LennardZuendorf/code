@@ -197,17 +197,26 @@ fn bootstrap_matches_install_sh_on_shared_files() {
         .collect::<Vec<_>>()
         .join("\n");
     assert!(!task_stanza.is_empty(), "task ignore stanza is empty");
-    // By design the two differ in location: the repo-local install edits the tracked
-    // `.gitignore` (which also lists `last-inject`, `spec-session` and `install-state.json`),
-    // while the task bootstrap ignores the run directory, which holds the cursor, through the
-    // worktree's `info/exclude` so it never edits a tracked file. The run-directory line itself
-    // (anchored in the exclude file) must match.
+    // By design the two differ in location and width: the repo-local install edits the tracked
+    // `.gitignore` and ignores the whole `.vibe/` directory (it holds runtime state only), while
+    // the task bootstrap ignores just the run directory through the worktree's `info/exclude`,
+    // so it never edits a tracked file. Every path the task excludes must still be covered by
+    // the repo-local line, so a runtime file is equally invisible in a task workspace and in the
+    // user's clone.
     assert!(
-        gitignore
-            .lines()
-            .any(|l| l == task_stanza.trim_start_matches('/')),
-        "run-state ignore line diverged: {task_stanza:?} not in\n{gitignore}"
+        gitignore.lines().any(|l| l == ".vibe/"),
+        "repo-local install does not ignore the .vibe/ directory:\n{gitignore}"
     );
+    for line in task_stanza.lines() {
+        let probe = format!(
+            "{}/probe",
+            line.trim_start_matches('/').trim_end_matches('/')
+        );
+        assert!(
+            ignored(&legacy, &probe),
+            "repo-local .gitignore does not cover the task exclude {line:?} (probe {probe:?})"
+        );
+    }
     // And each ignores its own cursor for real.
     assert!(ignored(&legacy, ".vibe/run/flow/state.json"));
     assert!(ignored(&path, ".vibe/run/flow/state.json"));

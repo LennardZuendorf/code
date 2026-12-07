@@ -1,5 +1,5 @@
 //! Repository init for `vibe install --local`: the managed `AGENTS.md` block, the seeded flow
-//! cursor and the `.gitignore` lines. Every step only adds what is absent and never rewrites
+//! cursor and the `.gitignore` line. Every step only adds what is absent and never rewrites
 //! what the user owns: text outside the markers, a live cursor, other ignore rules.
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,15 +17,12 @@ pub const START: &str = "<!-- vibe:instructions:start -->";
 pub const END: &str = "<!-- vibe:instructions:end -->";
 /// The title the template puts above the block.
 const TITLE: &str = "# AGENTS.md \u{2014} vibe Engineering Guide";
-/// The comment above the ignore lines.
+/// The comment above the ignore line.
 const IGNORE_COMMENT: &str = "# vibe runtime state (not memory)";
-/// The runtime paths this repository's own `.gitignore` carries.
-const IGNORE_LINES: [&str; 4] = [
-    ".vibe/run/",
-    ".vibe/last-inject",
-    ".vibe/spec-session",
-    ".vibe/install-state.json",
-];
+/// The runtime directory this repository's own `.gitignore` ignores. One line for the whole
+/// directory: a new runtime file under `.vibe/` needs no change here, and an old `.gitignore`
+/// carrying the four per-file lines keeps them and gains this one.
+const IGNORE_LINE: &str = ".vibe/";
 /// The flow cursor of a repository.
 pub const CURSOR: &str = ".vibe/run/flow/state.json";
 /// Where earlier layouts kept the cursor; a live cursor there must not be shadowed.
@@ -162,18 +159,14 @@ fn gitignore(paths: &Paths, repo: &Path, out: &mut Init) {
         }
     };
     let text = current.clone().unwrap_or_default();
-    let missing: Vec<&str> = IGNORE_LINES
-        .into_iter()
-        .filter(|l| !has_line(&text, l))
-        .collect();
-    if missing.is_empty() {
+    if has_line(&text, IGNORE_LINE) {
         return;
     }
     let mut added: Vec<String> = Vec::new();
     if !has_line(&text, IGNORE_COMMENT) {
         added.push(IGNORE_COMMENT.to_string());
     }
-    added.extend(missing.iter().map(|l| (*l).to_string()));
+    added.push(IGNORE_LINE.to_string());
     let mut next = text.clone();
     if !next.is_empty() && !next.ends_with('\n') {
         next.push('\n');
