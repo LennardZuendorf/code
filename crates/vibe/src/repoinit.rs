@@ -19,7 +19,11 @@ pub const END: &str = "<!-- vibe:instructions:end -->";
 const TITLE: &str = "# AGENTS.md \u{2014} vibe Engineering Guide";
 /// The comment above the ignore lines.
 const IGNORE_COMMENT: &str = "# vibe runtime state (not memory)";
-/// The runtime paths this repository's own `.gitignore` carries.
+/// The runtime paths a repository's own `.gitignore` carries. Deliberately per-file, never a
+/// directory: `.vibe/` also holds committed config (`.vibe/spec.json`, `.vibe/flow.json`,
+/// `.vibe/instruct.json`, `.vibe/blocks/`, `.vibe/providers/` — see
+/// `docs/spec/platform/file-layout.md`), so a blanket `.vibe/` line would make that config
+/// uncommittable. Widening this list is the safe direction; narrowing the pattern is not.
 const IGNORE_LINES: [&str; 4] = [
     ".vibe/run/",
     ".vibe/last-inject",
