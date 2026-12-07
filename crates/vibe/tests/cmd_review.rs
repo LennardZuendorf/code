@@ -113,7 +113,7 @@ fn missing_engine_refuses_with_exit_1() {
     assert!(out.stdout.is_empty());
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
-        "vibe: vibe-flow is not installed; vibe review needs it on PATH\n"
+        "vibe: vibe-flow is not installed; install it from a vibe release (or run `vibe install`), never from npm\n"
     );
 }
 
