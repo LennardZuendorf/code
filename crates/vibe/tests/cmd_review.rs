@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const FAKE: &str = "#!/bin/sh\n\
+if [ \"$1\" = --vibe-multicall ]; then printf 'vibe-multicall 0.0.0\\n'; exit 0; fi\n\
 for a in \"$@\"; do printf '<%s>\\n' \"$a\"; done\n\
 if [ -n \"$FAKE_KILL\" ]; then kill -TERM $$; fi\n\
 exit \"${FAKE_CODE:-0}\"\n";
@@ -121,9 +122,9 @@ fn missing_engine_refuses_with_exit_1() {
 fn a_sibling_of_the_executable_beats_path() {
     let home = Home::new("review-sibling");
     home.write_exec("bin/vibe-flow", "#!/bin/sh\nexit 9\n");
-    home.write_exec("exe/vibe-flow", "#!/bin/sh\nexit 4\n");
+    home.write_exec("exe/vibe-flow", FAKE);
     let vibe = vibe_copy(&home);
-    let out = run(&home, &vibe, &["review"], &[]);
+    let out = run(&home, &vibe, &["review"], &[("FAKE_CODE", "4")]);
     assert_eq!(out.status.code(), Some(4), "the PATH decoy won");
 }
 
@@ -131,11 +132,116 @@ fn a_sibling_of_the_executable_beats_path() {
 #[test]
 fn a_non_executable_sibling_is_skipped() {
     let home = Home::new("review-sibling-plain");
-    home.write("exe/vibe-flow", "#!/bin/sh\nexit 4\n");
-    home.write_exec("bin/vibe-flow", "#!/bin/sh\nexit 5\n");
+    home.write("exe/vibe-flow", FAKE);
+    home.write_exec("bin/vibe-flow", FAKE);
+    let vibe = vibe_copy(&home);
+    let out = run(&home, &vibe, &["review"], &[("FAKE_CODE", "5")]);
+    assert_eq!(out.status.code(), Some(5));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_foreign_engine_on_path_is_refused() {
+    let home = Home::new("review-foreign");
+    let foreign = home.write_exec(
+        "bin/vibe-flow",
+        "#!/bin/sh\nprintf 'vibe-flow 1.0.5 (ZebraRoy/vibe-flow)\n'\nexit 0\n",
+    );
+    let vibe = vibe_copy(&home);
+    let out = run(&home, &vibe, &["review", "--base", "main"], &[]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty(), "the decoy ran: {:?}", lines(&out));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(&format!(
+            "vibe: refusing {}: it does not answer the vibe multicall probe; \
+             install vibe-flow from a vibe release, not from npm",
+            foreign.display()
+        )),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.contains("1.0.5"),
+        "the foreign version leaked: {stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_engine_that_answers_the_probe_runs_review_with_the_tail() {
+    let home = Home::new("review-probe-ok");
+    home.write_exec("bin/vibe-flow", FAKE);
+    let vibe = vibe_copy(&home);
+    let out = run(&home, &vibe, &["review", "--base", "main", "fetch"], &[]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        lines(&out),
+        ["<review>", "<--base>", "<main>", "<fetch>"],
+        "the genuine engine must receive `review` plus the whole tail"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn no_engine_at_all_is_missing_not_refused() {
+    let home = Home::new("review-missing-only");
     let vibe = vibe_copy(&home);
     let out = run(&home, &vibe, &["review"], &[]);
-    assert_eq!(out.status.code(), Some(5));
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("vibe-flow is not installed"),
+        "expected the missing message: {stderr}"
+    );
+    assert!(
+        !stderr.contains("refusing"),
+        "nothing was found, so nothing may be refused: {stderr}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_sibling_that_answers_the_probe_beats_an_answering_path_engine() {
+    let home = Home::new("review-sibling-probe");
+    home.write_exec(
+        "bin/vibe-flow",
+        "#!/bin/sh\nif [ \"$1\" = --vibe-multicall ]; then printf 'vibe-multicall 9.9.9\\n'; exit 0; fi\nprintf 'path:%s\\n' \"$1\"\n",
+    );
+    home.write_exec(
+        "exe/vibe-flow",
+        "#!/bin/sh\nif [ \"$1\" = --vibe-multicall ]; then printf 'vibe-multicall 9.9.9\\n'; exit 0; fi\nprintf 'sibling:%s\\n' \"$1\"\n",
+    );
+    let vibe = vibe_copy(&home);
+    let out = run(&home, &vibe, &["review"], &[]);
+    assert_eq!(lines(&out), ["sibling:review"], "the PATH engine won");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_sibling_that_fails_the_probe_falls_through_to_path() {
+    let home = Home::new("review-sibling-foreign");
+    home.write_exec(
+        "exe/vibe-flow",
+        "#!/bin/sh\nprintf 'vibe-flow 1.0.5 (ZebraRoy/vibe-flow)\n'\nexit 0\n",
+    );
+    home.write_exec("bin/vibe-flow", FAKE);
+    let vibe = vibe_copy(&home);
+    let out = run(&home, &vibe, &["review", "--json"], &[]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(lines(&out), ["<review>", "<--json>"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn resolve_names_the_first_foreign_candidate_as_refused() {
+    let home = Home::new("review-resolve-refused");
+    home.write_exec("bin/vibe-flow", "#!/bin/sh\nexit 0\n");
+    let path = std::env::join_paths([home.path("bin")]).unwrap();
+    assert_eq!(
+        vibe::cmd::review::resolve(None, Some(path.as_os_str())),
+        vibe::cmd::review::Engine::Refused(home.path("bin/vibe-flow"))
+    );
 }
 
 #[test]
