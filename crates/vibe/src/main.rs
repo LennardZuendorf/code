@@ -669,6 +669,13 @@ fn config_command(action: ConfigAction) -> ExitCode {
 fn main() -> ExitCode {
     // Preserve the complete spec and review tails, including help, `--` and OS strings.
     let argv: Vec<OsString> = std::env::args_os().collect();
+    // `vibe review` runs `vibe-flow` as the gate that decides whether code passes, so a
+    // binary of that name from anywhere else must be refused. Answer the identity probe
+    // before any dispatch: it works under every name this binary is installed as.
+    if argv.get(1).is_some_and(|arg| arg == vibe::MULTICALL_PROBE) {
+        println!("{} {}", vibe::MULTICALL_MARKER, env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
     // A copy or symlink named after a tool behaves exactly as that tool's own binary.
     match argv.first().and_then(|argv0| vibe::multicall(argv0)) {
         Some(vibe::Tool::Spec) => return code(vibe_spec::run_process(&argv)),

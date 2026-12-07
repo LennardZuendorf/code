@@ -22,6 +22,13 @@ pub mod workspace;
 use std::ffi::OsStr;
 use std::path::Path;
 
+/// The identity probe this binary answers under any of its names (`vibe`, `vibe-flow`,
+/// `vibe-spec`). A binary of the same name that cannot answer it is not ours.
+pub const MULTICALL_PROBE: &str = "--vibe-multicall";
+
+/// The first word the identity probe prints, followed by this build's version.
+pub const MULTICALL_MARKER: &str = "vibe-multicall";
+
 /// A tool a copy or symlink of `vibe` can stand in for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
