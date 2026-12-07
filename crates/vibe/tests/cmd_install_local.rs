@@ -611,12 +611,26 @@ fn foreign_file_where_a_symlink_belongs_is_kept() {
         &bin,
         &["install", "--toolkit", kit.to_str().unwrap(), "--opencode"],
     );
-    assert_ok(&out);
     assert_eq!(read(&home.path("pkg/vibe-spec")), "mine\n");
     assert_eq!(
         fs::read_link(home.path("pkg/vibe-flow")).unwrap(),
         Path::new("/bin/sh")
     );
+    // The foreign files are still never replaced, and the manifest says so rather than calling
+    // a name that something else occupies "missing".
+    assert_ok(&out);
+    let text = out.text();
+    for name in ["vibe-spec", "vibe-flow"] {
+        let line = text
+            .lines()
+            .find(|l| l.starts_with(&format!("tooling {name} ")))
+            .unwrap_or_else(|| panic!("no {name} row: {text}"));
+        assert!(
+            line.starts_with(&format!("tooling {name} skipped")),
+            "{line}"
+        );
+        assert!(line.contains("kept"), "{line}");
+    }
     assert!(
         out.text()
             .lines()

@@ -103,6 +103,18 @@ pub fn output(cmd: &mut Command) -> io::Result<Output> {
     })
 }
 
+/// [`output`] with `stdin` written to the child before it is waited on.
+pub fn output_with_stdin(cmd: &mut Command, stdin: &[u8]) -> io::Result<Output> {
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    retry_text_file_busy(|| {
+        let mut child = spawn_guarded(cmd)?;
+        write_stdin(child.stdin.take(), stdin);
+        child.wait_with_output()
+    })
+}
+
 /// [`Command::status`], guarded and retried, with stdio inherited.
 pub fn status(cmd: &mut Command) -> io::Result<ExitStatus> {
     retry_text_file_busy(|| {
@@ -327,6 +339,41 @@ impl Home {
         env: &[(&str, &str)],
         path: std::ffi::OsString,
     ) -> Out {
+        let mut cmd = self.command_in(cwd, args, env, path);
+        let o = output(&mut cmd).unwrap();
+        Out {
+            code: o.status.code().unwrap_or(-1),
+            stdout: o.stdout,
+            stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+        }
+    }
+
+    /// Like [`Home::run_in`], with `stdin` written to the child: the dialogue's answers.
+    fn run_in_with_stdin(
+        &self,
+        cwd: &Path,
+        args: &[&str],
+        env: &[(&str, &str)],
+        path: std::ffi::OsString,
+        stdin: &str,
+    ) -> Out {
+        let mut cmd = self.command_in(cwd, args, env, path);
+        let o = output_with_stdin(&mut cmd, stdin.as_bytes()).unwrap();
+        Out {
+            code: o.status.code().unwrap_or(-1),
+            stdout: o.stdout,
+            stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+        }
+    }
+
+    /// The clean-environment `vibe` command used by every run method.
+    fn command_in(
+        &self,
+        cwd: &Path,
+        args: &[&str],
+        env: &[(&str, &str)],
+        path: std::ffi::OsString,
+    ) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_vibe"));
         cmd.args(args)
             .current_dir(cwd)
@@ -349,12 +396,7 @@ impl Home {
         for (k, v) in env {
             cmd.env(k, v);
         }
-        let o = output(&mut cmd).unwrap();
-        Out {
-            code: o.status.code().unwrap_or(-1),
-            stdout: o.stdout,
-            stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
-        }
+        cmd
     }
 
     /// Runs `vibe` with a clean environment plus `HOME` and `env`, in the home directory.
@@ -366,6 +408,11 @@ impl Home {
     /// Like [`Home::vibe`], run in `cwd` instead of the home directory.
     pub fn vibe_in(&self, cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> Out {
         self.run_in(cwd, args, env, self.default_path())
+    }
+
+    /// Like [`Home::vibe`], with `stdin` written to the child (the interactive dialogue).
+    pub fn vibe_with_stdin(&self, args: &[&str], env: &[(&str, &str)], stdin: &str) -> Out {
+        self.run_in_with_stdin(&self.dir, args, env, self.default_path(), stdin)
     }
 
     /// Like [`Home::vibe`], with `prefix` prepended to the default `PATH`.

@@ -1,7 +1,7 @@
 //! `vibe install`: store skeleton, hook registration, OpenCode plugin and the full projection.
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
 use vibe_core::dirs::Env;
@@ -21,6 +21,7 @@ use crate::payload;
 use crate::plan::{Note, OwnedEdit, PlanItem, Projection, json_file_item};
 use crate::state::{State, plugin_key};
 use crate::store::{self, Store, init, skills};
+use crate::tooling;
 use crate::{legacy, links, repoinit};
 
 /// What `vibe install` was asked to do.
@@ -43,6 +44,11 @@ pub struct InstallOpts {
     /// The plugins to install from the official marketplace; `Default` defers to `store.json`
     /// and then the host's own set.
     pub plugins: SetChoice,
+    /// `--only`: the manifest ids this run plans; `None` plans every item. Vibe's own plugin,
+    /// skills and hooks are not manifest items and are always wired.
+    pub only: Option<Vec<&'static str>>,
+    /// `--yes`: accept the defaults without asking. The dialogue itself belongs to the caller.
+    pub yes: bool,
     /// `--claude-cloud`: Claude Code on the web. User scope only; nothing is written in the repository.
     pub cloud: bool,
     /// `CLAUDE_CODE_REMOTE=true`: the run is inside a Claude Code on the web session.
@@ -139,6 +145,158 @@ pub fn resolve_scope(local: Option<Option<&Path>>, cwd: &Path) -> Result<Scope, 
             )
         }),
     }
+}
+
+/// Resolves `--scope=repo|user|global`: `repo` is the git root of `cwd`; `user` and `global` are
+/// the same single store in this build, and `global` is accepted as the issue's spelling of it.
+pub fn resolve_scope_named(name: &str, cwd: &Path) -> Result<Scope, String> {
+    match name {
+        "user" | "global" | "machine" => Ok(Scope::Global),
+        "repo" | "local" => resolve_scope(Some(None), cwd)
+            .map_err(|_| format!("--scope=repo: no git repository above {}", cwd.display())),
+        other => Err(format!("--scope: `{other}` is not repo, user or global")),
+    }
+}
+
+/// The interactive answers: the harnesses to wire and where to write.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answers {
+    /// The harnesses to wire.
+    pub hosts: Vec<Harness>,
+    /// The user store (the default), or one repository.
+    pub scope: Scope,
+}
+
+/// True when `vibe install` should ask: a terminal (or `VIBE_INTERACTIVE=1`, which the test
+/// harness sets), no `--yes`, no `--claude-cloud`, and no host flag narrowing the set already.
+pub fn asks(yes: bool, cloud: bool, harnesses: Option<&[Harness]>) -> bool {
+    use std::io::IsTerminal;
+    !yes && !cloud
+        && harnesses.is_none()
+        && (std::io::stdin().is_terminal()
+            || std::env::var("VIBE_INTERACTIVE").as_deref() == Ok("1"))
+}
+
+/// The dialogue's defaults, which `--yes` accepts silently: every detected harness and the user
+/// store. `Enter` at both prompts produces exactly this.
+pub fn defaults(detected: &[Harness]) -> Answers {
+    Answers {
+        hosts: detected.to_vec(),
+        scope: Scope::Global,
+    }
+}
+
+/// One line from `input`; end of input reads as an empty answer, which takes the default.
+fn read_answer(input: &mut dyn BufRead) -> Result<String, String> {
+    let mut line = String::new();
+    input
+        .read_line(&mut line)
+        .map_err(|e| format!("reading the answer: {e}"))?;
+    Ok(line.trim().to_string())
+}
+
+/// Parses the harness answer: empty is all detected; otherwise numbers (`1,3`) or ids
+/// (`claude,codex`), case-insensitive.
+fn parse_hosts(answer: &str, detected: &[Harness]) -> Result<Vec<Harness>, String> {
+    if answer.is_empty() {
+        return Ok(detected.to_vec());
+    }
+    let mut picked: Vec<Harness> = Vec::new();
+    for token in answer.split([',', ' ']).filter(|t| !t.is_empty()) {
+        let parsed = match token.parse::<usize>() {
+            Ok(n) if n >= 1 && n <= detected.len() => Some(detected[n - 1]),
+            Ok(_) => None,
+            Err(_) => Harness::parse(&token.to_ascii_lowercase()).filter(|h| detected.contains(h)),
+        };
+        let Some(host) = parsed else {
+            let known: Vec<&str> = detected.iter().map(|h| h.id()).collect();
+            return Err(format!(
+                "`{token}` is not one of the detected harnesses ({})",
+                known.join(", ")
+            ));
+        };
+        if !picked.contains(&host) {
+            picked.push(host);
+        }
+    }
+    if picked.is_empty() {
+        return Err("name at least one harness".to_string());
+    }
+    // Canonical order, as every other host list on the command line.
+    picked.sort();
+    Ok(picked)
+}
+
+/// Parses the where answer: empty, `1`, `user`, `global` or `machine` for the user store;
+/// `2`, `repo` or `local` for the repository at `root`. Case-insensitive; `this repo` works.
+fn parse_where(answer: &str, root: &Path) -> Result<Scope, String> {
+    match answer.to_ascii_lowercase().replace(' ', "-").as_str() {
+        "" | "1" | "user" | "global" | "machine" | "this-machine" => Ok(Scope::Global),
+        "2" | "repo" | "local" | "this-repo" | "here" => Ok(Scope::Local(root.to_path_buf())),
+        other => Err(format!(
+            "`{other}` is not 1 (this machine) or 2 (this repo)"
+        )),
+    }
+}
+
+/// Asks *what* and, inside a git work tree, *where*. `Enter` at both prompts is [`defaults`]:
+/// the detected set and the user store. A bad answer is asked again once, then refused.
+pub fn ask(
+    detected: &[Harness],
+    cwd: &Path,
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+) -> Result<Answers, String> {
+    let mut answers = defaults(detected);
+    if detected.len() > 1 {
+        let list: Vec<String> = detected
+            .iter()
+            .enumerate()
+            .map(|(i, h)| format!("{}) {}", i + 1, h.id()))
+            .collect();
+        let _ = writeln!(out, "detected: {}", list.join("  "));
+        let mut asked = 0;
+        loop {
+            let _ = write!(out, "wire which harnesses? [Enter = all detected] ");
+            let _ = out.flush();
+            let answer = read_answer(input)?;
+            match parse_hosts(&answer, detected) {
+                Ok(hosts) => {
+                    answers.hosts = hosts;
+                    break;
+                }
+                Err(e) if asked == 0 => {
+                    let _ = writeln!(out, "{e}");
+                    asked += 1;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    if let Some(root) = git_root(cwd) {
+        let _ = writeln!(out, "this repo: {}", root.display());
+        let mut asked = 0;
+        loop {
+            let _ = write!(
+                out,
+                "where should vibe write? 1) this machine \u{2014} ~/.config/vibe, every repository (default)  2) this repo \u{2014} its .vibe/ and AGENTS.md  "
+            );
+            let _ = out.flush();
+            let answer = read_answer(input)?;
+            match parse_where(&answer, &root) {
+                Ok(scope) => {
+                    answers.scope = scope;
+                    break;
+                }
+                Err(e) if asked == 0 => {
+                    let _ = writeln!(out, "{e}");
+                    asked += 1;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    Ok(answers)
 }
 
 /// The directories a toolkit must hold, which are not one-for-one with the skill names: the
@@ -379,6 +537,18 @@ fn select(paths: &Paths, opts: &InstallOpts, store: &Store, claude_bin: &str) ->
     }
 }
 
+/// The marketplace choice for `h`: `--only` narrows the resolved set (the CLI choice, else
+/// `plugins.install`, else the host default) to the manifest ids this run was asked for;
+/// without `--only` the choice passes through unchanged.
+fn marketplace_choice(opts: &InstallOpts, store: &Store, h: Harness) -> SetChoice {
+    let Some(only) = opts.only.as_deref() else {
+        return opts.plugins.clone();
+    };
+    let mut ids = marketplace::resolve(&opts.plugins, store.config.plugin_install.as_deref(), h);
+    ids.retain(|id| only.contains(&id.as_str()));
+    SetChoice::Set(ids)
+}
+
 fn plan(
     paths: &Paths,
     opts: &InstallOpts,
@@ -454,7 +624,12 @@ fn plan(
             if plugin::has_plugin_cli(*h) {
                 proj.merge(plugin::plan_install(&ctx, *h, target));
             }
-            proj.merge(marketplace::plan_install(&ctx, *h, target, &opts.plugins));
+            proj.merge(marketplace::plan_install(
+                &ctx,
+                *h,
+                target,
+                &marketplace_choice(opts, ctx.store, *h),
+            ));
             if plugin::has_plugin_cli(*h) {
                 if opts.cloud && *h == Harness::Claude {
                     let (block, written) = match &cwd {
@@ -549,11 +724,13 @@ fn writable(dir: &Path) -> bool {
 
 /// Plans the multicall links beside the real path of the running binary: absent ones are
 /// created and recorded; a name that is already something else is kept and noted. Nothing is
-/// planned beside a build-directory binary or in a directory vibe cannot write. Returns the
-/// directory the executor must be allowed to write in.
+/// planned beside a build-directory binary or in a directory vibe cannot write. `only` narrows
+/// the names to the manifest ids the run was asked for. Returns the directory the executor must
+/// be allowed to write in.
 fn plan_multicall(
     state: &State,
     dry_run: bool,
+    only: Option<&[&'static str]>,
     proj: &mut Projection,
     notes: &mut Vec<Note>,
 ) -> Option<PathBuf> {
@@ -569,6 +746,9 @@ fn plan_multicall(
     let target = PathBuf::from(exe.file_name()?);
     let mut todo = Vec::new();
     for name in MULTICALL {
+        if only.is_some_and(|ids| !ids.contains(&name)) {
+            continue;
+        }
         let link = dir.join(name);
         let shown = link.display().to_string();
         let owned = state
@@ -748,6 +928,8 @@ fn run(paths: &Paths, opts: &InstallOpts, claude_bin: &str) -> Result<Outcome, S
         scoped = scoped.with_root(repo);
     }
     let Loaded { state, store } = common::load(paths)?;
+    // The manifest verdict reads the store as the plan left it (it is moved into the plan).
+    let eval_store = store.clone();
     if opts.cloud {
         scoped = with_cloud_scope(scoped, std::env::current_dir().ok().as_deref(), &state);
     }
@@ -813,7 +995,13 @@ fn run(paths: &Paths, opts: &InstallOpts, claude_bin: &str) -> Result<Outcome, S
         )),
         Scope::Global => None,
     };
-    if let Some(dir) = plan_multicall(&state, opts.dry_run, &mut proj, &mut notes) {
+    if let Some(dir) = plan_multicall(
+        &state,
+        opts.dry_run,
+        opts.only.as_deref(),
+        &mut proj,
+        &mut notes,
+    ) {
         scoped = scoped.with_root(&dir);
     }
     if common::in_build_dir(&bin) {
@@ -833,6 +1021,8 @@ fn run(paths: &Paths, opts: &InstallOpts, claude_bin: &str) -> Result<Outcome, S
             },
         ));
     }
+    // The manifest verdict needs to know what this run added, so keep the state it started from.
+    let before = state.clone();
     let (mut outcome, new_state) = exec::apply(&scoped, proj, state, opts.dry_run, claude_bin);
     if !outcome.failed.is_empty()
         && let Some(dir) = &made_dir
@@ -850,6 +1040,51 @@ fn run(paths: &Paths, opts: &InstallOpts, claude_bin: &str) -> Result<Outcome, S
             Ok(None) => {}
             Err(e) => outcome.failed.push(e),
         }
+    }
+    // The manifest verdict, read after apply so it states what is on disk now — the same facts
+    // `vibe doctor` reads, so the two cannot disagree. A dry run reports nothing: nothing was
+    // installed, so every line would be a promise, not a fact.
+    if !opts.dry_run {
+        let env = Env::from_process();
+        let exe = std::env::current_exe().unwrap_or_else(|_| bin.clone());
+        // The verdict must read the same plugin set the plan did: `None` keeps the per-host
+        // store/default resolution, and a narrowed choice (--only or --plugin) is the union of
+        // what each host was actually asked for.
+        let eval_choice = if opts.only.is_none() && matches!(opts.plugins, SetChoice::Default) {
+            None
+        } else {
+            let mut ids: Vec<String> = Vec::new();
+            for h in Harness::ALL {
+                if let SetChoice::Set(wanted) = marketplace_choice(opts, &eval_store, h) {
+                    for id in wanted {
+                        if !ids.contains(&id) {
+                            ids.push(id);
+                        }
+                    }
+                }
+            }
+            Some(SetChoice::Set(ids))
+        };
+        let mut rows = tooling::evaluate(
+            &new_state,
+            &eval_store,
+            &harnesses,
+            env.var("PATH"),
+            &exe,
+            eval_choice.as_ref(),
+            &tooling::installed_ids(&before, &new_state),
+        );
+        // A project-scope run leaves the marketplace plugins to the user-scope install: it
+        // plans none of them, so it must not report them missing either.
+        if !matches!(opts.scope, Scope::Global) {
+            tooling::user_scope_not_needed(&mut rows);
+        }
+        // `--only` plans a subset: what it leaves out is deliberately not installed.
+        if let Some(only) = opts.only.as_deref() {
+            tooling::only_not_needed(&mut rows, only);
+        }
+        outcome.tooling = rows.iter().map(tooling::ToolRow::line).collect();
+        outcome.failed.extend(tooling::failed_required(&rows));
     }
     if !opts.dry_run && outcome.failed.is_empty() && opts.harnesses.is_none() {
         let store = store::load(paths)?;
@@ -925,6 +1160,81 @@ mod tests {
                 out.push((p.clone(), fs::read(&p).unwrap()));
             }
         }
+    }
+
+    #[test]
+    fn dialogue_defaults_are_the_detected_set_and_the_user_store() {
+        let detected = vec![Harness::Claude, Harness::Codex];
+        assert_eq!(
+            defaults(&detected),
+            Answers {
+                hosts: detected.clone(),
+                scope: Scope::Global,
+            }
+        );
+        // Nothing detected: nothing to narrow, still the user store.
+        assert!(defaults(&[]).hosts.is_empty());
+        assert_eq!(defaults(&[]).scope, Scope::Global);
+    }
+
+    #[test]
+    fn dialogue_answers_take_numbers_ids_and_the_two_places() {
+        let detected = vec![Harness::Claude, Harness::Codex, Harness::Droid];
+        assert_eq!(parse_hosts("", &detected), Ok(detected.clone()));
+        assert_eq!(
+            parse_hosts("1,3", &detected),
+            Ok(vec![Harness::Claude, Harness::Droid])
+        );
+        assert_eq!(
+            parse_hosts("Codex, claude", &detected),
+            Ok(vec![Harness::Claude, Harness::Codex])
+        );
+        assert!(parse_hosts("9", &detected).is_err());
+        assert!(parse_hosts("omp", &detected).is_err());
+        let root = Path::new("/repo");
+        for user in ["", "1", "user", "global", "this machine"] {
+            assert_eq!(parse_where(user, root), Ok(Scope::Global), "{user}");
+        }
+        for repo in ["2", "repo", "local", "this repo"] {
+            assert_eq!(
+                parse_where(repo, root),
+                Ok(Scope::Local(root.to_path_buf())),
+                "{repo}"
+            );
+        }
+        assert!(parse_where("3", root).is_err());
+    }
+
+    #[test]
+    fn the_dialogue_asks_what_and_where_and_enter_is_the_default() {
+        let root = scratch("vibe-test", "dialogue");
+        let outside = root.join("plain");
+        fs::create_dir_all(&outside).unwrap();
+        let detected = vec![Harness::Claude, Harness::Codex];
+        let mut out = Vec::new();
+        let mut input = std::io::Cursor::new(b"\n\n".to_vec());
+        let answers = ask(&detected, &outside, &mut input, &mut out).unwrap();
+        assert_eq!(answers, defaults(&detected));
+        let said = String::from_utf8_lossy(&out).into_owned();
+        assert!(said.contains("wire which harnesses?"), "{said}");
+        assert!(!said.contains("where should vibe write?"), "{said}");
+
+        // Inside a work tree both questions are asked; `2` picks the repository.
+        fs::create_dir_all(root.join("repo/.git")).unwrap();
+        let mut out = Vec::new();
+        let mut input = std::io::Cursor::new(b"1\n2\n".to_vec());
+        let answers = ask(&detected, &root.join("repo"), &mut input, &mut out).unwrap();
+        assert_eq!(answers.hosts, vec![Harness::Claude]);
+        assert_eq!(answers.scope, Scope::Local(root.join("repo")));
+    }
+
+    #[test]
+    fn a_second_bad_answer_refuses_the_dialogue() {
+        let root = scratch("vibe-test", "dialogue-bad");
+        let detected = vec![Harness::Claude, Harness::Codex];
+        let mut out = Vec::new();
+        let mut input = std::io::Cursor::new(b"nope\nstill-nope\n".to_vec());
+        assert!(ask(&detected, &root, &mut input, &mut out).is_err());
     }
 
     #[test]

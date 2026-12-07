@@ -27,12 +27,27 @@
 
 ## Install
 
+**Just ask Claude to install vibe.** In a Claude Code session, paste:
+
+> Install vibe for me: `git clone https://github.com/LennardZuendorf/vibe`, then
+> `cargo install --locked --path crates/vibe`, then run `vibe install` and answer what
+> it asks.
+
+`vibe install` asks which of the agents it found to wire and, inside a repository,
+whether to write for this machine or this repository. It then installs the skills, the
+plugin and the tooling the skills use, and prints one line per item — `installed`,
+`present`, `missing` or `not-needed`, with the reason. `Enter` twice takes the detected
+set and this machine's store; `--yes` answers the same way without a prompt.
+
+The script is the automatic path for machines with no checkout (and what the cloud setup
+script runs). It installs the binary only; `vibe install` does the wiring:
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/LennardZuendorf/vibe/v0.5.0/install.sh | sh
-vibe install
+vibe install --yes
 ```
 
-`install.sh` downloads the tarball for your platform, checks it against `SHA256SUMS` and installs `vibe` into `~/.local/bin`. It never edits agent configuration; `vibe install` does the wiring. macOS and Linux, x86_64 and aarch64. On Homebrew: `brew install LennardZuendorf/tap/vibe-kit`, then `vibe install`. To build the default branch instead of a release, pass `--from-source`: `curl -fsSL https://raw.githubusercontent.com/LennardZuendorf/vibe/main/install.sh | sh -s -- --from-source` (needs cargo).
+`install.sh` downloads the tarball for your platform, checks it against `SHA256SUMS` and installs `vibe` into `~/.local/bin`. macOS and Linux, x86_64 and aarch64. On Homebrew: `brew install LennardZuendorf/tap/vibe-kit`, then `vibe install`. To build the default branch instead of a release, pass `--from-source`: `curl -fsSL https://raw.githubusercontent.com/LennardZuendorf/vibe/main/install.sh | sh -s -- --from-source` (needs cargo).
 
 From source (Rust 1.88):
 
@@ -42,6 +57,29 @@ cd vibe
 cargo install --locked --path crates/vibe
 vibe install
 ```
+
+### What `vibe install` installs
+
+One manifest declares every piece of tooling the shipped skills assume, and both
+`vibe install` and `vibe doctor` read it — they cannot disagree about what is there.
+
+| Item | How it arrives | Needed by | Required |
+|---|---|---|---|
+| `vibe-spec`, `vibe-flow` | links beside the binary, by `vibe install` | every agent | yes |
+| `superpowers` | official Claude plugin marketplace, through the host's CLI | Claude, Codex, Droid, OMP | yes |
+| `feature-dev` | same marketplace | Claude | yes |
+| `bash`, `jq`, `git` | must already be on `PATH`; vibe reports the fix, never installs it | every agent | no |
+
+The set is the union of the agents you wire, deduplicated: an agent that was not
+detected contributes nothing, and the report says `not-needed — claude not detected`
+rather than installing its tooling anyway. A required item that is still missing makes
+the run exit non-zero and names itself — a half-install is never green. `vibe doctor`
+lists every item in the same words, and `--json` carries the same rows.
+
+`--only=<item>` narrows the manifest items this run plans (`--only=superpowers`), and
+`--scope=repo|user|global` names the place. `user` and `global` are the same store in
+this build — vibe keeps one user store — so `global` is accepted as the alias you may
+have read in the docs.
 
 ## Quickstart
 
@@ -150,10 +188,14 @@ behaviour.
 **Hosts and scope.** `vibe install` takes host flags and a scope:
 
 ```bash
-vibe install                          # every detected agent (CLI on PATH or config dir present), global scope
+vibe install                          # every detected agent (CLI on PATH or config dir present), this machine's store
 vibe install --claude --codex         # only these; a named host without its CLI is an error
 vibe install --all                    # every host; a host without its CLI is a skip note
 vibe install --local                  # this repository: project config, AGENTS.md block, flow cursor
+vibe install --scope=repo             # the same as --local, resolved from the git root of cwd
+vibe install --scope=user             # this machine's store (--scope=global is the same store)
+vibe install --only=superpowers       # plan only this tooling-manifest item
+vibe install --yes                    # accept the defaults, ask nothing (the cloud path)
 vibe install --local --opencode       # scope and hosts combine
 vibe install --global --dry-run       # print the plan, write nothing
 ```

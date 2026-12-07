@@ -186,6 +186,10 @@ pub fn render_with(
         o.insert("dry_run", Value::Bool(dry_run));
         o.insert("changes", string_array(&changes));
         o.insert("notes", string_array(&notes));
+        // Only install reports the manifest: `config sync --json` keeps its exact key set.
+        if !outcome.tooling.is_empty() {
+            o.insert("tooling", string_array(&outcome.tooling));
+        }
         o.insert("failed", string_array(&outcome.failed));
         let _ = writeln!(out, "{}", vibe_core::json::to_pretty(&Value::Object(o)));
         return code;
@@ -203,11 +207,17 @@ pub fn render_with(
                 }
             );
         }
+        for line in &outcome.tooling {
+            let _ = writeln!(out, "{}", rich_tooling(&style, line));
+        }
         for note in &outcome.notes {
             let _ = writeln!(out, "{}", rich_note(&style, note));
         }
     } else {
         for line in &changes {
+            let _ = writeln!(out, "{line}");
+        }
+        for line in &outcome.tooling {
             let _ = writeln!(out, "{line}");
         }
         for line in &notes {
@@ -231,6 +241,16 @@ fn rich_note(style: &Style, note: &Note) -> String {
         Note::Kept(t) | Note::Skipped(t) => style.mute(t),
         Note::Info(t) if t.contains("not detected") => style.mute(t),
         Note::Info(t) => style.warn(t),
+    }
+}
+
+/// A tooling line in the glyph layout: what the run installed or found is ok, what it did not
+/// need or could not place beside a build binary is muted, and what is missing needs attention.
+fn rich_tooling(style: &Style, line: &str) -> String {
+    match line.split_whitespace().nth(2).unwrap_or_default() {
+        "installed" | "present" => style.ok(line),
+        "not-needed" | "skipped" => style.mute(line),
+        _ => style.warn(line),
     }
 }
 
