@@ -56,6 +56,16 @@ enum Command {
         /// Install no plugins from the official marketplace.
         #[arg(long)]
         no_plugins: bool,
+        /// Plan only these tooling-manifest items; comma separated, repeatable.
+        /// Ids: vibe-spec, vibe-flow, superpowers, feature-dev, bash, jq, git.
+        #[arg(long, value_name = "ID", value_delimiter = ',')]
+        only: Vec<String>,
+        /// Where to write: `repo` (this repo), `user` or `global` (this machine's store).
+        #[arg(long = "scope", value_name = "SCOPE", conflicts_with_all = ["global", "local", "cloud"])]
+        where_to: Option<String>,
+        /// Accept the defaults without asking.
+        #[arg(long)]
+        yes: bool,
         /// Show the plan without writing.
         #[arg(long)]
         dry_run: bool,
@@ -431,6 +441,30 @@ fn sync_command(harness: &[String], dry_run: bool, json: bool) -> ExitCode {
     ))
 }
 
+/// `--only` ids resolved against the tooling manifest; an unknown id is a usage error naming
+/// the known ones. The order is the command line's, without duplicates.
+fn only_ids(ids: &[String]) -> Result<Option<Vec<&'static str>>, String> {
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    let mut out: Vec<&'static str> = Vec::new();
+    for id in ids {
+        let Some(it) = vibe::tooling::item(id) else {
+            let known: Vec<&str> = vibe::tooling::ITEMS.iter().map(|i| i.id).collect();
+            return Err(format!(
+                "unknown --only item `{id}` (expected one of: {})",
+                known.join(", ")
+            ));
+        };
+        if !out.contains(&it.id) {
+            out.push(it.id);
+        }
+    }
+    Ok(Some(out))
+}
+
+// One parameter per install flag, in the order the `Install` command declares them.
+#[allow(clippy::too_many_arguments)]
 fn install_command(
     hosts: &HostArgs,
     scope: &ScopeArgs,
@@ -438,6 +472,9 @@ fn install_command(
     old_cloud: bool,
     toolkit: Option<PathBuf>,
     plugins: (Vec<String>, bool),
+    only: &[String],
+    scope_name: Option<&str>,
+    yes: bool,
     dry_run: bool,
 ) -> ExitCode {
     if old_cloud {
@@ -445,6 +482,10 @@ fn install_command(
             "--cloud was renamed to --claude-cloud; only Claude Code on the web is supported",
         );
     }
+    let only = match only_ids(only) {
+        Ok(o) => o,
+        Err(e) => return usage(&e),
+    };
     let mut named = match hosts.named() {
         Ok(h) => h,
         Err(e) => return usage(&e),
@@ -457,9 +498,19 @@ fn install_command(
         }
         named = vec![Harness::Claude];
     }
-    let scope = match scope.resolve() {
-        Ok(s) => s,
-        Err(e) => return usage(&e),
+    let cwd = match std::env::current_dir() {
+        Ok(d) => d,
+        Err(e) => return usage(&format!("current directory: {e}")),
+    };
+    let mut scope = match scope_name {
+        Some(name) => match install::resolve_scope_named(name, &cwd) {
+            Ok(s) => s,
+            Err(e) => return usage(&e),
+        },
+        None => match scope.resolve() {
+            Ok(s) => s,
+            Err(e) => return usage(&e),
+        },
     };
     let env = Env::from_process();
     let paths = match Paths::from_env(&env) {
@@ -469,6 +520,26 @@ fn install_command(
     let sel = install::resolve_hosts(&paths, &named, hosts.all, &|name| {
         find_on_path(name, env.var("PATH")).is_some()
     });
+    // The dialogue, when the caller can answer one: ask what and where before anything is
+    // planned. `Enter` takes the same defaults `--yes` accepts, so the two paths agree.
+    let mut harnesses = (!named.is_empty() || hosts.all).then_some(sel.hosts.clone());
+    let mut explicit = sel.explicit;
+    if !sel.hosts.is_empty() && install::asks(yes, cloud, harnesses.as_deref()) {
+        let stdin = io::stdin();
+        let mut input = stdin.lock();
+        match install::ask(&sel.hosts, &cwd, &mut input, &mut io::stdout()) {
+            Ok(answers) => {
+                if answers.hosts != sel.hosts {
+                    harnesses = Some(answers.hosts);
+                }
+                scope = answers.scope;
+                // A picked host that turns out to have no CLI is skipped with a note, exactly
+                // like a detected one; the dialogue is not an explicit flag.
+                explicit = false;
+            }
+            Err(e) => return usage(&e),
+        }
+    }
     let (plugin, no_plugins) = plugins;
     let plugins = if no_plugins {
         cmd::install::SetChoice::Set(Vec::new())
@@ -478,10 +549,12 @@ fn install_command(
         cmd::install::SetChoice::Set(plugin)
     };
     let opts = cmd::install::InstallOpts {
-        harnesses: (!named.is_empty() || hosts.all).then_some(sel.hosts),
-        explicit: sel.explicit,
+        harnesses,
+        explicit,
         toolkit,
         plugins,
+        only,
+        yes,
         dry_run,
         scope,
         cloud,
@@ -645,6 +718,9 @@ fn main() -> ExitCode {
             toolkit,
             plugin,
             no_plugins,
+            only,
+            where_to,
+            yes,
             dry_run,
         } => install_command(
             &hosts,
@@ -653,6 +729,9 @@ fn main() -> ExitCode {
             old_cloud,
             toolkit,
             (plugin, no_plugins),
+            &only,
+            where_to.as_deref(),
+            yes,
             dry_run,
         ),
         Command::Uninstall {

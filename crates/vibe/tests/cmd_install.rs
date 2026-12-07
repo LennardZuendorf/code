@@ -191,7 +191,14 @@ fn install_wires_only_detected_harnesses_and_stamps() {
     let forced = install(&home, &kit, &["--droid"]);
     assert_ok(&forced);
     assert!(home.read(".factory/AGENTS.md").contains("vibe:store"));
-    assert!(!forced.text().contains("not detected"), "{}", forced.text());
+    assert!(
+        !forced
+            .text()
+            .lines()
+            .any(|l| l.starts_with("note ") && l.contains("not detected")),
+        "{}",
+        forced.text()
+    );
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! `vibe doctor`: harness CLIs, store, state, lock and per-host findings (see [`checks`]).
 pub mod checks;
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -13,6 +14,7 @@ use vibe_core::lock::STALE;
 use super::common;
 use crate::localstate;
 use crate::paths::{Harness, Paths};
+use crate::tooling;
 use crate::ui::style::Style;
 use crate::workspace::git;
 use crate::{state, store};
@@ -219,6 +221,21 @@ fn finding_value(f: &Finding) -> Value {
     Value::Object(o)
 }
 
+/// One manifest row as `--json` carries it.
+fn tooling_value(r: &tooling::ToolRow) -> Value {
+    let mut o = Object::new();
+    o.insert("id", Value::str(r.id));
+    o.insert("mechanism", Value::str(r.mechanism.id()));
+    o.insert("required", Value::Bool(r.required));
+    o.insert(
+        "hosts",
+        Value::Array(r.hosts.iter().map(|h| Value::str(h.id())).collect()),
+    );
+    o.insert("status", Value::str(r.status.id()));
+    o.insert("detail", Value::str(&r.detail));
+    Value::Object(o)
+}
+
 fn text_line(f: &Finding) -> String {
     let word = match f.severity {
         Severity::Failure => "problem",
@@ -261,6 +278,7 @@ pub fn doctor(paths: &Paths, opts: &DoctorOpts, out: &mut dyn Write, _err: &mut 
         findings.push(general("state-invalid", Severity::Failure, e.clone()));
     }
     let mut hosts = Vec::new();
+    let mut rows: Vec<tooling::ToolRow> = Vec::new();
     if state_error.is_none() {
         match pick_hosts(paths, &state, opts, path_var) {
             Some(h) => hosts = h,
@@ -284,6 +302,34 @@ pub fn doctor(paths: &Paths, opts: &DoctorOpts, out: &mut dyn Write, _err: &mut 
             cwd: cwd.as_deref(),
         };
         findings.extend(checks::check(&inputs, &hosts));
+        // The same verdict `vibe install` reports, from the same declaration: `installed` is
+        // empty here, and `choice` is `None` — doctor has no CLI override.
+        let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("vibe"));
+        rows = tooling::evaluate(
+            &state,
+            &store,
+            &hosts,
+            path_var,
+            &exe,
+            None,
+            &BTreeSet::new(),
+        );
+        // In a repository, the marketplace plugins are the user-scope install's business; the
+        // project-scope run plans none of them, so doctor does not call them missing there.
+        if opts.local.is_some() {
+            tooling::user_scope_not_needed(&mut rows);
+        }
+        for r in rows.iter().filter(|r| r.status == tooling::Status::Missing) {
+            findings.push(general(
+                "tool-missing",
+                if r.required {
+                    Severity::Failure
+                } else {
+                    Severity::Note
+                },
+                format!("{}: missing \u{2014} {}", r.id, r.detail),
+            ));
+        }
     }
     if let Some(repo) = opts.local {
         let flow = vibe_flow::paths::FlowPaths::resolve(
@@ -363,6 +409,10 @@ pub fn doctor(paths: &Paths, opts: &DoctorOpts, out: &mut dyn Write, _err: &mut 
             "findings",
             Value::Array(findings.iter().map(finding_value).collect()),
         );
+        doc.insert(
+            "tooling",
+            Value::Array(rows.iter().map(tooling_value).collect()),
+        );
         let _ = writeln!(out, "{}", json::to_pretty(&Value::Object(doc)));
         return u8::from(failed);
     }
@@ -378,6 +428,7 @@ pub fn doctor(paths: &Paths, opts: &DoctorOpts, out: &mut dyn Write, _err: &mut 
                 misrouted: &misrouted,
                 lock: &lock,
                 workspace_locks: workspace_lock_lines(&paths.store),
+                tooling: &rows,
                 failed,
             },
             out,
@@ -400,6 +451,9 @@ pub fn doctor(paths: &Paths, opts: &DoctorOpts, out: &mut dyn Write, _err: &mut 
                 let _ = writeln!(out, "missing {name}");
             }
         }
+    }
+    for row in &rows {
+        let _ = writeln!(out, "{}", row.line());
     }
     match &store_error {
         None => {
@@ -440,6 +494,7 @@ struct RichReport<'a> {
     misrouted: &'a [String],
     lock: &'a str,
     workspace_locks: Vec<String>,
+    tooling: &'a [tooling::ToolRow],
     failed: bool,
 }
 
@@ -470,6 +525,18 @@ fn render_rich(style: &Style, path_var: Option<&str>, r: &RichReport, out: &mut 
                 let _ = writeln!(out, "{}", style.mute(&format!("{name:<10}not found")));
             }
         }
+    }
+    for row in r.tooling {
+        let line = row.line();
+        let _ = writeln!(
+            out,
+            "{}",
+            match row.status {
+                tooling::Status::Installed | tooling::Status::Present => style.ok(&line),
+                tooling::Status::NotNeeded | tooling::Status::Skipped => style.mute(&line),
+                tooling::Status::Missing => style.warn(&line),
+            }
+        );
     }
     let mut errors = r.misrouted.len();
     let mut warnings = 0;

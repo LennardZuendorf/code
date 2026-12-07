@@ -6,7 +6,7 @@ code:
   - "crates/vibe/src/cmd/install.rs"
   - "crates/vibe/src/payload.rs"
   - "crates/vibe/build.rs"
-updated: 2026-12-04
+updated: 2026-12-07
 ---
 
 # Installer
@@ -16,7 +16,7 @@ updated: 2026-12-04
 | Piece | What It Owns | Lives In |
 |---|---|---|
 | bootstrapper | Installs the prebuilt `vibe` binary only | `install.sh` |
-| `vibe install`, `uninstall`, `doctor` | Wires, reverses, checks six hosts | `crates/vibe/src/cmd/` |
+| `vibe install`, `uninstall`, `doctor` | Wires, reverses, checks six hosts; the tooling manifest and its one verdict live in `crates/vibe/src/tooling.rs` | `crates/vibe/src/cmd/` |
 | release | One tag, four tarballs, `SHA256SUMS` | [CI](../tech/rust/rust-distribution-ci.md) |
 
 ## Bootstrapper
@@ -29,10 +29,19 @@ Re-running it upgrades the binary. `--from-source` builds with cargo.
 
 ## `vibe install`
 
-`vibe install [--claude --codex --droid --opencode --hermes --omp | --all]
-[--global | --local [DIR]] [--dry-run]`. No host flag selects detected hosts. A
-detected host without its CLI is skipped with a note; a flagged one is an error.
-Re-install is idempotent and refreshes payloads (the upgrade step).
+`vibe install [host flags | --all] [--global | --local [DIR] | --scope=repo|user|global]
+[--yes] [--only=ID] [--dry-run]`. No host flag selects detected hosts; a detected host
+without its CLI is a note, a flagged one an error. On a TTY with no host flag, `--yes` or
+`--claude-cloud`, it asks which detected harnesses to wire and whether to write for this
+machine or this repository: `--yes` is exactly the prompt defaults (a test compares both
+trees), `--scope=user` and `--scope=global` are the one store, `--only` narrows the items.
+
+It plans the union of the selected harnesses' tooling and prints one line per manifest
+item (`installed`, `present`, `missing`, `not-needed`, `skipped`); a required item still
+missing exits 1. `vibe doctor` renders the same `tooling::evaluate` rows, so the verdicts
+cannot disagree. Items: `vibe-spec` / `vibe-flow` links (all hosts, required),
+`superpowers` (plugin hosts, required), `feature-dev` (Claude, required), `bash` / `jq` /
+`git` (on `PATH`, reported with the fix). Detail: [tooling-manifest](../features/tooling-manifest/tech.md).
 
 | Host | Plugin path | Hooks |
 |---|---|---|
@@ -46,7 +55,6 @@ Plugins come from a local marketplace under `<data>/plugins/<version>/`, rendere
 payloads embedded in the binary (`build.rs` allowlist; no checkout needed). Hook
 commands are the absolute `vibe` path plus `hook <event> --host <id>`.
 `--local` also ensures the global store, then inits the repo: `AGENTS.md` block, flow
-cursor, `.gitignore` lines; `vibe spec init` is only a printed Note. `vibe-spec` and
-`vibe-flow` multicall links are created beside the binary.
-
-Lifecycle (records, uninstall, migration, embedded data, doctor, Claude Code on the web): [installer-lifecycle.md](installer-lifecycle.md).
+cursor, `.gitignore` lines; `vibe spec init` is a printed Note. `vibe-spec` and
+`vibe-flow` links are created beside the binary.
+Lifecycle (records, uninstall, migration, embedded data, doctor, cloud): [installer-lifecycle.md](installer-lifecycle.md).

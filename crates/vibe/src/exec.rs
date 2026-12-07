@@ -22,6 +22,8 @@ pub struct Outcome {
     pub failed: Vec<String>,
     /// Notes from the plan and from apply-time checks.
     pub notes: Vec<Note>,
+    /// One `tooling <id> <status>` line per manifest item, when the run reported them.
+    pub tooling: Vec<String>,
     /// A `claude` call found no CLI on `PATH`: the MCP stamp must not advance.
     pub cli_missing: bool,
 }
