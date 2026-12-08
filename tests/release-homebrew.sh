@@ -14,7 +14,6 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 HB="$ROOT/scripts/release/homebrew.sh"
 TPL="$ROOT/packaging/homebrew"
 WF="$ROOT/.github/workflows/release.yml"
-RUN_BASH="${BASH:-$(command -v bash)}"
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/vibe-homebrew-test.XXXXXX")"
 SCRATCH="$(cd "$SCRATCH" && pwd -P)"
 trap 'rm -rf "$SCRATCH"' EXIT
