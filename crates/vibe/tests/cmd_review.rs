@@ -235,6 +235,28 @@ fn a_copied_alias_is_accepted_without_being_probed() {
 
 #[cfg(unix)]
 #[test]
+fn a_descendant_holding_the_probe_open_does_not_block() {
+    // A candidate can answer, leave a child holding its stdout and exit. The wait returns at
+    // once, but a pipe read would block until that child goes — the answer is collected through
+    // a file so nothing a descendant holds can stall the gate.
+    let home = Home::new("review-probe-descendant");
+    home.write_exec(
+        "exe/vibe-flow",
+        "#!/bin/sh\nif [ \"$1\" = --vibe-multicall ]; then printf 'vibe-multicall 9.9.9\\n'; sleep 30 & exit 0; fi\nexit 0\n",
+    );
+    let vibe = vibe_copy(&home);
+    let start = std::time::Instant::now();
+    let out = run(&home, &vibe, &["review"], &[]);
+    let elapsed = start.elapsed();
+    assert_eq!(out.status.code(), Some(0));
+    assert!(
+        elapsed < std::time::Duration::from_secs(10),
+        "the gate waited on a descendant holding the probe open: {elapsed:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn a_sibling_that_hangs_is_refused_within_the_timeout() {
     let home = Home::new("review-hang");
     home.write_exec("exe/vibe-flow", "#!/bin/sh\nexec sleep 30\n");

@@ -6,11 +6,14 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::{MULTICALL_MARKER, MULTICALL_PROBE};
 
 const ENGINE: &str = "vibe-flow";
+/// Distinguishes concurrent probes in one process so their answer files cannot collide.
+static PROBE_SEQ: AtomicU64 = AtomicU64::new(0);
 /// A sibling engine that can be run to identify itself gets this long, no longer: a candidate
 /// that hangs must not hang the gate that decides whether code passes.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -111,40 +114,64 @@ fn identical_bytes(path: &Path) -> bool {
 
 /// Runs the candidate's multicall probe under a deadline; a candidate that does not answer in
 /// time is killed and refused, so a hung engine cannot hang `vibe review`.
+///
+/// The answer is collected through a **file**, not a pipe: a candidate can fork a child that
+/// keeps an inherited pipe open and exit, which would leave a pipe read blocked forever — the
+/// deadline on the child says nothing about a descendant holding its stdout. A file can always
+/// be read, and the read is capped, so neither a held-open handle nor a chatty candidate can
+/// block this gate.
 fn probe_within(path: &Path, timeout: Duration) -> bool {
+    let answer = std::env::temp_dir().join(format!(
+        "vibe-probe-{}-{}",
+        std::process::id(),
+        PROBE_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_file(&answer);
+    let Ok(sink) = File::create(&answer) else {
+        return false;
+    };
     let Ok(mut child) = Command::new(path)
         .arg(MULTICALL_PROBE)
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
+        .stdout(Stdio::from(sink))
         .stderr(Stdio::null())
         .spawn()
     else {
+        let _ = std::fs::remove_file(&answer);
         return false;
     };
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                if !status.success() {
-                    return false;
-                }
-                let mut out = String::new();
-                if let Some(mut stdout) = child.stdout.take() {
-                    let _ = stdout.read_to_string(&mut out);
-                }
-                return out
-                    .lines()
-                    .next()
-                    .is_some_and(|line| line.trim().starts_with(MULTICALL_MARKER));
+                let answered = status.success() && first_line_is_marker(&answer);
+                let _ = std::fs::remove_file(&answer);
+                return answered;
             }
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
+                let _ = std::fs::remove_file(&answer);
                 return false;
             }
         }
     }
+}
+
+/// The probe's whole contract is one marked line, so a bounded read is enough to judge it.
+fn first_line_is_marker(answer: &Path) -> bool {
+    let Ok(mut sink) = File::open(answer) else {
+        return false;
+    };
+    let mut buf = [0u8; 4096];
+    let Ok(read) = sink.read(&mut buf) else {
+        return false;
+    };
+    String::from_utf8_lossy(&buf[..read])
+        .lines()
+        .next()
+        .is_some_and(|line| line.trim().starts_with(MULTICALL_MARKER))
 }
 
 /// What resolution found: a genuine engine, nothing at all, or a candidate that failed the
