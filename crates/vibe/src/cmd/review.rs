@@ -2,12 +2,18 @@
 //!
 //! `vibe` has no Cargo edge to `vibe-flow`; the engine is a separate binary.
 use std::ffi::{OsStr, OsString};
+use std::fs::File;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::{MULTICALL_MARKER, MULTICALL_PROBE};
 
 const ENGINE: &str = "vibe-flow";
+/// A sibling engine that can be run to identify itself gets this long, no longer: a candidate
+/// that hangs must not hang the gate that decides whether code passes.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const MISSING: &str = "vibe: vibe-flow is not installed; vibe review needs it on PATH";
 const NOT_INSTALLED: u8 = 1;
 
@@ -34,23 +40,111 @@ fn is_runnable(path: &Path) -> bool {
 
 /// Answers whether `path` is our own multicall binary under another name.
 ///
-/// A foreign `vibe-flow` from a package registry exits successfully too, so the exit status
-/// alone proves nothing: only the marker prefix does. The version is deliberately not
-/// compared — a different build of ours must still be accepted.
-fn identifies_as_ours(path: &Path) -> bool {
-    let Ok(probe) = Command::new(path)
-        .arg(MULTICALL_PROBE)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
+/// Identity is decided from the file, not by running it. A candidate that *is* this executable —
+/// the same file, which covers the symlink and hardlink aliases `install.sh` creates, or a
+/// byte-identical copy, which covers its copy fallback — is ours. Anything else on `PATH` is a
+/// stranger until it proves otherwise, and proving it by execution is exactly what a stranger
+/// must not get: it is refused with no process.
+///
+/// The multicall probe survives only for a sibling in the install's own directory (`may_probe`):
+/// a legitimately different build of ours answers there, and a candidate that hangs is refused
+/// once [`PROBE_TIMEOUT`] passes instead of hanging the gate. A PATH entry is never run, because
+/// writing to the install directory already means replacing `vibe` itself — probing a stranger
+/// from `PATH` adds exposure without adding trust.
+fn identifies_as_ours(path: &Path, may_probe: bool) -> bool {
+    if same_file(path) || identical_bytes(path) {
+        return true;
+    }
+    may_probe && probe_within(path, PROBE_TIMEOUT)
+}
+
+/// `path` is the running executable, reached through a symlink or a hardlink (or literally).
+#[cfg(unix)]
+fn same_file(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(ours) = std::env::current_exe().and_then(std::fs::metadata) else {
+        return false;
+    };
+    let Ok(theirs) = std::fs::metadata(path) else {
+        return false;
+    };
+    theirs.is_file() && ours.dev() == theirs.dev() && ours.ino() == theirs.ino()
+}
+
+#[cfg(not(unix))]
+fn same_file(path: &Path) -> bool {
+    let Ok(ours) = std::env::current_exe().and_then(|exe| exe.canonicalize()) else {
+        return false;
+    };
+    path.canonicalize().is_ok_and(|theirs| theirs == ours)
+}
+
+/// `path` is a byte-for-byte copy of the running executable — what `install.sh` produces when it
+/// cannot link. Size first, so a candidate of another length costs one `stat`.
+fn identical_bytes(path: &Path) -> bool {
+    let Ok(ours_path) = std::env::current_exe() else {
+        return false;
+    };
+    let (Ok(ours_meta), Ok(theirs_meta)) = (std::fs::metadata(&ours_path), std::fs::metadata(path))
     else {
         return false;
     };
-    probe.status.success()
-        && String::from_utf8_lossy(&probe.stdout)
-            .lines()
-            .next()
-            .is_some_and(|line| line.trim().starts_with(MULTICALL_MARKER))
+    if ours_meta.len() == 0 || ours_meta.len() != theirs_meta.len() {
+        return false;
+    }
+    let (Ok(ours), Ok(theirs)) = (File::open(&ours_path), File::open(path)) else {
+        return false;
+    };
+    let (mut ours, mut theirs) = (ours, theirs);
+    let (mut left, mut right) = ([0u8; 64 * 1024], [0u8; 64 * 1024]);
+    loop {
+        let read = match ours.read(&mut left) {
+            Ok(0) => return true,
+            Ok(read) => read,
+            Err(_) => return false,
+        };
+        if theirs.read_exact(&mut right[..read]).is_err() || left[..read] != right[..read] {
+            return false;
+        }
+    }
+}
+
+/// Runs the candidate's multicall probe under a deadline; a candidate that does not answer in
+/// time is killed and refused, so a hung engine cannot hang `vibe review`.
+fn probe_within(path: &Path, timeout: Duration) -> bool {
+    let Ok(mut child) = Command::new(path)
+        .arg(MULTICALL_PROBE)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return false;
+                }
+                let mut out = String::new();
+                if let Some(mut stdout) = child.stdout.take() {
+                    let _ = stdout.read_to_string(&mut out);
+                }
+                return out
+                    .lines()
+                    .next()
+                    .is_some_and(|line| line.trim().starts_with(MULTICALL_MARKER));
+            }
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
 }
 
 /// What resolution found: a genuine engine, nothing at all, or a candidate that failed the
@@ -64,17 +158,28 @@ pub enum Engine {
 
 /// A sibling of the running executable wins over `PATH`: installed binaries ship side by side.
 /// A candidate that cannot identify itself is never accepted; resolution continues past it.
+///
+/// Only the sibling directory is probed: it is the install's own, and writing there already
+/// means replacing `vibe`. A `PATH` entry is decided by file identity alone, so a stranger is
+/// refused without ever being executed.
 pub fn resolve(exe_dir: Option<&Path>, path_var: Option<&OsStr>) -> Engine {
-    let mut dirs: Vec<PathBuf> = exe_dir.map(Path::to_path_buf).into_iter().collect();
+    let mut dirs: Vec<(PathBuf, bool)> = exe_dir
+        .map(|dir| (dir.to_path_buf(), true))
+        .into_iter()
+        .collect();
     if let Some(p) = path_var {
-        dirs.extend(std::env::split_paths(p).filter(|d| !d.as_os_str().is_empty()));
+        dirs.extend(
+            std::env::split_paths(p)
+                .filter(|d| !d.as_os_str().is_empty())
+                .map(|d| (d, false)),
+        );
     }
     let mut refused = None;
-    for dir in dirs {
+    for (dir, may_probe) in dirs {
         let Some(path) = candidate(&dir) else {
             continue;
         };
-        if identifies_as_ours(&path) {
+        if identifies_as_ours(&path, may_probe) {
             return Engine::Found(path);
         }
         refused.get_or_insert(path);
@@ -100,7 +205,7 @@ pub fn review(args: &[OsString]) -> u8 {
         }
         Engine::Refused(path) => {
             eprintln!(
-                "vibe: refusing {}: it does not answer the vibe multicall probe; \
+                "vibe: refusing {}: it is not the engine this vibe ships; \
                  install vibe-flow from a vibe release, not from npm",
                 path.display()
             );

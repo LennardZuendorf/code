@@ -45,7 +45,7 @@ fn lines(out: &Output) -> Vec<String> {
 #[test]
 fn argv_is_relayed_exactly() {
     let home = Home::new("review-argv");
-    home.write_exec("bin/vibe-flow", FAKE);
+    home.write_exec("exe/vibe-flow", FAKE);
     let vibe = vibe_copy(&home);
     let tail = ["--help", "--", "has space", "--base=main", "fetch", ""];
     let mut args = vec!["review"];
@@ -70,7 +70,7 @@ fn argv_is_relayed_exactly() {
 #[test]
 fn bare_review_forwards_only_the_subcommand() {
     let home = Home::new("review-bare");
-    home.write_exec("bin/vibe-flow", FAKE);
+    home.write_exec("exe/vibe-flow", FAKE);
     let vibe = vibe_copy(&home);
     let out = run(&home, &vibe, &["review"], &[]);
     assert_eq!(lines(&out), ["<review>"]);
@@ -80,7 +80,7 @@ fn bare_review_forwards_only_the_subcommand() {
 #[test]
 fn exit_codes_0_to_3_are_relayed() {
     let home = Home::new("review-codes");
-    home.write_exec("bin/vibe-flow", FAKE);
+    home.write_exec("exe/vibe-flow", FAKE);
     let vibe = vibe_copy(&home);
     for code in ["0", "1", "2", "3"] {
         let out = run(&home, &vibe, &["review"], &[("FAKE_CODE", code)]);
@@ -97,7 +97,7 @@ fn exit_codes_0_to_3_are_relayed() {
 fn a_signal_killed_engine_is_still_a_signal_death() {
     use std::os::unix::process::ExitStatusExt;
     let home = Home::new("review-signal");
-    home.write_exec("bin/vibe-flow", FAKE);
+    home.write_exec("exe/vibe-flow", FAKE);
     let vibe = vibe_copy(&home);
     let out = run(&home, &vibe, &["review"], &[("FAKE_KILL", "1")]);
     assert_eq!(out.status.signal(), Some(15), "{:?}", out.status);
@@ -132,11 +132,15 @@ fn a_sibling_of_the_executable_beats_path() {
 #[test]
 fn a_non_executable_sibling_is_skipped() {
     let home = Home::new("review-sibling-plain");
+    // A sibling that is not executable is not even a candidate, so nothing is refused either:
+    // the message stays the "not installed" one rather than accusing a file nothing tried.
     home.write("exe/vibe-flow", FAKE);
-    home.write_exec("bin/vibe-flow", FAKE);
     let vibe = vibe_copy(&home);
-    let out = run(&home, &vibe, &["review"], &[("FAKE_CODE", "5")]);
-    assert_eq!(out.status.code(), Some(5));
+    let out = run(&home, &vibe, &["review"], &[]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("is not installed"), "{stderr}");
+    assert!(!stderr.contains("refusing"), "{stderr}");
 }
 
 #[cfg(unix)]
@@ -154,7 +158,7 @@ fn a_foreign_engine_on_path_is_refused() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         stderr.contains(&format!(
-            "vibe: refusing {}: it does not answer the vibe multicall probe; \
+            "vibe: refusing {}: it is not the engine this vibe ships; \
              install vibe-flow from a vibe release, not from npm",
             foreign.display()
         )),
@@ -168,9 +172,89 @@ fn a_foreign_engine_on_path_is_refused() {
 
 #[cfg(unix)]
 #[test]
+fn a_decoy_on_path_is_refused_without_being_executed() {
+    // The defect #206 names: the identity probe ran every candidate, so a hostile `vibe-flow`
+    // on PATH got a process even when it lost the verdict. This decoy answers the probe and
+    // records that it ran; after the fix the marker never exists.
+    let home = Home::new("review-decoy-marker");
+    let marker = home.path("ran");
+    home.write_exec(
+        "bin/vibe-flow",
+        &format!(
+            "#!/bin/sh\nprintf ran >> '{}'\nprintf 'vibe-multicall 0.0.0\\n'\nexit 0\n",
+            marker.display()
+        ),
+    );
+    let vibe = vibe_copy(&home);
+    let out = run(&home, &vibe, &["review"], &[]);
+    assert!(!marker.exists(), "the decoy was executed");
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("refusing"), "{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_alias_is_accepted_without_being_probed() {
+    let home = Home::new("review-symlink-alias");
+    let vibe = vibe_copy(&home);
+    std::os::unix::fs::symlink(&vibe, home.path("exe/vibe-flow")).unwrap();
+    let out = run(&home, &vibe, &["review", "--help"], &[]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("vibe-flow review"),
+        "the alias did not reach the flow review command: {:?}",
+        lines(&out)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_copied_alias_is_accepted_without_being_probed() {
+    let home = Home::new("review-copy-alias");
+    let vibe = vibe_copy(&home);
+    // `install.sh` falls back to a copy when it cannot link: same bytes, different inode.
+    common::own_exec(
+        Path::new(env!("CARGO_BIN_EXE_vibe")),
+        &home.path("exe/vibe-flow"),
+    );
+    let out = run(&home, &vibe, &["review", "--help"], &[]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("vibe-flow review"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_sibling_that_hangs_is_refused_within_the_timeout() {
+    let home = Home::new("review-hang");
+    home.write_exec("exe/vibe-flow", "#!/bin/sh\nexec sleep 30\n");
+    let vibe = vibe_copy(&home);
+    let start = std::time::Instant::now();
+    let out = run(&home, &vibe, &["review"], &[]);
+    let elapsed = start.elapsed();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        elapsed < std::time::Duration::from_secs(10),
+        "vibe review waited for a hung candidate: {elapsed:?}"
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("refusing"));
+}
+
+#[cfg(unix)]
+#[test]
 fn an_engine_that_answers_the_probe_runs_review_with_the_tail() {
     let home = Home::new("review-probe-ok");
-    home.write_exec("bin/vibe-flow", FAKE);
+    home.write_exec("exe/vibe-flow", FAKE);
     let vibe = vibe_copy(&home);
     let out = run(&home, &vibe, &["review", "--base", "main", "fetch"], &[]);
     assert_eq!(out.status.code(), Some(0));
@@ -219,17 +303,27 @@ fn a_sibling_that_answers_the_probe_beats_an_answering_path_engine() {
 
 #[cfg(unix)]
 #[test]
-fn a_sibling_that_fails_the_probe_falls_through_to_path() {
+fn a_refused_sibling_does_not_release_path_engines() {
+    // Resolution continues past a refused sibling only to the next *trusted* directory. A PATH
+    // entry is a stranger: it is not run to identify itself, so a decoy that answers the probe
+    // there stays unrun and the sibling is what gets named.
     let home = Home::new("review-sibling-foreign");
-    home.write_exec(
+    let foreign = home.write_exec(
         "exe/vibe-flow",
-        "#!/bin/sh\nprintf 'vibe-flow 1.0.5 (ZebraRoy/vibe-flow)\n'\nexit 0\n",
+        "#!/bin/sh\nprintf 'vibe-flow 1.0.5 (ZebraRoy/vibe-flow)\\n'\nexit 0\n",
     );
     home.write_exec("bin/vibe-flow", FAKE);
     let vibe = vibe_copy(&home);
     let out = run(&home, &vibe, &["review", "--json"], &[]);
-    assert_eq!(out.status.code(), Some(0));
-    assert_eq!(lines(&out), ["<review>", "<--json>"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        out.stdout.is_empty(),
+        "the PATH engine ran: {:?}",
+        lines(&out)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("refusing"), "{stderr}");
+    assert!(stderr.contains(&foreign.display().to_string()), "{stderr}");
 }
 
 #[cfg(unix)]
