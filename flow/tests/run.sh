@@ -699,6 +699,11 @@ _candidate="${CARGO_TARGET_DIR:-$SRC_ROOT/target}/debug/vibe"
 if [[ -x "$_candidate" ]]; then
   current_out="$("$_candidate" flow doctor --root "$SRC_ROOT" 2>&1)"
   assert_contains "tooling-skill-reliability/5" "current doctor reads flow data" "$current_out" "ok   machine"
+else
+  # A check that silently does not run is the defect this suite exists to catch: the
+  # CI suites job has no Rust toolchain, so without this line the acceptance item
+  # disappears from the log while the suite reports green. Say it out loud instead.
+  printf '  SKIP [tooling-skill-reliability/5] current doctor reads flow data — no built binary at %s; this check did NOT run (NOT a pass)\n' "$_candidate"
 fi
 # Broken install (dead vibe symlink, no machine/adapter): warns, still exits 0.
 d="$(mktemp -d)"; mkdir -p "$d/.spec" "$d/.agents/skills"
