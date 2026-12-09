@@ -73,9 +73,9 @@ fn plugin_session_start(home: &Home, host: &str) -> String {
 /// The plugin calls (`<host> plugin ...`) a fake host CLI logged, `plugin` dropped.
 fn plugin_calls(home: &Home, host: &str) -> Vec<Vec<String>> {
     let calls = if host == "claude" {
-        home.claude_calls()
+        home.claude_mutating_calls()
     } else {
-        home.host_calls(host)
+        home.host_mutating_calls(host)
     };
     calls
         .into_iter()
@@ -137,7 +137,7 @@ fn install_fresh_home_wires_all_five() {
         ".claude/skills/spec",
         ".claude/skills/a",
         ".agents/skills/vibe",
-        ".agents/skills/vibe-root",
+        ".agents/skills/flow",
         ".agents/skills/spec",
         ".agents/skills/review",
         ".agents/skills/task",
@@ -147,7 +147,7 @@ fn install_fresh_home_wires_all_five() {
         assert!(is_link(&home, rel), "{rel}");
     }
     let calls: Vec<_> = home
-        .claude_calls()
+        .claude_mutating_calls()
         .into_iter()
         .filter(|c| c[0] == "mcp")
         .collect();
@@ -235,7 +235,7 @@ fn install_second_run_changes_nothing() {
     assert_ok(&out);
     assert!(out.text().contains("nothing to do"), "{}", out.text());
     assert_eq!(snapshot(&home), before);
-    assert!(home.claude_calls().is_empty());
+    assert!(home.claude_mutating_calls().is_empty());
 }
 
 #[test]
@@ -284,7 +284,7 @@ fn install_real_shape_preserves_everything() {
         home.read(".codex/AGENTS.md")
             .starts_with("# Global rules\n\nA drifted copy of the rules.\n")
     );
-    assert!(home.claude_calls().iter().all(|c| c[0] != "mcp"));
+    assert!(home.claude_mutating_calls().iter().all(|c| c[0] != "mcp"));
     // The marketplace's three calls (no `plugins` key in this store: the default applies),
     // then vibe's own two.
     assert_eq!(plugin_calls(&home, "claude").len(), 5);
@@ -312,7 +312,7 @@ fn install_dry_run_writes_nothing() {
     assert_eq!(snapshot(&home), before);
     assert!(!home.path(".local/state/vibe").exists());
     assert!(!home.path(".claude").exists());
-    assert!(home.claude_calls().is_empty());
+    assert!(home.claude_mutating_calls().is_empty());
 }
 
 #[test]
@@ -551,7 +551,7 @@ fn named_host_without_cli_errors_others_proceed() {
     );
     // Claude is skipped whole; the others are wired.
     assert!(!home.path(".claude").exists());
-    assert!(home.claude_calls().is_empty());
+    assert!(home.claude_mutating_calls().is_empty());
     assert!(home.read(".codex/config.toml").contains("vibe:store"));
     assert!(home.read(".factory/mcp.json").contains("\"local\""));
     assert_eq!(plugin_calls(&home, "codex").len(), 2);
@@ -611,11 +611,11 @@ fn install_without_claude_cli_leaves_claude_mcp_out_of_date() {
     common::fake_claude(&home);
     assert_ok(&home.vibe(&["config", "sync"], &[]));
     assert!(
-        home.claude_calls()
+        home.claude_mutating_calls()
             .iter()
             .any(|c| c.get(1).is_some_and(|a| a == "add-json")),
         "{:?}",
-        home.claude_calls()
+        home.claude_mutating_calls()
     );
     let status = home.vibe(&["config", "status"], &[]);
     assert!(!status.text().contains("claude mcp:"), "{}", status.text());
@@ -1150,7 +1150,7 @@ fn claude_local_uses_project_scope() {
     );
     // Project scope is resolved from the repository: both calls run there.
     let plugin_cwds: Vec<_> = home
-        .claude_calls()
+        .claude_mutating_calls()
         .iter()
         .zip(home.host_cwds("claude"))
         .filter(|(c, _)| c[0] == "plugin")
@@ -1371,9 +1371,13 @@ fn reinstall_runs_no_new_cli_calls_when_current() {
     let _ = fs::remove_file(home.path("droid-argv.log"));
     let out = install(&home, &kit, &["--claude", "--codex", "--droid"]);
     assert_ok(&out);
-    assert!(home.claude_calls().is_empty(), "{:?}", home.claude_calls());
-    assert!(home.host_calls("codex").is_empty());
-    assert!(home.host_calls("droid").is_empty());
+    assert!(
+        home.claude_mutating_calls().is_empty(),
+        "{:?}",
+        home.claude_mutating_calls()
+    );
+    assert!(home.host_mutating_calls("codex").is_empty());
+    assert!(home.host_mutating_calls("droid").is_empty());
     assert!(out.text().contains("nothing to do"), "{}", out.text());
 }
 
@@ -1472,7 +1476,7 @@ fn failing_host_does_not_block_others() {
     let retry = install(&home, &kit, &["--claude", "--codex", "--droid"]);
     assert_ok(&retry);
     assert_eq!(plugin_calls(&home, "codex").len(), 3);
-    assert!(home.host_calls("droid").is_empty());
+    assert!(home.host_mutating_calls("droid").is_empty());
 }
 
 #[test]
@@ -1929,7 +1933,7 @@ fn old_cloud_flag_exits_2_with_the_rename_hint() {
         out.stderr
     );
     assert_eq!(snapshot(&home), before);
-    assert!(home.claude_calls().is_empty());
+    assert!(home.claude_mutating_calls().is_empty());
 }
 
 #[test]
@@ -1998,7 +2002,7 @@ fn cloud_flag_dry_run_writes_nothing() {
     let out = install(&home, &kit, &["--claude-cloud", "--dry-run"]);
     assert_ok(&out);
     assert_eq!(snapshot(&home), before);
-    assert!(home.claude_calls().is_empty());
+    assert!(home.claude_mutating_calls().is_empty());
 }
 
 #[test]
@@ -2101,7 +2105,11 @@ fn cloud_install_second_run_plans_nothing() {
     clear_claude_log(&home);
     let again = cloud_install(&home, &repo, &[]);
     assert_ok(&again);
-    assert!(home.claude_calls().is_empty(), "{:?}", home.claude_calls());
+    assert!(
+        home.claude_mutating_calls().is_empty(),
+        "{:?}",
+        home.claude_mutating_calls()
+    );
     let st = state(&home);
     assert!(st.path(&["owned", "plugin_actions", "claude"]).is_some());
 }
@@ -2122,7 +2130,7 @@ fn cloud_dry_run_prints_the_plan_and_writes_nothing() {
         out.text()
     );
     assert_eq!(snapshot(&home), before);
-    assert!(home.claude_calls().is_empty());
+    assert!(home.claude_mutating_calls().is_empty());
 }
 
 #[test]
@@ -2278,7 +2286,7 @@ fn cloud_second_run_does_not_reconfigure() {
     assert!(
         configure_calls(&home).is_empty(),
         "{:?}",
-        home.claude_calls()
+        home.claude_mutating_calls()
     );
     assert!(owned_setting(&home).is_some());
 }
@@ -2490,7 +2498,7 @@ fn parent_block_run_sets_no_instruction_files_option() {
     assert!(
         configure_calls(&home).is_empty(),
         "{:?}",
-        home.claude_calls()
+        home.claude_mutating_calls()
     );
     assert!(owned_setting(&home).is_none());
     // Doctor sees no double load: parent block and no option.
@@ -2554,4 +2562,337 @@ fn parent_block_at_a_new_file_removes_the_old_recorded_block() {
             .path(&["targets", "claude:checkout-parent"])
             .is_some()
     );
+}
+
+// tooling-skill-reliability/1: host results reflect the actual install and repeat.
+#[test]
+fn install_reports_per_host_changes_and_failures() {
+    let home = store_home("host-results");
+    common::fake_host(&home, "codex");
+    let kit = toolkit(&home);
+    let first = install(&home, &kit, &["--codex"]);
+    assert_ok(&first);
+    assert!(
+        first.text().contains("host codex updated"),
+        "{}",
+        first.text()
+    );
+    let repeat = install(&home, &kit, &["--codex"]);
+    assert_ok(&repeat);
+    assert!(
+        repeat.text().contains("host codex already configured"),
+        "{}",
+        repeat.text()
+    );
+    let mixed = install(&home, &kit, &["--codex", "--claude"]);
+    assert_eq!(mixed.code, 1);
+    assert!(
+        mixed.text().contains("host codex already configured"),
+        "{}",
+        mixed.text()
+    );
+    assert!(
+        mixed.text().contains("host claude failed"),
+        "{}",
+        mixed.text()
+    );
+}
+
+// tooling-skill-reliability/1: a repaired shared skill link counts for its selected host.
+#[test]
+fn host_result_counts_link_only_repair() {
+    let home = store_home("host-link-repair");
+    common::fake_host(&home, "codex");
+    let kit = toolkit(&home);
+    assert_ok(&install(&home, &kit, &["--codex"]));
+    fs::remove_file(home.path(".agents/skills/config")).unwrap();
+    let repaired = install(&home, &kit, &["--codex"]);
+    assert_ok(&repaired);
+    assert!(
+        repaired.text().contains("host codex updated"),
+        "{}",
+        repaired.text()
+    );
+}
+
+// tooling-skill-reliability/1: Claude MCP errors are attributed to Claude.
+#[test]
+fn host_result_reports_non_plugin_cli_failure() {
+    let home = store_home("host-mcp-failure");
+    home.write_exec(
+        "bin/claude",
+        "#!/bin/sh\nif [ \"$1\" = mcp ]; then exit 1; fi\nexit 0\n",
+    );
+    let kit = toolkit(&home);
+    let out = install(&home, &kit, &["--claude"]);
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert!(out.text().contains("host claude failed"), "{}", out.text());
+}
+
+#[cfg(unix)]
+#[test]
+fn tooling_skill_reliability_6_omp_refresh_retries_after_failure() {
+    let home = store_home("omp-refresh-retry");
+    common::fake_host(&home, "omp");
+    let kit = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.agents/skills");
+    let kit = fs::canonicalize(kit).unwrap();
+    assert_ok(&home.vibe(&["install", "--yes", "--omp", "--no-plugins"], &[]));
+    let args = [
+        "install",
+        "--yes",
+        "--omp",
+        "--no-plugins",
+        "--toolkit",
+        kit.to_str().unwrap(),
+    ];
+    let failed = home.vibe(&args, &[("FAKE_FAIL_MATCH", "--force")]);
+    assert_ne!(failed.code, 0, "{}", failed.text());
+    assert!(failed.stderr.contains("omp refresh"), "{}", failed.stderr);
+    assert_ok(&home.vibe(&args, &[]));
+    let calls = plugin_calls(&home, "omp");
+    let refreshes = calls
+        .iter()
+        .filter(|args| args.iter().any(|arg| arg == "--force"))
+        .count();
+    assert_eq!(refreshes, 2, "{calls:?}");
+    assert_ok(&home.vibe(&args, &[]));
+    let after = plugin_calls(&home, "omp");
+    assert_eq!(
+        after
+            .iter()
+            .filter(|args| args.iter().any(|arg| arg == "--force"))
+            .count(),
+        2,
+        "{after:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn tooling_skill_reliability_6_partial_scope_failure_keeps_hub_for_retry() {
+    let home = store_home("omp-refresh-scopes");
+    common::fake_host(&home, "omp");
+    let project = repo(&home);
+    assert_ok(&home.vibe(&["install", "--yes", "--omp", "--no-plugins"], &[]));
+    assert_ok(&home.vibe(
+        &[
+            "install",
+            "--yes",
+            "--omp",
+            "--no-plugins",
+            "--local",
+            project.to_str().unwrap(),
+        ],
+        &[],
+    ));
+    let shim = home.path("bin/omp");
+    let body = fs::read_to_string(&shim).unwrap();
+    let body = body.replacen("#!/bin/sh\n", "#!/bin/sh\ncase \" $* \" in *\" --scope project --force \"*) if [ -n \"$FAIL_PROJECT_REFRESH\" ]; then exit 1; fi;; esac\n", 1);
+    fs::write(&shim, body).unwrap();
+    let kit = fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.agents/skills"))
+        .unwrap();
+    let args = [
+        "install",
+        "--yes",
+        "--omp",
+        "--no-plugins",
+        "--toolkit",
+        kit.to_str().unwrap(),
+    ];
+    let failed = home.vibe(&args, &[("FAIL_PROJECT_REFRESH", "1")]);
+    assert_ne!(failed.code, 0, "{}", failed.text());
+    assert!(failed.stderr.contains("omp refresh"), "{}", failed.stderr);
+    for skill in ["vibe", "flow", "spec", "review", "task", "config"] {
+        assert!(
+            home.path(&format!(".agents/skills/{skill}/SKILL.md"))
+                .is_file(),
+            "{skill}"
+        );
+    }
+    let recorded = state(&home);
+    assert!(
+        recorded
+            .path(&["owned", "links"])
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len()
+            >= 6
+    );
+    assert_ok(&home.vibe(&args, &[]));
+}
+
+#[cfg(unix)]
+#[test]
+fn tooling_skill_reliability_6_stale_omp_scope_does_not_block_codex() {
+    let home = store_home("omp-stale-scope");
+    common::fake_host(&home, "omp");
+    common::fake_host(&home, "codex");
+    let project = repo(&home);
+    assert_ok(&home.vibe(
+        &[
+            "install",
+            "--yes",
+            "--omp",
+            "--no-plugins",
+            "--local",
+            project.to_str().unwrap(),
+        ],
+        &[],
+    ));
+    fs::remove_dir_all(&project).unwrap();
+    let kit = fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.agents/skills"))
+        .unwrap();
+    let out = home.vibe(
+        &[
+            "install",
+            "--yes",
+            "--codex",
+            "--no-plugins",
+            "--toolkit",
+            kit.to_str().unwrap(),
+        ],
+        &[],
+    );
+    assert_ok(&out);
+    assert!(out.text().contains("omp refresh pending"), "{}", out.text());
+    assert!(
+        plugin_calls(&home, "codex")
+            .iter()
+            .any(|args| args.first().is_some_and(|arg| arg == "add"))
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn tooling_skill_reliability_6_sync_refreshes_omp_when_hub_sources_change() {
+    let home = store_home("omp-sync-layout");
+    common::fake_host(&home, "omp");
+    let kit = fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.agents/skills"))
+        .unwrap();
+    assert_ok(&home.vibe(
+        &[
+            "install",
+            "--yes",
+            "--omp",
+            "--no-plugins",
+            "--toolkit",
+            kit.to_str().unwrap(),
+        ],
+        &[],
+    ));
+    let store_file = home.path(".config/vibe/store.json");
+    let mut store: serde_json::Value =
+        serde_json::from_slice(&fs::read(&store_file).unwrap()).unwrap();
+    store["skills"]["sources"] = serde_json::json!([]);
+    fs::write(&store_file, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+    let calls = plugin_calls(&home, "omp").len();
+    assert_ok(&home.vibe(&["config", "sync", "--dry-run"], &[]));
+    assert_eq!(plugin_calls(&home, "omp").len(), calls);
+    assert_ok(&home.vibe(&["config", "sync"], &[]));
+    let packaged = home.path(&format!(
+        ".local/share/vibe/plugins/{}/omp/skills",
+        env!("CARGO_PKG_VERSION")
+    ));
+    for name in ["vibe", "flow", "spec", "review", "task", "config"] {
+        assert!(!home.path(&format!(".agents/skills/{name}")).exists());
+        assert!(packaged.join(name).join("SKILL.md").is_file());
+    }
+    assert!(
+        plugin_calls(&home, "omp")
+            .iter()
+            .any(|args| args.iter().any(|arg| arg == "--force"))
+    );
+    store["skills"]["sources"] = serde_json::json!([kit]);
+    fs::write(&store_file, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+    assert_ok(&home.vibe(&["config", "sync"], &[]));
+    for name in ["vibe", "flow", "spec", "review", "task", "config"] {
+        assert!(
+            home.path(&format!(".agents/skills/{name}/SKILL.md"))
+                .is_file()
+        );
+        assert!(!packaged.join(name).join("SKILL.md").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn tooling_skill_reliability_6_sync_refresh_failure_retains_hub() {
+    let home = store_home("omp-sync-failure");
+    common::fake_host(&home, "omp");
+    let kit = fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.agents/skills"))
+        .unwrap();
+    assert_ok(&home.vibe(
+        &[
+            "install",
+            "--yes",
+            "--omp",
+            "--no-plugins",
+            "--toolkit",
+            kit.to_str().unwrap(),
+        ],
+        &[],
+    ));
+    let store_file = home.path(".config/vibe/store.json");
+    let mut store: serde_json::Value =
+        serde_json::from_slice(&fs::read(&store_file).unwrap()).unwrap();
+    store["skills"]["sources"] = serde_json::json!([]);
+    fs::write(&store_file, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+    let failed = home.vibe(&["config", "sync"], &[("FAKE_FAIL_MATCH", "--force")]);
+    assert_ne!(failed.code, 0, "{}", failed.text());
+    for name in ["vibe", "flow", "spec", "review", "task", "config"] {
+        let link = home.path(&format!(".agents/skills/{name}"));
+        assert!(
+            !failed
+                .text()
+                .contains(&format!("unlinked {}", link.display())),
+            "{}",
+            failed.text()
+        );
+        assert!(
+            home.path(&format!(".agents/skills/{name}/SKILL.md"))
+                .is_file(),
+            "{name}"
+        );
+    }
+    assert_ok(&home.vibe(&["config", "sync"], &[]));
+    for name in ["vibe", "flow", "spec", "review", "task", "config"] {
+        assert!(
+            !home.path(&format!(".agents/skills/{name}")).exists(),
+            "{name}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn tooling_skill_reliability_6_hook_defers_omp_sensitive_hub_changes() {
+    let home = store_home("omp-hook-defer");
+    common::fake_host(&home, "omp");
+    let kit = fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.agents/skills"))
+        .unwrap();
+    assert_ok(&home.vibe(
+        &[
+            "install",
+            "--yes",
+            "--omp",
+            "--no-plugins",
+            "--toolkit",
+            kit.to_str().unwrap(),
+        ],
+        &[],
+    ));
+    let store_file = home.path(".config/vibe/store.json");
+    let mut store: serde_json::Value =
+        serde_json::from_slice(&fs::read(&store_file).unwrap()).unwrap();
+    store["skills"]["sources"] = serde_json::json!([]);
+    fs::write(&store_file, serde_json::to_vec_pretty(&store).unwrap()).unwrap();
+    let before = plugin_calls(&home, "omp").len();
+    let out = home.vibe(&["hook", "session-start", "--harness", "omp"], &[]);
+    assert_ok(&out);
+    assert!(out.text().contains("vibe config sync"), "{}", out.text());
+    assert!(home.path(".agents/skills/vibe/SKILL.md").is_file());
+    assert_eq!(plugin_calls(&home, "omp").len(), before);
+    assert_ok(&home.vibe(&["config", "sync"], &[]));
+    assert!(!home.path(".agents/skills/vibe").exists());
 }

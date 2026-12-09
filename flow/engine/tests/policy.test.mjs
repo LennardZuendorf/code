@@ -658,7 +658,7 @@ test('cli end-to-end: `vibe policy --help` exits 0 and shows usage', () => {
 });
 
 test('cli end-to-end: `vibe policy list` against the real repo prints twelve rules', () => {
-  const result = runCli(['policy', 'list']);
+  const result = runCli(['policy', '--vibe-dir', REPO_VIBE_DIR, 'list']);
   assertEqual(result.code, 0, `stderr: ${result.stderr}`);
   assertIncludes(result.stdout, '12 rule(s)');
   for (const id of ['cursor', 'lessons', 'lessons-docs-spec', 'root-specs', 'root-specs-docs-spec', 'gsd-planning', 'spec-rules-docs-spec', 'features-frozen', 'features-frozen-docs-spec', 'superpowers-frozen', 'generated-docs', 'src-tests']) {
@@ -667,17 +667,17 @@ test('cli end-to-end: `vibe policy list` against the real repo prints twelve rul
 });
 
 test('cli end-to-end: `vibe policy decide` against the real repo always exits 0', () => {
-  const allow = runCli(['policy', 'decide', 'src/index.mjs', 'feature.impl']);
+  const allow = runCli(['policy', '--vibe-dir', REPO_VIBE_DIR, 'decide', 'src/index.mjs', 'feature.impl']);
   assertEqual(allow.code, 0);
   assertEqual(allow.stdout, 'allow\n');
 
-  const blocked = runCli(['policy', 'decide', '.agents/skills/vibe/state.json', 'idle']);
+  const blocked = runCli(['policy', '--vibe-dir', REPO_VIBE_DIR, 'decide', '.agents/skills/vibe/state.json', 'idle']);
   assertEqual(blocked.code, 0, 'decide must exit 0 even for a block verdict');
   assertMatch(blocked.stdout, /^block:/);
 });
 
 test('cli end-to-end: `vibe policy decide` against the real repo reproduces the absolute-path finding', () => {
-  const result = runCli(['policy', 'decide', '/home/user/vibe/.spec/lessons.md', 'idle']);
+  const result = runCli(['policy', '--vibe-dir', REPO_VIBE_DIR, 'decide', '/home/user/vibe/.spec/lessons.md', 'idle']);
   assertEqual(result.code, 0);
   assertMatch(result.stdout, /^block:/);
 });

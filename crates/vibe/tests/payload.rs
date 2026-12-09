@@ -297,11 +297,10 @@ fn skills_copied_not_symlinked() {
     assert!(links.is_empty(), "codex and droid drop symlinks: {links:?}");
 
     for host in ["claude", "codex", "droid"] {
-        // The installed directory is not always the name: the flow skill keeps `vibe` so the
-        // engine and the frozen corpus find it, and the root `vibe` skill is `vibe-root`.
+        // tooling-skill-reliability/5: public paths match frontmatter.
         for (dir, name) in [
-            ("vibe", "flow"),
-            ("vibe-root", "vibe"),
+            ("flow", "flow"),
+            ("vibe", "vibe"),
             ("spec", "spec"),
             ("review", "review"),
             ("task", "task"),
@@ -331,13 +330,13 @@ fn skills_copied_not_symlinked() {
     // The runtime files the skills read are present, byte-for-byte what the repo ships.
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for (shipped, source) in [
-        ("skills/vibe/state-machine.json", "flow/state-machine.json"),
+        ("skills/flow/state-machine.json", "flow/state-machine.json"),
         (
-            "skills/vibe/content/policy.json",
+            "skills/flow/content/policy.json",
             "flow/content/policy.json",
         ),
-        ("skills/vibe/SKILL.md", "flow/SKILL.md"),
-        ("skills/vibe-root/SKILL.md", "vibe/SKILL.md"),
+        ("skills/flow/SKILL.md", "flow/SKILL.md"),
+        ("skills/vibe/SKILL.md", "vibe/SKILL.md"),
         ("skills/task/SKILL.md", "tasks/SKILL.md"),
         ("skills/task/README.md", "tasks/README.md"),
         ("skills/spec/SKILL.md", "spec/SKILL.md"),
@@ -410,7 +409,7 @@ fn the_shipped_skill_set_is_exactly_six_named_skills() {
     dirs.dedup();
     assert_eq!(
         dirs,
-        ["config", "review", "spec", "task", "vibe", "vibe-root"],
+        ["config", "flow", "review", "spec", "task", "vibe"],
         "the installed directories changed"
     );
 
@@ -422,7 +421,7 @@ fn the_shipped_skill_set_is_exactly_six_named_skills() {
     }
     // The root owns routing, and it is the one the installer requires first.
     let root = tree
-        .get("claude/skills/vibe-root/SKILL.md")
+        .get("claude/skills/vibe/SKILL.md")
         .expect("the root vibe skill ships");
     let Entry::File { bytes, .. } = root else {
         panic!("vibe/SKILL.md is not a regular file");
@@ -473,9 +472,9 @@ fn no_tests_or_source_only_artifacts_are_embedded() {
     }
     // Control: the filter is not vacuous.
     for must in [
-        "skills/vibe-root/SKILL.md",
-        "skills/vibe/state-machine.json",
-        "skills/vibe/content/policy.json",
+        "skills/vibe/SKILL.md",
+        "skills/flow/state-machine.json",
+        "skills/flow/content/policy.json",
         "skills/spec/reference/layered.md",
         "skills/spec/scripts/validate.sh",
         "skills/review/SKILL.md",
@@ -541,4 +540,139 @@ fn omp_catalog_names_the_marketplace_and_the_extension_package() {
     let package = json(&dir.join("omp/package.json"));
     assert_eq!(package["omp"]["extensions"][0], "./vibe.ts");
     assert_eq!(package["version"], env!("CARGO_PKG_VERSION"));
+}
+
+#[test]
+fn tooling_skill_reliability_5_refresh_keeps_legacy_runtime() {
+    let home = Home::new("payload-legacy-runtime");
+    let p = paths(&home);
+    let dir = materialize(&p, Path::new(BIN), VERSION).unwrap();
+    let legacy = dir.join("claude/skills/vibe");
+    fs::write(legacy.join("state.json"), b"live").unwrap();
+    fs::create_dir_all(legacy.join("evidence")).unwrap();
+    fs::write(legacy.join("evidence/quick.md"), b"receipt").unwrap();
+    materialize(&p, Path::new(BIN), VERSION).unwrap();
+    assert_eq!(fs::read(legacy.join("state.json")).unwrap(), b"live");
+    assert_eq!(
+        fs::read(legacy.join("evidence/quick.md")).unwrap(),
+        b"receipt"
+    );
+}
+
+#[test]
+fn tooling_skill_reliability_6_keeps_foreign_same_name() {
+    let home = Home::new("omp-hub-dedup");
+    let p = paths(&home);
+    let state = vibe::state::State::default();
+    home.write(
+        ".agents/skills/vibe/SKILL.md",
+        "---\nname: vibe\n---\nforeign",
+    );
+    home.write(".agents/skills/custom/SKILL.md", "---\nname: custom\n---\n");
+    let dir =
+        vibe::payload::materialize_with_hub(&p, Path::new(BIN), VERSION, Some(&state)).unwrap();
+    assert!(dir.join("omp/skills/vibe/SKILL.md").is_file());
+    assert!(home.path(".agents/skills/custom/SKILL.md").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn tooling_skill_reliability_6_deduplicates_an_owned_identical_link() {
+    let home = Home::new("omp-owned-hub");
+    let p = paths(&home);
+    let dir = materialize(&p, Path::new(BIN), VERSION).unwrap();
+    let source = home.path("toolkit/vibe");
+    fs::create_dir_all(&source).unwrap();
+    fs::copy(
+        dir.join("omp/skills/vibe/SKILL.md"),
+        source.join("SKILL.md"),
+    )
+    .unwrap();
+    let hub = home.path(".agents/skills/vibe");
+    fs::create_dir_all(hub.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&source, &hub).unwrap();
+    let mut state = vibe::state::State::default();
+    state
+        .owned
+        .links
+        .push((hub.display().to_string(), source.display().to_string()));
+    vibe::payload::materialize_with_hub(&p, Path::new(BIN), VERSION, Some(&state)).unwrap();
+    assert!(!dir.join("omp/skills/vibe/SKILL.md").exists());
+    assert!(hub.join("SKILL.md").is_file());
+    vibe::payload::materialize_with_hub(&p, Path::new(BIN), VERSION, Some(&state)).unwrap();
+    assert!(!dir.join("omp/skills/vibe/SKILL.md").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn tooling_skill_reliability_6_full_dedup_preserves_legacy_runtime() {
+    fn copy_tree(src: &Path, dst: &Path) {
+        fs::create_dir_all(dst).unwrap();
+        for entry in fs::read_dir(src).unwrap() {
+            let entry = entry.unwrap();
+            let to = dst.join(entry.file_name());
+            if entry.path().is_dir() {
+                copy_tree(&entry.path(), &to);
+            } else {
+                fs::copy(entry.path(), to).unwrap();
+            }
+        }
+    }
+    let home = Home::new("omp-all-hub-runtime");
+    let p = paths(&home);
+    let dir = materialize(&p, Path::new(BIN), VERSION).unwrap();
+    let mut state = vibe::state::State::default();
+    for name in ["vibe", "flow", "spec", "review", "task", "config"] {
+        let source = home.path(&format!("toolkit/{name}"));
+        copy_tree(&dir.join("omp/skills").join(name), &source);
+        let hub = home.path(&format!(".agents/skills/{name}"));
+        fs::create_dir_all(hub.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&source, &hub).unwrap();
+        state
+            .owned
+            .links
+            .push((hub.display().to_string(), source.display().to_string()));
+    }
+    let legacy = dir.join("omp/skills/vibe");
+    fs::write(legacy.join("state.json"), b"live").unwrap();
+    fs::create_dir_all(legacy.join("evidence")).unwrap();
+    fs::write(legacy.join("evidence/quick.md"), b"receipt").unwrap();
+    for _ in 0..2 {
+        vibe::payload::materialize_with_hub(&p, Path::new(BIN), VERSION, Some(&state)).unwrap();
+        assert_eq!(fs::read(legacy.join("state.json")).unwrap(), b"live");
+        assert_eq!(
+            fs::read(legacy.join("evidence/quick.md")).unwrap(),
+            b"receipt"
+        );
+        assert!(!legacy.join("SKILL.md").exists());
+    }
+}
+
+#[test]
+fn tooling_skill_reliability_7_all_packaged_skill_links_resolve() {
+    let (_home, dir) = materialized("skill-links");
+    let skills = dir.join("claude/skills");
+    let entries: Vec<_> = fs::read_dir(&skills)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(entries.len(), 6);
+    for skill in entries {
+        let text = fs::read_to_string(skill.join("SKILL.md")).unwrap();
+        let name = skill.file_name().unwrap().to_str().unwrap();
+        assert!(text.lines().any(|line| line == format!("name: {name}")));
+        for part in text.split("](").skip(1) {
+            let Some((link, _)) = part.split_once(')') else {
+                continue;
+            };
+            let path = link.split('#').next().unwrap();
+            if path.is_empty() || path.contains("://") {
+                continue;
+            }
+            assert!(
+                skill.join(path).exists(),
+                "{name}: bundled link {link} is missing"
+            );
+        }
+    }
 }

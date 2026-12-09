@@ -84,7 +84,7 @@ sd_links_ok "$_f8" "skill-revision/8"
 
 # sd_bin — path of the built vibe-spec binary (built once; empty when cargo is absent).
 sd_bin() {
-  local b="$REPO_ROOT/target/debug/vibe-spec"
+  local b="${VIBE_SPEC_BIN:-${CARGO_TARGET_DIR:-$REPO_ROOT/target}/debug/vibe-spec}"
   if [[ ! -x "$b" ]] && command -v cargo >/dev/null 2>&1; then
     (cd "$REPO_ROOT" && cargo build -q --locked -p vibe-spec) >/dev/null 2>&1 || true
   fi

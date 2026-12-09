@@ -1,12 +1,8 @@
 ---
 name: review
 description: >-
-  Use this ALWAYS when reviewing or verifying a change with vibe: it holds the severity rubric,
-  the three stages, the answer contract, and the rule that a finding must be disproved before it
-  blocks. Trigger on "review this", "verify the change", "is it done", "what blocks the merge",
-  the flow verify state, or any `vibe-flow review` run. NOT for writing the fix - route that to
-  `spec` or `flow` - and NOT a substitute for running the tests: a green suite is evidence, not a
-  verdict.
+  Review or verify a change and identify merge blockers. Use this ALWAYS for vibe review and verify work. Findings in a blocking tier require independent confirmation. Use spec or flow to implement a fix; passing tests alone are not a verdict.
+compatibility: Required: none. Optional: none.
 ---
 
 # review
@@ -84,7 +80,7 @@ did not judge. The category list is filled in by the engine so the two never dri
 Categories: {categories}
 Answer with exactly one JSON document on stdout and nothing else:
 {"findings":[{"severity":"must_fix|should_fix|could_fix","category":"<category>","summary":"...","evidence":[{"file":"path","line":1}],"pre_existing":false,"fix_prompt":"...","id":"...","worse":false}]}
-Every finding needs at least one evidence entry. pre_existing, fix_prompt, id and worse are optional. An empty list is a valid answer.
+Every finding needs at least one evidence entry. In S-1, the optional top-level "human_checks" is a list of strings. pre_existing, fix_prompt, id and worse are optional. An empty list is a valid answer.
 Set worse to true only when you repeat a dismissed finding under its id because the code got worse. Without worse: true a dismissed finding is dropped.
 <!-- /vibe:review:contract-reviewer -->
 

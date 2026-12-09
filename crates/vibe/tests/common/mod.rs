@@ -442,6 +442,14 @@ impl Home {
             .collect()
     }
 
+    /// Calls that may change host state; native plugin listings remain available through `claude_calls`.
+    pub fn claude_mutating_calls(&self) -> Vec<Vec<String>> {
+        self.claude_calls()
+            .into_iter()
+            .filter(|call| call.as_slice() != ["plugin", "list"])
+            .collect()
+    }
+
     /// The stdin each `plugin configure` call of [`fake_claude_with_stdin`] received, one entry per call.
     pub fn claude_stdin(&self) -> Vec<String> {
         fs::read_to_string(self.path("claude-stdin.log"))
@@ -461,6 +469,17 @@ impl Home {
                 line.split_terminator('\u{1f}')
                     .map(str::to_string)
                     .collect()
+            })
+            .collect()
+    }
+
+    /// Calls that may change host state; use `host_calls` to inspect native listings too.
+    pub fn host_mutating_calls(&self, id: &str) -> Vec<Vec<String>> {
+        self.host_calls(id)
+            .into_iter()
+            .filter(|call| {
+                call.as_slice() != ["plugin", "list"]
+                    && call.as_slice() != ["plugin", "marketplace", "list"]
             })
             .collect()
     }
@@ -622,6 +641,7 @@ fn install_fake_claude(home: &Home, stdin_log: bool) -> PathBuf {
          printf '\\n' >> '{log}'\n\
          pwd >> '{cwd}'\n\
          {configure}\
+         if [ -n \"$FAKE_FAIL_MATCH\" ]; then case \" $* \" in *\" $FAKE_FAIL_MATCH \"*) echo 'fixture failure' >&2; exit 1;; esac; fi\n\
          if [ \"$1\" = mcp ]; then\n\
          \x20 case \"$2\" in\n\
          \x20   add-json|remove)\n\
@@ -632,7 +652,15 @@ fn install_fake_claude(home: &Home, stdin_log: bool) -> PathBuf {
          \x20     if [ -n \"$FAKE_FAIL_NAME\" ] && [ \"$1\" = \"$FAKE_FAIL_NAME\" ]; then exit \"${{FAKE_EXIT:-1}}\"; fi;;\n\
          \x20 esac\n\
          fi\n\
+         if [ \"$1\" = plugin ]; then\n\
+         \x20 case \"$2\" in\n\
+         \x20   list) [ ! -f '{live}' ] || cat '{live}';;\n\
+         \x20   install) printf '%s\\n' \"$3\" >> '{live}';;\n\
+         \x20   uninstall) if [ -f '{live}' ]; then grep -Fvx -- \"$3\" '{live}' > '{live}.tmp' || :; mv '{live}.tmp' '{live}'; [ -s '{live}' ] || rm -f '{live}'; fi;;\n\
+         \x20 esac\n\
+         fi\n\
          exit 0\n",
+        live = home.path("claude-live-plugins").display(),
         log = log.display(),
         cwd = home.path("claude-cwd.log").display(),
     );
@@ -657,7 +685,32 @@ pub fn fake_host(home: &Home, id: &str) -> PathBuf {
          pwd >> '{cwd}'\n\
          case \",$FAKE_FAIL_HOSTS,\" in *,{id},*) echo \"{id} exploded\" >&2; exit 1;; esac\n\
          if [ -n \"$FAKE_FAIL_MATCH\" ]; then case \" $* \" in *\" $FAKE_FAIL_MATCH \"*) echo \"${{FAKE_FAIL_TEXT:-{id}: $FAKE_FAIL_MATCH failed}}\" >&2; exit 1;; esac; fi\n\
+         if [ \"$1\" = plugin ] && [ \"$2\" = marketplace ] && [ \"$3\" = list ]; then\n\
+           if [ \"{id}\" = droid ]; then\n\
+             if [ -f '{market}' ]; then printf 'MARKETPLACE              SOURCE                                     PLUGINS  DISPLAY NAME\\nclaude-plugins-official  github:anthropics/claude-plugins-official      316  —\\n'; else echo 'No marketplaces registered.'; fi\n\
+           elif [ \"{id}\" = omp ]; then\n\
+             if [ -f '{market}' ]; then printf 'Configured Marketplaces:\\n  claude-plugins-official  https://github.com/anthropics/claude-plugins-official.git\\n'; else echo 'No marketplaces configured'; fi\n\
+           fi\n\
+           exit 0\n\
+         fi\n\
+         if [ \"$1\" = plugin ] && [ \"$2\" = marketplace ] && [ \"$3\" = add ] && [ \"$4\" = https://github.com/anthropics/claude-plugins-official.git ]; then\n\
+           if [ -f '{market}' ] && [ \"{id}\" = droid ]; then echo 'Error: Marketplace already exists' >&2; exit 1; fi\n\
+           touch '{market}'\n\
+           if [ \"{id}\" = omp ]; then mkdir -p '{omp_dir}'; printf '%s\\n' '{{\"marketplaces\":[{{\"name\":\"claude-plugins-official\",\"sourceUri\":\"https://github.com/anthropics/claude-plugins-official.git\"}}]}}' > '{omp_registry}'; fi\n\
+         fi\n\
+         if [ \"$1\" = plugin ] && [ \"$2\" = marketplace ] && [ \"$3\" = remove ] && [ \"$4\" = claude-plugins-official ]; then rm -f '{market}'; if [ \"{id}\" = omp ]; then rm -f '{omp_registry}'; rmdir '{omp_dir}' 2>/dev/null || :; fi; fi\n\
+         if [ \"$1\" = plugin ]; then\n\
+         \x20 case \"$2\" in\n\
+         \x20   list) [ ! -f '{live}' ] || cat '{live}';;\n\
+         \x20   install|add) printf '%s\\n' \"$3\" >> '{live}';;\n\
+         \x20   uninstall|remove) if [ -f '{live}' ]; then grep -Fvx -- \"$3\" '{live}' > '{live}.tmp' || :; mv '{live}.tmp' '{live}'; [ -s '{live}' ] || rm -f '{live}'; fi;;\n\
+         \x20 esac\n\
+         fi\n\
          exit 0\n",
+        omp_dir = home.path(".omp").display(),
+        omp_registry = home.path(".omp/marketplaces.json").display(),
+        market = dir.join(format!("{id}-official-marketplace")).display(),
+        live = home.path(&format!("{id}-live-plugins")).display(),
         log = log.display(),
         cwd = home.path(&format!("{id}-cwd.log")).display(),
     );

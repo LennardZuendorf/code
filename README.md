@@ -33,21 +33,20 @@
 > `cargo install --locked --path crates/vibe`, then run `vibe install` and answer what
 > it asks.
 
-`vibe install` asks which of the agents it found to wire and, inside a repository,
+The current checkout's `vibe install` asks which of the agents it found to wire and, inside a repository,
 whether to write for this machine or this repository. It then installs the skills, the
 plugin and the tooling the skills use, and prints one line per item — `installed`,
-`present`, `missing` or `not-needed`, with the reason. `Enter` twice takes the detected
-set and this machine's store; `--yes` answers the same way without a prompt.
+`present`, `missing` or `not-needed`, with the reason. `Enter` accepts the detected set and this machine's store. Confirm with `y` before installation; `--yes` accepts the defaults without a prompt.
 
 The script is the automatic path for machines with no checkout (and what the cloud setup
-script runs). It installs the binary only; `vibe install` does the wiring:
+script runs). This pinned command installs release 0.5.0, whose installer predates the dialog described above. It installs the binary only; `vibe install` does the wiring:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/LennardZuendorf/vibe/v0.5.0/install.sh | sh
-vibe install --yes
+curl -fsSL https://raw.githubusercontent.com/LennardZuendorf/vibe/v0.5.0/install.sh | sh -s -- --version 0.5.0
+vibe install
 ```
 
-`install.sh` downloads the tarball for your platform, checks it against `SHA256SUMS` and installs `vibe` into `~/.local/bin`. macOS and Linux, x86_64 and aarch64. On Homebrew: `brew install LennardZuendorf/tap/vibe-kit`, then `vibe install`. To build the default branch instead of a release, pass `--from-source`: `curl -fsSL https://raw.githubusercontent.com/LennardZuendorf/vibe/main/install.sh | sh -s -- --from-source` (needs cargo).
+`install.sh` downloads the tarball for your platform, checks it against `SHA256SUMS` and installs `vibe` into `~/.local/bin`. macOS and Linux, x86_64 and aarch64. On Homebrew: `brew install LennardZuendorf/tap/vibe-kit`, then `vibe install`. If the release download fails, `--from-source` enables the bootstrapper’s source-build fallback (needs cargo). To build the current default branch, use the checkout recipe below.
 
 From source (Rust 1.88):
 
@@ -57,6 +56,8 @@ cd vibe
 cargo install --locked --path crates/vibe
 vibe install
 ```
+
+Run `vibe --version` to see the source revision when available.
 
 ### What `vibe install` installs
 

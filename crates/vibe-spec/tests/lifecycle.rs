@@ -1280,3 +1280,34 @@ fn the_typed_api_miss_names_both_candidate_roots() {
         err.message
     );
 }
+
+// tooling-skill-reliability: managed nested calls resolve the checkout skill from its root.
+#[test]
+fn managed_codex_guard_finds_checkout_skill_from_nested_cwd() {
+    let f = Fixture::new(true);
+    let context = f.api.resolve_context(&f.selector()).unwrap();
+    let skill = f.code.join(".agents/skills/spec/SKILL.md");
+    std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    std::fs::write(&skill, "spec skill\n").unwrap();
+    let nested = f.code.join("nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    let cmd = format!(
+        "cat '{}'",
+        skill.display().to_string().replace("'", "'\\''")
+    );
+    let input = format!(
+        "text(await tools.exec_command({{cmd:{}}}))",
+        serde_json::json!(cmd)
+    );
+    let call = serde_json::json!({"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","status":"completed","call_id":"c1","input":input}});
+    let result = serde_json::json!({"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"c1","output":[{"type":"input_text","text":"Script completed\nWall time 0.0 seconds\nOutput:\n"},{"type":"input_text","text":serde_json::json!({"exit_code":0,"output":"spec skill\n"}).to_string()}]}});
+    let transcript = f._owner.join("managed-transcript");
+    std::fs::write(&transcript, format!("{call}\n{result}\n")).unwrap();
+    let guard = serde_json::json!({"hook_event_name":"PreToolUse","cwd":nested,"tool_name":"Write","tool_input":{"file_path":context.artifact_root.join("plans/2026-01-15-hooked.md")},"transcript_path":transcript});
+    let out = common::codex_guard(
+        &nested,
+        &[("VIBE_STORE", f.store.to_str().unwrap())],
+        guard.to_string().as_bytes(),
+    );
+    assert_eq!((out.code, out.stderr.as_str()), (0, ""));
+}

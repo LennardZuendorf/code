@@ -255,13 +255,17 @@ pub enum OwnedEdit {
         action: Option<PluginAction>,
     },
     /// The plugins vibe installed from the official marketplace for `host`, as
-    /// `<id>@<marketplace>`; empty removes the record.
+    /// `<id>@<marketplace>`; empty retains a registration receipt without plugin ownership.
     ExtraPlugins {
         /// The host.
         host: Harness,
         /// What was installed.
         plugins: Vec<String>,
     },
+    /// Remember a successful official marketplace registration without owning a plugin.
+    ExtraMarketplaceRegistered { host: Harness },
+    /// Whether vibe owns the OMP official marketplace registration.
+    OmpOfficialMarketplace { owned: bool },
     /// A key vibe set in a host's settings file (`<host>:<name>`); `None` forgets it.
     Setting {
         /// The key.
@@ -342,6 +346,14 @@ impl fmt::Debug for OwnedEdit {
                 .field("host", host)
                 .field("plugins", plugins)
                 .finish(),
+            OwnedEdit::ExtraMarketplaceRegistered { host } => f
+                .debug_struct("ExtraMarketplaceRegistered")
+                .field("host", host)
+                .finish(),
+            OwnedEdit::OmpOfficialMarketplace { owned } => f
+                .debug_struct("OmpOfficialMarketplace")
+                .field("owned", owned)
+                .finish(),
             OwnedEdit::Setting { key, record } => f
                 .debug_struct("Setting")
                 .field("key", key)
@@ -398,6 +410,45 @@ impl Projection {
         if self.stamp.is_none() {
             self.stamp = other.stamp;
         }
+    }
+
+    /// Defers shared skill links until a host-aware sync can update OMP's cache.
+    pub fn defer_shared_skills(&mut self, hub: &Path) -> bool {
+        let mut map = Vec::with_capacity(self.items.len());
+        let mut kept = 0;
+        let mut deferred = false;
+        for item in &self.items {
+            let is_shared = match item {
+                PlanItem::LinkCreate { path, .. } | PlanItem::LinkRemove { path, .. } => {
+                    path.parent() == Some(hub)
+                }
+                _ => false,
+            };
+            if is_shared {
+                map.push(None);
+                deferred = true;
+            } else {
+                map.push(Some(kept));
+                kept += 1;
+            }
+        }
+        let mut index = 0;
+        self.items.retain(|_| {
+            let keep = map[index].is_some();
+            index += 1;
+            keep
+        });
+        self.edits = std::mem::take(&mut self.edits)
+            .into_iter()
+            .filter_map(|(i, e)| {
+                if i == usize::MAX {
+                    Some((i, e))
+                } else {
+                    map.get(i).copied().flatten().map(|n| (n, e))
+                }
+            })
+            .collect();
+        deferred
     }
 
     /// Removes every `claude` call and the state edits that depend on one, re-indexing the

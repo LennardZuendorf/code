@@ -195,7 +195,9 @@ fn check_embedded(paths: &crate::paths::FlowPaths) -> String {
         Ok(_) => ok("machine", "state-machine.json embedded"),
         Err(_) => warn("machine", "the embedded state-machine.json is not valid"),
     });
-    let has_cursor = paths.cursor_path().exists() || paths.legacy_cursor_path().exists();
+    let has_cursor = paths.cursor_path().exists()
+        || paths.legacy_cursor_path().exists()
+        || paths.root().join(".agents/flow/state.json").exists();
     lines.push_str(&if !has_cursor {
         ok("cursor", "no flow cursor (idle) — normal when not mid-flow")
     } else {

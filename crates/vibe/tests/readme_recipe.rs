@@ -235,3 +235,34 @@ fn readme_lists_the_github_hosts() {
         assert!(section.contains(h), "recipe section lacks {h:?}");
     }
 }
+
+// tooling-skill-reliability/4: custom target directories are builds; copied binaries are installs.
+#[test]
+fn build_detection_uses_actual_profile_location() {
+    let exe = std::path::Path::new(env!("CARGO_BIN_EXE_vibe"));
+    assert!(vibe::cmd::common::in_build_dir(exe), "{}", exe.display());
+    assert!(vibe::cmd::common::in_build_dir(
+        &exe.canonicalize().unwrap()
+    ));
+    assert!(!vibe::cmd::common::in_build_dir(std::path::Path::new(
+        "/tmp/target/installed/vibe"
+    )));
+}
+
+// tooling-skill-reliability/4: the extended version identifies a source build.
+#[test]
+fn long_version_reports_revision_when_available() {
+    let output = Command::new(env!("CARGO_BIN_EXE_vibe"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("revision"), "{text}");
+}
+
+// tooling-skill-reliability/4: the pinned bootstrap script also pins the release it installs.
+#[test]
+fn release_recipe_pins_installed_version() {
+    let text = readme();
+    assert!(text.contains("v0.5.0/install.sh | sh -s -- --version 0.5.0"));
+}

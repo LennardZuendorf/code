@@ -47,8 +47,30 @@ pub fn discover(sources: &[PathBuf]) -> (Vec<Skill>, Vec<Shadowed>) {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         names.sort();
-        for name in names {
-            let dir = source.join(&name);
+        // The pre-alignment toolkit published flow as `vibe` and the router as
+        // `vibe-root`. Restrict this translation to a recognizable legacy pair.
+        let declares = |dir: &str, name: &str| {
+            fs::read_to_string(source.join(dir).join("SKILL.md")).is_ok_and(|text| {
+                text.lines()
+                    .any(|line| line.trim() == format!("name: {name}"))
+            })
+        };
+        let legacy = declares("vibe", "flow") && declares("vibe-root", "vibe");
+        let canonical_flow = legacy && declares("flow", "flow");
+        for disk_name in names {
+            if canonical_flow && disk_name == "vibe" {
+                continue;
+            }
+            let dir = source.join(&disk_name);
+            let name = if legacy {
+                match disk_name.as_str() {
+                    "vibe" => "flow".to_string(),
+                    "vibe-root" => "vibe".to_string(),
+                    _ => disk_name,
+                }
+            } else {
+                disk_name
+            };
             match by_name.get(&name) {
                 Some(kept) => shadowed.push(Shadowed {
                     name,

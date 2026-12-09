@@ -898,7 +898,9 @@ fn evidence_receipt_check(
     let current = paths.evidence_dir().join(&name);
     let legacy = paths.legacy_evidence_dir().join(&name);
     // A present new receipt is authoritative, including invalid or stale ones.
-    let legacy_layout = paths.legacy_cursor_path().exists() && !paths.cursor_path().exists();
+    let legacy_layout = (paths.legacy_cursor_path().exists()
+        || paths.root().join(".agents/flow/state.json").exists())
+        && !paths.cursor_path().exists();
     let receipt = if !matches!(crate::cursor::regular_file_absent(&current), Ok(true))
         || (!legacy.exists() && !legacy_layout)
     {

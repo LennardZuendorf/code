@@ -143,6 +143,8 @@ pub enum Status {
     Present,
     /// It is wanted and absent.
     Missing,
+    /// A live listing was unavailable; ownership alone cannot establish presence.
+    Unknown,
     /// No selected harness needs it, or no host's plugin set wants it.
     NotNeeded,
     /// A shipped item beside a build-directory binary: install deliberately writes no link there.
@@ -156,6 +158,7 @@ impl Status {
             Status::Installed => "installed",
             Status::Present => "present",
             Status::Missing => "missing",
+            Status::Unknown => "unknown",
             Status::NotNeeded => "not-needed",
             Status::Skipped => "skipped",
         }
@@ -470,6 +473,75 @@ pub fn failed_required(rows: &[ToolRow]) -> Vec<String> {
         .collect()
 }
 
+/// Applies host-native observations to marketplace rows, retaining record-based evidence when
+/// a host cannot list. A confirmed absence on any needed host takes precedence.
+pub fn observe_marketplace(
+    rows: &mut [ToolRow],
+    state: &State,
+    store: &Store,
+    observations: &std::collections::BTreeMap<Harness, marketplace::Observation>,
+    choice: Option<&SetChoice>,
+) {
+    use crate::adapters::marketplace::{Observation, lists};
+    for row in rows
+        .iter_mut()
+        .filter(|r| r.mechanism == Mechanism::Marketplace && r.status != Status::NotNeeded)
+    {
+        let mut missing = Vec::new();
+        let mut unknown = Vec::new();
+        for h in &row.hosts {
+            if !marketplace::resolve(
+                choice.unwrap_or(&SetChoice::Default),
+                store.config.plugin_install.as_deref(),
+                *h,
+            )
+            .iter()
+            .any(|id| id == row.id)
+            {
+                continue;
+            }
+            let id = format!("{}@{}", row.id, marketplace::MARKETPLACE);
+            match observations.get(h) {
+                Some(Observation::Listed(text)) if !lists(text, &id) => missing.push(h.id()),
+                Some(Observation::Listed(_)) => {}
+                Some(Observation::Unavailable(_)) => unknown.push(format!(
+                    "{}: listing failed ({})",
+                    h.id(),
+                    if recorded(state, *h, row.id) {
+                        "owned"
+                    } else {
+                        "unowned"
+                    }
+                )),
+                _ => unknown.push(format!(
+                    "{}: record-based ({})",
+                    h.id(),
+                    if recorded(state, *h, row.id) {
+                        "owned"
+                    } else {
+                        "unowned"
+                    }
+                )),
+            }
+        }
+        if !missing.is_empty() {
+            row.status = Status::Missing;
+            row.detail = format!(
+                "{} does not list it — run `vibe install`",
+                missing.join(", ")
+            );
+        } else if !unknown.is_empty() {
+            row.status = Status::Unknown;
+            row.detail = unknown.join(", ");
+        } else {
+            if row.status != Status::Installed {
+                row.status = Status::Present;
+            }
+            row.detail.clear();
+        }
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -552,9 +624,7 @@ mod tests {
         );
 
         // A build-directory binary: no links are written there.
-        let build = home.join("target").join("debug").join("vibe");
-        fs::create_dir_all(build.parent().unwrap()).unwrap();
-        fs::write(&build, b"x").unwrap();
+        let build = std::path::Path::new(env!("VIBE_BUILD_PROFILE_DIR")).join("vibe");
         let rows = evaluate(
             &State::default(),
             &store,
@@ -649,13 +719,11 @@ mod tests {
 
     #[test]
     fn marketplace_rows_follow_the_record_the_set_and_the_hosts() {
-        let (_paths, home, _keep) = paths("tooling-marketplace");
+        let (_paths, _home, _keep) = paths("tooling-marketplace");
         let store = Store::empty();
         // A build-directory binary: the shipped rows are `skipped`, so the required failures
         // here are the marketplace ones alone.
-        let exe = home.join("target").join("debug").join("vibe");
-        fs::create_dir_all(exe.parent().unwrap()).unwrap();
-        fs::write(&exe, b"x").unwrap();
+        let exe = std::path::Path::new(env!("VIBE_BUILD_PROFILE_DIR")).join("vibe");
 
         // Claude records both: present.
         let rows = evaluate(

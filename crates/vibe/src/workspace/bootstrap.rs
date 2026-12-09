@@ -209,8 +209,7 @@ fn prepare_repo(repo: &Repo) -> Result<(), String> {
 fn flow_data_rel(worktree: &Path) -> Option<&'static str> {
     [".agents/flow", ".agents/skills/vibe"]
         .into_iter()
-        .find(|rel| worktree.join(rel).is_dir())
-        .filter(|rel| worktree.join(rel).join("state-machine.json").is_file())
+        .find(|rel| worktree.join(rel).join("state-machine.json").is_file())
 }
 
 /// Links `<root>/.agents/flow` to the primary repository's flow data, relatively.

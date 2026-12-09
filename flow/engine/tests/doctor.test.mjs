@@ -1527,20 +1527,17 @@ test('CLI: `vibe doctor` on a fresh non-git install-layout fixture exits 0 and r
   }
 });
 
-test('CLI: `vibe doctor` with CLAUDE_PROJECT_DIR set to this repo matches the real oracle end-to-end', () => {
-  const prevEnv = process.env.CLAUDE_PROJECT_DIR;
-  process.env.CLAUDE_PROJECT_DIR = REPO_ROOT;
+test('CLI: legacy fixture with CLAUDE_PROJECT_DIR matches the real oracle end-to-end', () => {
+  const sandbox = makeHealthySandbox();
+  const home = makeHomeFixture({ skills: ['superpowers', 'feature-dev'] });
   try {
-    const oracleResult = runCommand('bash', [ORACLE_SRC], { cwd: REPO_ROOT, env: { CLAUDE_PROJECT_DIR: REPO_ROOT } });
-    const engineResult = runCommand(process.execPath, [path.join(REPO_ROOT, 'flow', 'engine', 'cli.mjs'), 'doctor'], {
-      cwd: REPO_ROOT,
-      env: { CLAUDE_PROJECT_DIR: REPO_ROOT },
-    });
+    const env = { CLAUDE_PROJECT_DIR: sandbox.dir, HOME: home };
+    const oracleResult = runCommand('bash', [sandbox.scriptPath], { cwd: sandbox.dir, env });
+    const engineResult = runCommand(process.execPath, [path.join(REPO_ROOT, 'flow', 'engine', 'cli.mjs'), 'doctor'], { cwd: sandbox.dir, env });
     assertEqual(engineResult.code, 0, `stderr: ${engineResult.stderr}`);
     assertEqual(engineResult.stdout, oracleResult.stdout);
   } finally {
-    if (prevEnv === undefined) delete process.env.CLAUDE_PROJECT_DIR;
-    else process.env.CLAUDE_PROJECT_DIR = prevEnv;
+    cleanupAll(sandbox, home);
   }
 });
 

@@ -26,6 +26,10 @@ pub struct Outcome {
     pub tooling: Vec<String>,
     /// A `claude` call found no CLI on `PATH`: the MCP stamp must not advance.
     pub cli_missing: bool,
+    /// Hosts with applied operations and hosts whose plugin chain failed.
+    pub host_changed: BTreeSet<Harness>,
+    pub host_failed: BTreeSet<Harness>,
+    pub shared_skills_changed: bool,
 }
 
 /// Runs `f` while holding the projection lock. `None` means another run holds it.
@@ -277,10 +281,22 @@ fn says_absent(why: &str) -> bool {
 /// old value so `status` and the hook keep reporting Claude MCP out of date.
 pub fn apply(
     paths: &Paths,
+    proj: Projection,
+    state: State,
+    dry_run: bool,
+    claude_bin: &str,
+) -> (Outcome, State) {
+    apply_before_cli(paths, proj, state, dry_run, claude_bin, |_| Ok(()))
+}
+
+/// Runs a preparation step after successful file and link projections but before host calls.
+pub fn apply_before_cli(
+    paths: &Paths,
     mut proj: Projection,
     state: State,
     dry_run: bool,
     claude_bin: &str,
+    before_cli: impl FnOnce(&State) -> Result<(), String>,
 ) -> (Outcome, State) {
     let mut out = Outcome {
         notes: std::mem::take(&mut proj.notes),
@@ -328,8 +344,50 @@ pub fn apply(
         return (out, state);
     }
 
+    let mut projected = state.clone();
+    for (i, edit) in &proj.edits {
+        if (*i == usize::MAX || ok.contains(i))
+            && let OwnedEdit::Link {
+                path,
+                target,
+                present,
+            } = edit
+        {
+            projected.apply(OwnedEdit::Link {
+                path: path.clone(),
+                target: target.clone(),
+                present: *present,
+            });
+        }
+    }
+    // Keep successful projections if preparation partially refreshed a host.
+    // Other hosts may still proceed; the failed host remains pending for retry.
+    let prepare_error = before_cli(&projected).err();
     let mut missing_noted = false;
     let mut broken: BTreeSet<Harness> = BTreeSet::new();
+    if let Some(error) = prepare_error {
+        // Restoring removed hub links keeps old cached packages usable if a
+        // host could not refresh. Never remove newly created replacement links.
+        for done in undo.links.iter().rev() {
+            if let LinkDone::Removed { path, target } = done
+                && fs::symlink_metadata(path).is_err_and(|e| e.kind() == ErrorKind::NotFound)
+            {
+                match links::create_link(path, target) {
+                    Ok(()) => {
+                        for (i, item) in proj.items.iter().enumerate() {
+                            if matches!(item, PlanItem::LinkRemove { path: p, .. } if p == path) {
+                                ok.remove(&i);
+                                out.applied.retain(|line| line != &item.describe());
+                            }
+                        }
+                    }
+                    Err(e) => out.failed.push(e),
+                }
+            }
+        }
+        out.failed.push(error);
+        broken.insert(Harness::Omp);
+    }
     let mut gone: BTreeSet<Harness> = BTreeSet::new();
     let mut dead_dirs: BTreeSet<PathBuf> = BTreeSet::new();
     for (i, item) in proj.items.iter().enumerate() {
@@ -369,7 +427,15 @@ pub fn apply(
                 continue;
             }
             if gone.contains(&host) {
-                ok.insert(i);
+                if matches!(plugin, Some((_, OnFailure::Fail))) {
+                    broken.insert(host);
+                    out.failed.push(format!(
+                        "{}: CLI not found — pending action was not run",
+                        host.id()
+                    ));
+                } else {
+                    ok.insert(i);
+                }
                 continue;
             }
         }
@@ -465,7 +531,10 @@ pub fn apply(
                     broken.insert(host);
                     out.failed.push(line);
                 }
-                None => out.failed.push(line),
+                None => {
+                    broken.insert(Harness::Claude);
+                    out.failed.push(line);
+                }
             },
         }
     }
@@ -474,6 +543,41 @@ pub fn apply(
         out.failed.push(e);
         return (out, state);
     }
+    for i in &ok {
+        let host = match &proj.items[*i] {
+            PlanItem::FileWrite { harness, path, .. }
+            | PlanItem::FileRemove { harness, path, .. } => {
+                if *harness == Harness::Claude
+                    && !path.starts_with(&paths.claude_dir)
+                    && path != &paths.claude_json
+                {
+                    None
+                } else {
+                    Some(*harness)
+                }
+            }
+            PlanItem::LinkCreate { path, .. } | PlanItem::LinkRemove { path, .. }
+                if path.starts_with(paths.claude_dir.join("skills")) =>
+            {
+                Some(Harness::Claude)
+            }
+            PlanItem::ClaudeCli {
+                op: CliOp::PluginCli { host, .. },
+            } => Some(*host),
+            PlanItem::ClaudeCli { .. } => Some(Harness::Claude),
+            _ => None,
+        };
+        if let Some(host) = host {
+            out.host_changed.insert(host);
+        } else if let PlanItem::LinkCreate { path, .. } | PlanItem::LinkRemove { path, .. } =
+            &proj.items[*i]
+        {
+            if path.starts_with(&paths.agents_skills) {
+                out.shared_skills_changed = true;
+            }
+        }
+    }
+    out.host_failed = broken;
     let loaded = state::to_value(&state);
     let old = state.clone();
     let mut new = state;
@@ -491,6 +595,7 @@ pub fn apply(
         }
     }
     if state::to_value(&new) != loaded && !save(paths, &new, &mut out) {
+        out.host_failed.extend(out.host_changed.iter().copied());
         return (out, old);
     }
     (out, new)

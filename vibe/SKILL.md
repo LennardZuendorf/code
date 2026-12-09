@@ -1,16 +1,11 @@
 ---
 name: vibe
 description: >-
-  Use this ALWAYS as the entry point in a repo managed by vibe: invoke it BEFORE reading files,
-  planning, answering design questions, or writing code. It owns the cursor and the precedence and
-  loads the one capability skill the request needs. Trigger on any request to build, add, fix,
-  refactor, review, verify or plan; on "set up vibe", "repair the harness" or "what next"; on any
-  /flow command, any vibe-flow state, or a live .vibe cursor. NOT for code explanation with no
-  change planned.
+  Build, fix, refactor, plan or review work in a vibe-managed repository. Use this ALWAYS as the entry point before reading files, planning or changing code. Routes the cursor and selects spec, flow, review, task or config. Also use for setup, repair and /flow commands; not for explaining unchanged code.
 user-invocable: true
-argument-hint: "[spec|flow|review|task]"
+argument-hint: "[spec|flow|review|task|config]"
 allowed-tools: Read, Edit, Write, Bash
-compatibility: Requires bash + jq. macOS and Linux.
+compatibility: Required: vibe. Optional: bash, jq.
 metadata:
   author: lennarddib
   version: "3.0"
@@ -20,8 +15,8 @@ metadata:
 
 ## What this is
 
-vibe is a workflow harness for coding agents. One cursor decides where the work is, and four
-capability skills carry it: `spec`, `flow`, `review` and `task`. This skill is the entry point.
+vibe is a workflow harness for coding agents. One cursor decides where the work is, and five
+capability skills carry it: `spec`, `flow`, `review`, `task` and `config`. This skill is the entry point.
 It owns the cursor, states the precedence, and points at the one capability skill the request
 needs. Load that skill after this one, never instead of it.
 
@@ -48,6 +43,7 @@ holds your orders.
 | Running the arc — setup, strategy, feature, quick, verify, compound — or reading/moving the cursor | `flow` | the cursor, the state machine, the gates and the per-turn orders |
 | Reviewing or verifying a change: the rubric, the three stages, the verdict | `review` | the review contract, severity and the evidence rule |
 | Work that spans repositories or needs its own folder, branch and cursor | `task` | task workspaces and their five verbs |
+| Agent configuration, store, sync or installation | `config` | store status and host projections |
 
 `spec` and `flow` are not alternatives. `flow` sequences the work and hands its spec states to
 `spec`; `spec` decides what the rules are, `flow` decides when they are written. `review` is
@@ -69,7 +65,7 @@ vibe is the entry point for any change in this repository. Invoke `vibe` before 
 plan, answer "how should X be built", or write code. It owns the cursor and the precedence, and
 it loads the one capability skill the request needs: `spec` for requirements, rules, decisions,
 milestones and feature design or plans; `flow` for states, gates and transitions; `review` for
-reviewing or verifying a change; `task` for multi-repository work in its own workspace. Load the
+reviewing or verifying a change; `task` for multi-repository work in its own workspace; `config` for store and agent configuration. Load the
 root first, then the capability skill it names. A one-line fix and a "quick question" route the
 same way.
 <!-- /vibe:route -->

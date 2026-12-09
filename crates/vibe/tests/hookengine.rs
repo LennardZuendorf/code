@@ -2038,3 +2038,144 @@ fn inside_a_repo_output_is_unchanged() {
     assert_eq!(inside, alone);
     assert!(!additional_context(&inside).starts_with('['));
 }
+
+#[test]
+fn codex_patch_guard_accepts_only_completed_dedicated_skill_read() {
+    let (_home, proj) = project("engine-codex-skill-read");
+    fs::create_dir_all(proj.join("docs/spec")).unwrap();
+    fs::write(proj.join("docs/spec/README.md"), "# Spec\n").unwrap();
+    let skill = proj.join(".agents/skills/spec/SKILL.md");
+    fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    fs::write(&skill, "spec skill\n").unwrap();
+    let transcript = proj.join("session.jsonl");
+    let call = serde_json::json!({"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","status":"completed","call_id":"c1","input":format!("text(await tools.exec_command({{cmd:{}}}))", serde_json::json!(format!("cat {}", skill.display())))}});
+    let result = serde_json::json!({"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"c1","output":[{"type":"input_text","text":"Script completed\nWall time 0.0 seconds\nOutput:\n"},{"type":"input_text","text":serde_json::json!({"exit_code":0,"output":"spec skill\n"}).to_string()}]}});
+    let mut event = json(&host_patch(
+        Harness::Codex,
+        &proj,
+        "command",
+        &["docs/spec/areas/a.md"],
+    ));
+    event["transcript_path"] = serde_json::json!(transcript);
+    let event = event.to_string();
+    fs::write(&transcript, "").unwrap();
+    let source = host_patch(Harness::Codex, &proj, "command", &["src/main.rs"]);
+    assert_eq!(run(Harness::Codex, Kind::PreTool, &source).0, 0);
+    assert_eq!(run(Harness::Codex, Kind::PreTool, event.as_bytes()).0, 2);
+    fs::write(&transcript, format!("{call}\n{result}\n")).unwrap();
+    assert_eq!(run(Harness::Codex, Kind::PreTool, event.as_bytes()).0, 0);
+    let mut claude = serde_json::json!({"hook_event_name":"PreToolUse","cwd":proj,"tool_name":"Write","tool_input":{"file_path":"docs/spec/areas/a.md"},"transcript_path":transcript});
+    assert_eq!(
+        run(
+            Harness::Claude,
+            Kind::PreTool,
+            claude.to_string().as_bytes()
+        )
+        .0,
+        2
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_vibe"))
+        .args(["hook", "pre-tool", "--host", "claude"])
+        .current_dir(&proj)
+        .env("VIBE_INTERNAL_HOOK_HOST", "codex")
+        .env("VIBE_INTERNAL_HOOK_EXE", "/fake")
+        .env("VIBE_INTERNAL_SPEC_SKILL", "fake")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    common::write_stdin(child.stdin.take(), claude.to_string().as_bytes());
+    assert_eq!(
+        child.wait_with_output().unwrap().status.code(),
+        Some(2),
+        "ambient values cannot change a Claude guard"
+    );
+    claude["tool_input"]["file_path"] = serde_json::json!("docs/spec/areas/b.md");
+    assert_eq!(
+        run(
+            Harness::Claude,
+            Kind::PreTool,
+            claude.to_string().as_bytes()
+        )
+        .0,
+        2
+    );
+}
+
+// tooling-skill-reliability: packaged Codex installs can read the active hook binary's embedded skill.
+#[test]
+fn codex_packaged_skill_read_unlocks_guard_without_project_skill() {
+    let (home, proj) = project("engine-codex-packaged-read");
+    fs::create_dir_all(proj.join("docs/spec")).unwrap();
+    fs::write(proj.join("docs/spec/README.md"), "# Spec\n").unwrap();
+    let binary = fs::canonicalize(env!("CARGO_BIN_EXE_vibe")).unwrap();
+    let read = Command::new(&binary)
+        .args(["hook", "print-spec-skill"])
+        .output()
+        .unwrap();
+    assert!(
+        read.status.success(),
+        "{}",
+        String::from_utf8_lossy(&read.stderr)
+    );
+    let content = String::from_utf8(read.stdout).unwrap();
+    assert!(content.starts_with("---\nname: spec\n"));
+    let transcript = proj.join("session.jsonl");
+    let cmd = format!(
+        "'{}' hook print-spec-skill",
+        binary.display().to_string().replace("'", "'\\''")
+    );
+    let input = format!(
+        "text(await tools.exec_command({{cmd:{}}}))",
+        serde_json::json!(cmd)
+    );
+    let call = serde_json::json!({"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","status":"completed","call_id":"c1","input":input}});
+    let result = serde_json::json!({"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"c1","output":[{"type":"input_text","text":"Script completed\nWall time 0.0 seconds\nOutput:\n"},{"type":"input_text","text":serde_json::json!({"exit_code":0,"output":content}).to_string()}]}});
+    fs::write(&transcript, format!("{call}\n{result}\n")).unwrap();
+    let mut event = json(&host_patch(
+        Harness::Codex,
+        &proj,
+        "command",
+        &["docs/spec/areas/a.md"],
+    ));
+    event["transcript_path"] = serde_json::json!(transcript);
+    let mut child = Command::new(&binary)
+        .args(["hook", "pre-tool", "--host", "codex"])
+        .current_dir(&proj)
+        .env("HOME", &home.dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    common::write_stdin(child.stdin.take(), event.to_string().as_bytes());
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut forged = call.clone();
+    forged["payload"]["input"] = serde_json::json!(
+        "text(await tools.exec_command({cmd:\"'/tmp/not-the-hook' hook print-spec-skill\"}))"
+    );
+    fs::write(&transcript, format!("{forged}\n{result}\n")).unwrap();
+    let mut child = Command::new(&binary)
+        .args(["hook", "pre-tool", "--host", "codex"])
+        .current_dir(&proj)
+        .env("HOME", &home.dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    common::write_stdin(child.stdin.take(), event.to_string().as_bytes());
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "unrelated executable must not count"
+    );
+}

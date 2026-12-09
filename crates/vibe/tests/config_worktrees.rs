@@ -111,7 +111,20 @@ fn home_shot(home: &Home) -> BTreeMap<String, String> {
     snapshot(&home.dir)
         .into_iter()
         .filter(|(k, _)| !k.ends_with("-cwd.log"))
-        .map(|(k, v)| (k.replace(&from, "<home>"), v.replace(&from, "<home>")))
+        .map(|(k, v)| {
+            let v = if k.ends_with("-argv.log") {
+                v.lines()
+                    .filter(|line| {
+                        *line != "plugin\u{1f}list\u{1f}"
+                            && *line != "plugin\u{1f}marketplace\u{1f}list\u{1f}"
+                    })
+                    .map(|line| format!("{line}\n"))
+                    .collect()
+            } else {
+                v
+            };
+            (k.replace(&from, "<home>"), v.replace(&from, "<home>"))
+        })
         .collect()
 }
 
@@ -169,7 +182,20 @@ fn sequence(home: &Home, cwd: &Path, kit: &str) -> Vec<Step> {
         };
         mirror_claude(home, verb);
         let settled = home_shot(home);
+        let before_calls: Vec<_> = ["claude", "codex", "droid"]
+            .iter()
+            .map(|h| home.host_calls(h).len())
+            .collect();
         let again = step(home, cwd, &args, true);
+        for (h, n) in ["claude", "codex", "droid"].iter().zip(before_calls) {
+            assert!(
+                home.host_calls(h)[n..]
+                    .iter()
+                    .all(|call| matches!(call.as_slice(), [a, b] if a == "plugin" && b == "list")
+                        || matches!(call.as_slice(), [a, b, c] if a == "plugin" && b == "marketplace" && c == "list")),
+                "{h}: unexpected repeat host call"
+            );
+        }
         assert_eq!(
             settled,
             again.home,

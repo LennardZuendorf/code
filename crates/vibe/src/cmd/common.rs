@@ -47,8 +47,11 @@ pub fn vibe_bin() -> Result<PathBuf, String> {
 
 /// Whether `bin` lies inside a cargo build directory.
 pub fn in_build_dir(bin: &std::path::Path) -> bool {
-    let text = bin.to_string_lossy();
-    text.contains("/target/") || text.contains("\\target\\")
+    let build = std::path::Path::new(env!("VIBE_BUILD_PROFILE_DIR"));
+    let build = std::fs::canonicalize(build).unwrap_or_else(|_| build.to_path_buf());
+    let bin = std::fs::canonicalize(bin).unwrap_or_else(|_| bin.to_path_buf());
+    bin.parent()
+        .is_some_and(|parent| parent == build || parent == build.join("deps"))
 }
 
 fn strip_verbatim(path: PathBuf) -> PathBuf {

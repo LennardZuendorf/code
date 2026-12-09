@@ -371,7 +371,7 @@ fn yes_and_the_dialogue_defaults_produce_the_same_install() {
     let asked = asked_home.vibe_with_stdin(
         &["install", "--toolkit", kit.to_str().unwrap()],
         &[("VIBE_INTERACTIVE", "1")],
-        "\n\n",
+        "\n\ny\n",
     );
     assert_ok(&asked);
     let text = asked.text();
@@ -427,7 +427,7 @@ fn the_dialogue_narrows_the_harnesses_and_can_choose_the_repository() {
     let out = home.vibe_with_stdin(
         &["install", "--toolkit", kit.to_str().unwrap()],
         &[("VIBE_INTERACTIVE", "1")],
-        "1\n2\n",
+        "1\n2\ny\n",
     );
     assert_ok(&out);
     assert!(home.read("AGENTS.md").contains("vibe:instructions:start"));
@@ -549,4 +549,537 @@ fn an_unknown_only_id_is_a_usage_error_that_names_the_known_ones() {
         assert!(out.stderr.contains(id), "{}", out.stderr);
     }
     assert!(!home.path(".claude/CLAUDE.md").exists());
+}
+
+// tooling-skill-reliability/1: disabled rows remain visible when nothing is eligible.
+#[test]
+fn dialogue_shows_all_disabled_hosts_before_refusing() {
+    let home = Home::new("tooling-all-disabled");
+    fs::create_dir_all(home.path(".factory")).unwrap();
+    let kit = toolkit(&home);
+    let before = snapshot(&home);
+    let out = home.vibe_with_stdin(
+        &["install", "--toolkit", kit.to_str().unwrap()],
+        &[("VIBE_INTERACTIVE", "1")],
+        "",
+    );
+    assert!(
+        out.text().contains("Droid") && out.text().contains("CLI not found"),
+        "{}",
+        out.text()
+    );
+    assert_ne!(out.code, 0);
+    assert_eq!(snapshot(&home), before);
+}
+
+// tooling-skill-reliability/1: a failed preview never requests approval or writes.
+#[test]
+fn dialogue_preview_failure_stops_before_confirmation() {
+    let (home, kit) = dialogue_home("tooling-preview-error");
+    let missing = home.path("missing-directory");
+    let before = snapshot(&home);
+    let out = home.vibe_with_stdin(
+        &[
+            "install",
+            "--codex",
+            "--local",
+            missing.to_str().unwrap(),
+            "--toolkit",
+            kit.to_str().unwrap(),
+        ],
+        &[("VIBE_INTERACTIVE", "1")],
+        "y\n",
+    );
+    assert_ne!(out.code, 0);
+    assert!(!out.text().contains("Install now?"), "{}", out.text());
+    assert_eq!(snapshot(&home), before);
+}
+
+// tooling-skill-reliability/1: a closed terminal cannot authorize installation.
+#[test]
+fn dialogue_eof_keeps_the_home_and_host_calls_unchanged() {
+    let (home, kit) = dialogue_home("tooling-dialogue-eof");
+    let before = snapshot(&home);
+    let out = home.vibe_with_stdin(
+        &["install", "--toolkit", kit.to_str().unwrap()],
+        &[("VIBE_INTERACTIVE", "1")],
+        "\n\n",
+    );
+    assert!(out.text().contains("Install now?"), "{}", out.text());
+    assert_eq!(snapshot(&home), before);
+    assert!(home.claude_calls().is_empty());
+    assert!(home.host_calls("codex").is_empty());
+}
+
+// tooling-skill-reliability/1: decline at confirmation leaves all destinations untouched.
+#[test]
+fn dialogue_decline_and_eof_at_each_prompt_do_not_write() {
+    for (i, input) in ["", "\n", "\n\n", "\n\ny", "\n\nn\n", "\n\n\n"]
+        .iter()
+        .enumerate()
+    {
+        let (home, kit) = dialogue_home(&format!("tooling-decline-{i}"));
+        let before = snapshot(&home);
+        let _ = home.vibe_with_stdin(
+            &["install", "--toolkit", kit.to_str().unwrap()],
+            &[("VIBE_INTERACTIVE", "1")],
+            input,
+        );
+        assert_eq!(snapshot(&home), before, "input {input:?}");
+        assert!(home.claude_calls().is_empty());
+        assert!(home.host_calls("codex").is_empty());
+    }
+}
+
+// tooling-skill-reliability/1: an explicit host does not suppress scope selection.
+#[test]
+fn dialogue_honours_explicit_host_and_local_destination() {
+    let (home, kit) = dialogue_home("tooling-explicit-scope");
+    let out = home.vibe_with_stdin(
+        &[
+            "install",
+            "--claude",
+            "--local",
+            home.dir.to_str().unwrap(),
+            "--toolkit",
+            kit.to_str().unwrap(),
+        ],
+        &[("VIBE_INTERACTIVE", "1")],
+        "n\n",
+    );
+    let text = out.text();
+    assert!(!text.contains("wire which harnesses?"), "{text}");
+    assert!(!text.contains("where should vibe write?"), "{text}");
+    assert!(text.contains(home.dir.to_str().unwrap()), "{text}");
+    assert!(text.contains("Install now?"), "{text}");
+}
+
+// tooling-skill-reliability/1: OpenCode is eligible from configuration alone.
+#[test]
+fn dialogue_shows_config_only_host_and_rejects_disabled_selection() {
+    let home = Home::new("tooling-config-only");
+    fs::create_dir_all(home.path(".config/opencode")).unwrap();
+    fs::create_dir_all(home.path(".claude")).unwrap();
+    let kit = toolkit(&home);
+    let before = snapshot(&home);
+    let out = home.vibe_with_stdin(
+        &["install", "--toolkit", kit.to_str().unwrap()],
+        &[("VIBE_INTERACTIVE", "1")],
+        "claude\nopencode\nn\n",
+    );
+    let text = out.text();
+    assert!(
+        text.contains("opencode") && text.contains("CLI not found") && text.contains("disabled"),
+        "{text}"
+    );
+    assert_eq!(snapshot(&home), before);
+}
+
+// tooling-skill-reliability/2: a partial manifest selection must preserve unselected extras.
+#[test]
+fn only_preserves_owned_unselected_marketplace_plugins() {
+    let (home, kit) = claude_home("tooling-only-preserve");
+    assert_ok(&install(&home, &kit, &["--yes"]));
+    let initial_calls = home.claude_calls().len();
+    assert_ok(&install(&home, &kit, &["--yes", "--only=superpowers"]));
+    assert_ok(&install(&home, &kit, &["--yes", "--only=jq"]));
+    let calls = home.claude_calls();
+    assert!(
+        !calls[initial_calls..]
+            .iter()
+            .any(|args| args.iter().any(|arg| arg == "uninstall")),
+        "{calls:?}"
+    );
+    let state = fs::read_to_string(home.path(".local/state/vibe/state.json")).unwrap();
+    assert!(
+        state.contains("feature-dev@claude-plugins-official"),
+        "{state}"
+    );
+    assert!(
+        state.contains("superpowers@claude-plugins-official"),
+        "{state}"
+    );
+}
+
+// tooling-skill-reliability/3: owned but absent plugins are repaired from live evidence.
+#[test]
+fn install_repairs_confirmed_missing_extra_then_does_not_repeat() {
+    let (home, kit) = claude_home("tooling-live-repair");
+    assert_ok(&install(&home, &kit, &["--yes"]));
+    let bin = home.bin_dir().join("claude");
+    let list = home.path("listing.txt");
+    let log = home.path("repair.log");
+    fs::write(&list, "feature-dev@claude-plugins-official\n").unwrap();
+    common::write_exec(
+        &bin,
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nif [ \"$1 $2\" = 'plugin list' ]; then cat '{}'; fi\nif [ \"$1 $2\" = 'plugin install' ]; then printf '%s\\n' \"$3\" >> '{}'; fi\nexit 0\n",
+            log.display(),
+            list.display(),
+            list.display()
+        ),
+    );
+    assert_ok(&install(&home, &kit, &["--yes"]));
+    let calls = fs::read_to_string(&log).unwrap();
+    assert!(
+        calls.contains("plugin install superpowers@claude-plugins-official"),
+        "{calls}"
+    );
+    fs::write(
+        &list,
+        "feature-dev@claude-plugins-official\nsuperpowers@claude-plugins-official\n",
+    )
+    .unwrap();
+    fs::write(&log, "").unwrap();
+    assert_ok(&install(&home, &kit, &["--yes"]));
+    let calls = fs::read_to_string(&log).unwrap();
+    assert!(
+        !calls.contains("plugin install superpowers@claude-plugins-official"),
+        "{calls}"
+    );
+}
+
+// tooling-skill-reliability/3: a listed user-owned plugin is present and not adopted.
+#[test]
+fn install_preserves_listed_unowned_plugins() {
+    let (home, kit) = claude_home("tooling-preexisting");
+    home.write(
+        "claude-live-plugins",
+        "feature-dev@claude-plugins-official\nsuperpowers@claude-plugins-official\n",
+    );
+    let out = install(&home, &kit, &["--yes"]);
+    assert_ok(&out);
+    assert!(!plugin_installs(&home).iter().any(|args| {
+        args.iter()
+            .any(|arg| arg.ends_with("@claude-plugins-official"))
+    }));
+    let state = fs::read_to_string(home.path(".local/state/vibe/state.json")).unwrap();
+    assert!(!state.contains("feature-dev@claude-plugins-official"));
+    assert!(!state.contains("superpowers@claude-plugins-official"));
+}
+
+// tooling-skill-reliability/1: store-disabled hosts are never preselected.
+#[test]
+fn dialogue_refuses_store_disabled_only_host_without_writes() {
+    let home = Home::new("tooling-store-disabled");
+    fs::create_dir_all(home.path(".config/opencode")).unwrap();
+    fs::create_dir_all(home.path(".config/vibe")).unwrap();
+    fs::write(
+        home.path(".config/vibe/store.json"),
+        r#"{"harnesses":{"opencode":{"enabled":false}}}"#,
+    )
+    .unwrap();
+    let kit = toolkit(&home);
+    let before = snapshot(&home);
+    let out = home.vibe_with_stdin(
+        &["install", "--toolkit", kit.to_str().unwrap()],
+        &[("VIBE_INTERACTIVE", "1")],
+        "\n\ny\n",
+    );
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert!(out.text().contains("disabled in store"), "{}", out.text());
+    assert_eq!(snapshot(&home), before);
+}
+
+// tooling-skill-reliability/1: a missing explicitly selected CLI does not block eligible hosts.
+#[test]
+fn dialogue_previews_eligible_subset_of_explicit_hosts() {
+    let home = Home::new("tooling-explicit-partial");
+    fs::create_dir_all(home.path(".config/opencode")).unwrap();
+    let kit = toolkit(&home);
+    let out = home.vibe_with_stdin(
+        &[
+            "install",
+            "--opencode",
+            "--claude",
+            "--global",
+            "--toolkit",
+            kit.to_str().unwrap(),
+        ],
+        &[("VIBE_INTERACTIVE", "1")],
+        "y\n",
+    );
+    assert!(
+        out.text().contains("Install now?"),
+        "{} {}",
+        out.text(),
+        out.stderr
+    );
+    assert!(
+        out.text().contains("host opencode") && out.text().contains("host claude failed"),
+        "{} {}",
+        out.text(),
+        out.stderr
+    );
+}
+
+// tooling-skill-reliability/3: partial success records the first plugin for retry.
+#[test]
+fn partial_extra_failure_retains_first_success_and_retry_only_installs_missing() {
+    let (home, kit) = claude_home("tooling-extra-partial");
+    let args = [
+        "install",
+        "--toolkit",
+        kit.to_str().unwrap(),
+        "--yes",
+        "--claude",
+    ];
+    let first = home.vibe(
+        &args,
+        &[("FAKE_FAIL_MATCH", "superpowers@claude-plugins-official")],
+    );
+    assert_ne!(first.code, 0, "{}", first.text());
+    let state = fs::read_to_string(home.path(".local/state/vibe/state.json")).unwrap();
+    assert!(
+        state.contains("feature-dev@claude-plugins-official"),
+        "{state}"
+    );
+    assert!(
+        !state.contains("superpowers@claude-plugins-official"),
+        "{state}"
+    );
+    let before = home.claude_mutating_calls().len();
+    assert_ok(&home.vibe(&args, &[]));
+    let calls = home.claude_mutating_calls();
+    assert!(
+        !calls[before..].iter().any(|args| args
+            .iter()
+            .any(|arg| arg == "feature-dev@claude-plugins-official")),
+        "{calls:?}"
+    );
+    assert!(
+        calls[before..].iter().any(|args| args
+            .iter()
+            .any(|arg| arg == "superpowers@claude-plugins-official")),
+        "{calls:?}"
+    );
+}
+
+// tooling-skill-reliability/3: failed removal keeps both ownership records for retry.
+#[test]
+fn failed_extra_uninstall_retains_ownership_until_retry() {
+    let (home, kit) = claude_home("tooling-extra-uninstall-failure");
+    assert_ok(&install(&home, &kit, &["--yes"]));
+    let args = [
+        "install",
+        "--toolkit",
+        kit.to_str().unwrap(),
+        "--yes",
+        "--claude",
+        "--no-plugins",
+    ];
+    let first = home.vibe(
+        &args,
+        &[("FAKE_FAIL_MATCH", "feature-dev@claude-plugins-official")],
+    );
+    assert_ne!(first.code, 0, "{}", first.text());
+    let state = fs::read_to_string(home.path(".local/state/vibe/state.json")).unwrap();
+    assert!(
+        state.contains("feature-dev@claude-plugins-official"),
+        "{state}"
+    );
+    assert!(
+        state.contains("superpowers@claude-plugins-official"),
+        "{state}"
+    );
+    assert_ok(&home.vibe(&args, &[]));
+    let state = fs::read_to_string(home.path(".local/state/vibe/state.json")).unwrap();
+    assert!(
+        !state.contains("feature-dev@claude-plugins-official"),
+        "{state}"
+    );
+    assert!(
+        !state.contains("superpowers@claude-plugins-official"),
+        "{state}"
+    );
+}
+
+// tooling-skill-reliability/1: even a native listing can write to the home.
+#[test]
+fn preview_never_runs_host_cli_with_listing_side_effects() {
+    let (home, kit) = claude_home("tooling-preview-host-side-effect");
+    let marker = home.path("listing-side-effect");
+    common::write_exec(
+        &home.bin_dir().join("claude"),
+        &format!(
+            "#!/bin/sh\nprintf changed > '{}'\nexit 0\n",
+            marker.display()
+        ),
+    );
+    let before = snapshot(&home);
+    let out = install(&home, &kit, &["--yes", "--dry-run", "--claude"]);
+    assert_ok(&out);
+    assert!(!marker.exists());
+    assert_eq!(snapshot(&home), before);
+}
+
+// tooling-skill-reliability/3: official marketplace registration survives failed extras and disabling.
+#[test]
+fn droid_marketplace_receipt_survives_failure_and_disable_enable() {
+    let home = Home::with_store("tooling-droid-marketplace-retry");
+    fs::create_dir_all(home.path(".factory")).unwrap();
+    fake_host(&home, "droid");
+    let kit = toolkit(&home);
+    let args = [
+        "install",
+        "--toolkit",
+        kit.to_str().unwrap(),
+        "--yes",
+        "--droid",
+    ];
+    let failed = home.vibe(
+        &args,
+        &[("FAKE_FAIL_MATCH", "superpowers@claude-plugins-official")],
+    );
+    assert_ne!(failed.code, 0, "{}", failed.text());
+    let before = home.host_calls("droid").len();
+    assert_ok(&home.vibe(&args, &[]));
+    let calls = home.host_calls("droid");
+    assert!(
+        !calls[before..].iter().any(|args| args
+            .iter()
+            .any(|v| v == "https://github.com/anthropics/claude-plugins-official.git")),
+        "{calls:?}"
+    );
+    assert_ok(&install(&home, &kit, &["--yes", "--droid", "--no-plugins"]));
+    let before = home.host_calls("droid").len();
+    assert_ok(&home.vibe(&args, &[]));
+    let calls = home.host_calls("droid");
+    assert!(
+        !calls[before..].iter().any(|args| args
+            .iter()
+            .any(|v| v == "https://github.com/anthropics/claude-plugins-official.git")),
+        "{calls:?}"
+    );
+}
+
+// tooling-skill-reliability/3: explicit plugin selection overrides the store in live verdicts.
+#[test]
+fn explicit_plugin_with_empty_store_set_still_requires_live_presence() {
+    let (home, kit) = claude_home("tooling-explicit-live-verdict");
+    home.write_json(
+        ".config/vibe/store.json",
+        r#"{"v":1,"harnesses":{},"plugins":{"install":[]}}"#,
+    );
+    common::write_exec(&home.bin_dir().join("claude"), "#!/bin/sh\nexit 0\n");
+    let out = install(
+        &home,
+        &kit,
+        &["--yes", "--claude", "--plugin", "superpowers"],
+    );
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert!(
+        out.text().contains("tooling superpowers missing"),
+        "{}",
+        out.text()
+    );
+    assert!(out.text().contains("host claude failed"), "{}", out.text());
+}
+
+// tooling-skill-reliability/3: failed native listing leaves the owned extras pending.
+#[test]
+fn failed_plugin_listing_preserves_ownership_and_reports_failure() {
+    let (home, kit) = claude_home("tooling-list-failed");
+    assert_ok(&install(&home, &kit, &["--yes"]));
+    let before = home.claude_mutating_calls().len();
+    let args = [
+        "install",
+        "--toolkit",
+        kit.to_str().unwrap(),
+        "--yes",
+        "--claude",
+        "--no-plugins",
+    ];
+    let out = home.vibe(&args, &[("FAKE_FAIL_MATCH", "list")]);
+    assert_ne!(out.code, 0, "{}", out.text());
+    let state = fs::read_to_string(home.path(".local/state/vibe/state.json")).unwrap();
+    assert!(state.contains("feature-dev@claude-plugins-official"));
+    assert!(state.contains("superpowers@claude-plugins-official"));
+    assert!(
+        !home.claude_mutating_calls()[before..]
+            .iter()
+            .any(|args| args.iter().any(|a| a == "uninstall"))
+    );
+}
+
+// tooling-skill-reliability/3: unrelated selections need no native marketplace listing.
+#[test]
+fn unrelated_only_and_empty_no_plugins_do_not_query_marketplace() {
+    for (i, flag) in ["--only=jq", "--no-plugins"].iter().enumerate() {
+        let (home, kit) = claude_home(&format!("tooling-no-extra-query-{i}"));
+        let args = [
+            "install",
+            "--toolkit",
+            kit.to_str().unwrap(),
+            "--yes",
+            "--claude",
+            flag,
+        ];
+        let out = home.vibe(&args, &[("FAKE_FAIL_MATCH", "list")]);
+        assert_ok(&out);
+        assert!(
+            !home
+                .claude_calls()
+                .iter()
+                .any(|call| call.as_slice() == ["plugin", "list"])
+        );
+    }
+}
+
+// tooling-skill-reliability/1: explicit disabled host is a failed request.
+#[test]
+fn explicit_disabled_host_fails_with_reason() {
+    let home = Home::new("tooling-explicit-disabled");
+    fs::create_dir_all(home.path(".config/vibe")).unwrap();
+    fs::write(
+        home.path(".config/vibe/store.json"),
+        r#"{"harnesses":{"opencode":{"enabled":false}}}"#,
+    )
+    .unwrap();
+    let kit = toolkit(&home);
+    let out = install(&home, &kit, &["--yes", "--opencode"]);
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert!(
+        out.stderr.contains("opencode: disabled in store"),
+        "{}",
+        out.stderr
+    );
+    assert!(
+        out.text().contains("host opencode failed"),
+        "{}",
+        out.text()
+    );
+}
+
+// tooling-skill-reliability/3: uninstall keeps the shared registry, then reinstall reuses it.
+#[test]
+fn droid_full_uninstall_reinstall_reuses_official_marketplace() {
+    let home = Home::with_store("tooling-droid-full-reinstall");
+    fs::create_dir_all(home.path(".factory")).unwrap();
+    fake_host(&home, "droid");
+    let kit = toolkit(&home);
+    let args = [
+        "install",
+        "--toolkit",
+        kit.to_str().unwrap(),
+        "--yes",
+        "--droid",
+    ];
+    assert_ok(&home.vibe(&args, &[]));
+    assert_ok(&home.vibe(&["uninstall", "--droid", "--global"], &[]));
+    let before = home.host_mutating_calls("droid").len();
+    assert_ok(&home.vibe(&args, &[]));
+    let calls = home.host_mutating_calls("droid");
+    assert!(
+        !calls[before..].iter().any(|args| args
+            .iter()
+            .any(|v| v == "https://github.com/anthropics/claude-plugins-official.git")),
+        "{calls:?}"
+    );
+    assert!(
+        calls[before..].iter().any(|args| args
+            .iter()
+            .any(|v| v == "superpowers@claude-plugins-official")),
+        "{calls:?}"
+    );
 }

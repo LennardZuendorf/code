@@ -23,7 +23,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveVibeDir, resolveSkillsDir } from '../root.mjs';
+import { resolveVibeDir, resolveSkillsDir, isFlowSkill } from '../root.mjs';
 import { readCursor } from '../cursor.mjs';
 import { loadMachine, stateOf } from '../machine.mjs';
 import { extractBlock } from '../blocks.mjs';
@@ -146,7 +146,10 @@ export function runOrders(vibeDir, skillsDir, args) {
         text = undefined; // missing skill file — fall through, never fail
       }
       if (text !== undefined) {
-        const rawBlock = extractBlock(text, `vibe:orders:${stateKey}`);
+        let rawBlock = extractBlock(text, `vibe:orders:${stateKey}`);
+        if (rawBlock === undefined && skill === 'vibe' && isFlowSkill(path.join(skillsDir, 'flow'))) {
+          try { rawBlock = extractBlock(fs.readFileSync(path.join(skillsDir, 'flow', 'SKILL.md'), 'utf8'), `vibe:orders:${stateKey}`); } catch { /* no aligned flow skill */ }
+        }
         if (rawBlock !== undefined) {
           // Command-substitution parity (Finding 2): strip trailing
           // newlines before the truthiness check AND before interpolating,

@@ -123,15 +123,27 @@ pub fn orders_text(paths: &FlowPaths, state: &str, feature: &Value) -> String {
             .and_then(Value::as_str)
             .filter(|text| !text.is_empty());
         if let Some(skill) = skill {
-            let skill_text = paths.embedded_skill(skill).or_else(|| {
-                std::fs::read_to_string(skills_dir(paths).join(skill).join("SKILL.md")).ok()
-            });
-            if let Some(text) = skill_text
-                && let Some(block) = extract(&text, &format!("vibe:orders:{state}"))
-            {
-                let block = strip_trailing_newlines(&block);
-                if !block.is_empty() {
-                    return interpolate(block, feature);
+            let primary = if skill == "vibe" {
+                paths
+                    .read_data("SKILL.md")
+                    .ok()
+                    .and_then(|bytes| String::from_utf8(bytes).ok())
+            } else {
+                paths.embedded_skill(skill).or_else(|| {
+                    std::fs::read_to_string(skills_dir(paths).join(skill).join("SKILL.md")).ok()
+                })
+            };
+            // Some supported installs split the machine and legacy flow skill.
+            // A router has no orders block, so it cannot impersonate flow here.
+            let legacy = (skill == "vibe")
+                .then(|| std::fs::read_to_string(skills_dir(paths).join("vibe/SKILL.md")).ok())
+                .flatten();
+            for text in [primary, legacy].into_iter().flatten() {
+                if let Some(block) = extract(&text, &format!("vibe:orders:{state}")) {
+                    let block = strip_trailing_newlines(&block);
+                    if !block.is_empty() {
+                        return interpolate(block, feature);
+                    }
                 }
             }
         }
@@ -349,6 +361,21 @@ mod tests {
             ),
         )
         .expect("cursor");
+    }
+
+    #[test]
+    fn tooling_skill_reliability_5_orders_use_flow_data_not_router() {
+        let root = scratch("router-and-flow");
+        copy(
+            "flow/state-machine.json",
+            &root.join(".agents/flow/state-machine.json"),
+        );
+        copy("flow/SKILL.md", &root.join(".agents/flow/SKILL.md"));
+        copy("vibe/SKILL.md", &root.join(".agents/skills/vibe/SKILL.md"));
+        let paths = FlowPaths::resolve(Some(&root), None, &root, &NoEnv);
+        let out = run(&paths, Some("feature.verify"));
+        assert!(out.stdout.starts_with("skill=vibe"), "{}", out.stdout);
+        assert_ne!(out.stdout.trim(), GENERIC_FALLBACK);
     }
 
     #[test]

@@ -1104,3 +1104,188 @@ fn uninstall_order_keeps_block_removal_after_settings_reversal() {
     assert!(settings < parent && parent < store, "{text}");
     assert!(!work.join("CLAUDE.md").exists());
 }
+
+#[test]
+fn tooling_skill_reliability_5_mixed_toolkit_fresh_install_is_stable() {
+    let home = store_home("mixed-toolkit-fresh");
+    common::fake_host(&home, "codex");
+    let kit = toolkit(&home);
+    home.write(
+        "kit/flow/SKILL.md",
+        "---\nname: flow\ndescription: Current flow.\n---\n",
+    );
+    home.write(
+        "kit/unrelated/SKILL.md",
+        "---\nname: unrelated\ndescription: Other.\n---\n",
+    );
+    let hub = home.path(".agents/skills");
+    for _ in 0..2 {
+        assert_ok(&install(&home, &kit, &["--codex"]));
+        for (name, source) in [
+            ("vibe", "vibe-root"),
+            ("flow", "flow"),
+            ("spec", "spec"),
+            ("review", "review"),
+            ("task", "task"),
+            ("config", "config"),
+            ("unrelated", "unrelated"),
+        ] {
+            assert_eq!(fs::read_link(hub.join(name)).unwrap(), kit.join(source));
+        }
+        assert!(!hub.join("vibe-root").exists());
+    }
+}
+
+#[test]
+fn tooling_skill_reliability_5_legacy_links_and_runtime_survive_upgrade() {
+    use std::os::unix::fs::symlink;
+    let home = store_home("legacy-runtime-links");
+    common::fake_host(&home, "codex");
+    let kit = toolkit(&home);
+    assert_ok(&install(&home, &kit, &["--codex"]));
+    let hub = home.path(".agents/skills");
+    let old_flow = kit.join("vibe");
+    let old_router = kit.join("vibe-root");
+    fs::write(old_flow.join("state.json"), b"legacy cursor").unwrap();
+    fs::create_dir_all(old_flow.join("evidence")).unwrap();
+    fs::write(old_flow.join("evidence/quick.md"), b"legacy receipt").unwrap();
+    fs::remove_file(hub.join("vibe")).unwrap();
+    fs::remove_file(hub.join("flow")).unwrap();
+    symlink(&old_flow, hub.join("vibe")).unwrap();
+    symlink(&old_router, hub.join("vibe-root")).unwrap();
+    let state_file = state_path(&home);
+    let mut state: serde_json::Value =
+        serde_json::from_slice(&fs::read(&state_file).unwrap()).unwrap();
+    let links = state["owned"]["links"].as_array_mut().unwrap();
+    links.retain(|entry| {
+        entry["path"] != hub.join("vibe").to_string_lossy().as_ref()
+            && entry["path"] != hub.join("flow").to_string_lossy().as_ref()
+    });
+    for (name, target) in [("vibe", &old_flow), ("vibe-root", &old_router)] {
+        links.push(serde_json::json!({"path":hub.join(name), "target":target}));
+    }
+    fs::write(&state_file, serde_json::to_vec_pretty(&state).unwrap()).unwrap();
+    home.write(
+        "kit/flow/SKILL.md",
+        "---\nname: flow\ndescription: Current flow.\n---\n",
+    );
+    assert_ok(&install(&home, &kit, &["--codex"]));
+    assert_ok(&install(&home, &kit, &["--codex"]));
+    assert_eq!(fs::read_link(hub.join("vibe")).unwrap(), old_flow);
+    assert_eq!(fs::read_link(hub.join("vibe-root")).unwrap(), old_router);
+    assert!(!hub.join("flow").exists());
+    assert_ok(&home.vibe(&["uninstall", "--codex"], &[]));
+    assert_eq!(
+        fs::read(old_flow.join("state.json")).unwrap(),
+        b"legacy cursor"
+    );
+    assert_eq!(
+        fs::read(old_flow.join("evidence/quick.md")).unwrap(),
+        b"legacy receipt"
+    );
+}
+
+#[test]
+fn tooling_skill_reliability_5_uninstall_keeps_payload_runtime() {
+    let home = store_home("payload-runtime-uninstall");
+    common::fake_host(&home, "codex");
+    let kit = toolkit(&home);
+    assert_ok(&install(&home, &kit, &["--codex"]));
+    let legacy = home.path(&format!(
+        ".local/share/vibe/plugins/{}/codex/skills/vibe",
+        env!("CARGO_PKG_VERSION")
+    ));
+    fs::write(legacy.join("state.json"), b"cursor").unwrap();
+    fs::create_dir_all(legacy.join("evidence")).unwrap();
+    fs::write(legacy.join("evidence/quick.md"), b"receipt").unwrap();
+    let preview = home.vibe(&["uninstall", "--codex", "--dry-run"], &[]);
+    assert_ok(&preview);
+    assert!(
+        preview.text().contains("legacy flow runtime"),
+        "{}",
+        preview.text()
+    );
+    let done = home.vibe(&["uninstall", "--codex"], &[]);
+    assert_ok(&done);
+    assert!(
+        done.text().contains("legacy flow runtime"),
+        "{}",
+        done.text()
+    );
+    assert_eq!(fs::read(legacy.join("state.json")).unwrap(), b"cursor");
+    assert_eq!(
+        fs::read(legacy.join("evidence/quick.md")).unwrap(),
+        b"receipt"
+    );
+}
+
+// tooling-skill-reliability/6: a failed native removal keeps its receipt for retry.
+#[test]
+fn omp_official_marketplace_remove_failure_retries() {
+    let home = store_home("omp-official-remove-retry");
+    common::fake_host(&home, "omp");
+    home.write_json(
+        ".local/state/vibe/state.json",
+        r#"{"v":1,"store_hash":"","mcp_hash":"","owned":{"omp_official_marketplace":true}}"#,
+    );
+    home.write_json(".omp/marketplaces.json", r#"{"marketplaces":[{"name":"claude-plugins-official","sourceUri":"https://github.com/anthropics/claude-plugins-official.git"}]}"#);
+    let failed = home.vibe(
+        &["uninstall", "--omp"],
+        &[("FAKE_FAIL_MATCH", "marketplace remove")],
+    );
+    assert_eq!(failed.code, 1, "{} {}", failed.text(), failed.stderr);
+    assert_eq!(
+        state(&home)
+            .path(&["owned", "omp_official_marketplace"])
+            .and_then(|v| v.as_bool()),
+        Some(true)
+    );
+    let retry = home.vibe(&["uninstall", "--omp"], &[]);
+    assert_ok(&retry);
+    assert!(!state_path(&home).exists());
+}
+
+// tooling-skill-reliability/6: shared registrations remain retryable after other plugins leave.
+#[test]
+fn omp_shared_marketplace_preserves_state_for_retry() {
+    let home = store_home("omp-official-shared-retry");
+    common::fake_host(&home, "omp");
+    home.write_json(
+        ".local/state/vibe/state.json",
+        r#"{"v":1,"store_hash":"","mcp_hash":"","owned":{"omp_official_marketplace":true}}"#,
+    );
+    home.write_json(".omp/marketplaces.json", r#"{"marketplaces":[{"name":"claude-plugins-official","sourceUri":"https://github.com/anthropics/claude-plugins-official.git"}]}"#);
+    home.write_json(
+        ".omp/plugins/installed_plugins.json",
+        r#"{"plugins":{"other@claude-plugins-official":[]}}"#,
+    );
+    let first = home.vibe(&["uninstall", "--omp"], &[]);
+    assert_eq!(first.code, 1, "{} {}", first.text(), first.stderr);
+    assert!(state_path(&home).exists());
+    assert!(
+        !home.path("omp-argv.log").exists()
+            || !home
+                .read("omp-argv.log")
+                .contains("marketplace\u{1f}remove")
+    );
+    home.write_json(".omp/plugins/installed_plugins.json", r#"{"plugins":{}}"#);
+    let retry = home.vibe(&["uninstall", "--omp"], &[]);
+    assert_ok(&retry);
+    assert!(!state_path(&home).exists());
+}
+
+// tooling-skill-reliability/6: a missing host cannot erase the pending marketplace receipt.
+#[test]
+fn omp_missing_cli_retains_marketplace_ownership() {
+    let home = store_home("omp-official-missing-cli");
+    home.write_json(".local/state/vibe/state.json", r#"{"v":1,"store_hash":"","mcp_hash":"","owned":{"omp_official_marketplace":true,"extra_plugins":{"omp":["superpowers@claude-plugins-official"]}}}"#);
+    home.write_json(".omp/marketplaces.json", r#"{"marketplaces":[{"name":"claude-plugins-official","sourceUri":"https://github.com/anthropics/claude-plugins-official.git"}]}"#);
+    let result = home.vibe(&["uninstall", "--omp"], &[]);
+    assert_eq!(result.code, 1, "{} {}", result.text(), result.stderr);
+    assert_eq!(
+        state(&home)
+            .path(&["owned", "omp_official_marketplace"])
+            .and_then(|v| v.as_bool()),
+        Some(true)
+    );
+}

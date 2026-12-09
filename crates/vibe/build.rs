@@ -45,7 +45,7 @@ struct Skill {
 const SKILLS: &[Skill] = &[
     Skill {
         name: "vibe",
-        dir: "vibe-root",
+        dir: "vibe",
         source: "vibe",
         allow: &["SKILL.md"],
     },
@@ -67,7 +67,7 @@ const SKILLS: &[Skill] = &[
     },
     Skill {
         name: "flow",
-        dir: "vibe",
+        dir: "flow",
         source: "flow",
         allow: &[
             "SKILL.md",
@@ -103,8 +103,49 @@ const SKILLS: &[Skill] = &[
 type Found = Vec<(String, PathBuf, bool)>;
 
 fn main() -> Result<(), Box<dyn Error>> {
+    let profile_dir = PathBuf::from(env::var("OUT_DIR")?)
+        .ancestors()
+        .nth(3)
+        .ok_or("unexpected Cargo OUT_DIR")?
+        .to_path_buf();
+    println!(
+        "cargo:rustc-env=VIBE_BUILD_PROFILE_DIR={}",
+        profile_dir.display()
+    );
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
     let repo = manifest.join("../..").canonicalize()?;
+    println!("cargo:rerun-if-changed={}", repo.join(".git").display());
+    let git = |args: &[&str]| -> Option<String> {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let text = String::from_utf8(output.stdout).ok()?;
+        Some(text.trim().to_owned())
+    };
+    let owns_checkout = git(&["rev-parse", "--show-toplevel"])
+        .and_then(|path| PathBuf::from(path).canonicalize().ok())
+        .is_some_and(|root| root == repo);
+    let revision = if owns_checkout {
+        let mut refs = vec!["HEAD".to_string()];
+        if let Some(head) = git(&["symbolic-ref", "-q", "HEAD"]) {
+            refs.push(head);
+        }
+        for reference in refs {
+            if let Some(path) = git(&["rev-parse", "--git-path", &reference]) {
+                println!("cargo:rerun-if-changed={}", repo.join(path).display());
+            }
+        }
+        git(&["rev-parse", "--short=12", "HEAD"]).filter(|s| !s.is_empty())
+    } else {
+        None
+    }
+    .unwrap_or_else(|| "unknown".to_string());
+    println!("cargo:rustc-env=VIBE_SOURCE_REVISION={revision}");
     let mut found: Found = Vec::new();
 
     let payload = manifest.join("payload");

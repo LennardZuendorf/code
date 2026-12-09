@@ -80,7 +80,36 @@ pub fn project(ctx: &Ctx, dirs: &[PathBuf]) -> Projection {
     let mut wanted: BTreeSet<PathBuf> = BTreeSet::new();
     let mut planned = BTreeSet::new();
     for dir in dirs {
+        let old_flow = dir.join("vibe");
+        let old_router = dir.join("vibe-root");
+        let owned_link = |path: &Path| {
+            fs::read_link(path)
+                .ok()
+                .is_some_and(|target| owned_target(ctx, path) == target.to_str())
+        };
+        let declares = |path: &Path, name: &str| {
+            fs::read_to_string(path.join("SKILL.md")).is_ok_and(|text| {
+                text.lines()
+                    .any(|line| line.trim() == format!("name: {name}"))
+            })
+        };
+        let preserve_legacy = owned_link(&old_flow)
+            && owned_link(&old_router)
+            && declares(&old_flow, "flow")
+            && declares(&old_router, "vibe")
+            && (old_flow.join("state.json").exists() || old_flow.join("evidence").exists());
+        if preserve_legacy {
+            wanted.insert(old_flow.clone());
+            wanted.insert(old_router.clone());
+            p.notes.push(Note::Kept(format!(
+                "skills: {} retains legacy flow and router to preserve runtime",
+                dir.display()
+            )));
+        }
         for skill in &ctx.store.skills {
+            if preserve_legacy && matches!(skill.name.as_str(), "vibe" | "flow") {
+                continue;
+            }
             let link = dir.join(&skill.name);
             wanted.insert(link.clone());
             if let Err(e) = ctx.paths.guard_parent(&link) {
@@ -99,7 +128,16 @@ pub fn project(ctx: &Ctx, dirs: &[PathBuf]) -> Projection {
                     let ours = current
                         .as_deref()
                         .is_some_and(|c| owned_target(ctx, &link) == c.to_str());
-                    if ours && let Some(old) = current {
+                    // A legacy flow link can expose a live cursor or receipts. Replacing
+                    // it would hide those bytes even though the target is left intact.
+                    let carries_runtime =
+                        link.join("state.json").exists() || link.join("evidence").exists();
+                    if ours && carries_runtime {
+                        p.notes.push(Note::Kept(format!(
+                            "skills: {} retains legacy flow runtime",
+                            link.display()
+                        )));
+                    } else if ours && let Some(old) = current {
                         p.items.push(PlanItem::LinkRemove {
                             path: link.clone(),
                             target: old,

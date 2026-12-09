@@ -423,7 +423,7 @@ fn local_uninstall_keeps_a_marketplace_a_global_install_still_uses() {
     assert_ok(&local(&home, &kit, &repo, &["--claude"]));
     let _ = fs::remove_file(home.path("claude-argv.log"));
     assert_ok(&uninstall_local(&home, &repo, &[]));
-    let calls = home.claude_calls();
+    let calls = home.claude_mutating_calls();
     assert!(
         calls.iter().any(|c| c.iter().any(|a| a == "uninstall")),
         "{calls:?}"
@@ -916,9 +916,9 @@ fn claude_and_codex_pointer_round_trips() {
         // Second run: no repo change, no new host call.
         let plugin_calls = |home: &Home| {
             let calls = if host == "claude" {
-                home.claude_calls()
+                home.claude_mutating_calls()
             } else {
-                home.host_calls(host)
+                home.host_mutating_calls(host)
             };
             calls
                 .iter()
@@ -939,7 +939,7 @@ fn claude_and_codex_pointer_round_trips() {
         if host == "codex" {
             assert!(!repo.join(".codex/config.toml").exists());
         } else {
-            let calls = home.claude_calls();
+            let calls = home.claude_mutating_calls();
             assert!(
                 calls.iter().any(|c| c.iter().any(|a| a == "uninstall")),
                 "{calls:?}"
@@ -1195,11 +1195,11 @@ fn foreign_pointer_keys_are_refused_and_act_on_nothing() {
             "{name}: {all}"
         );
         assert!(
-            home.claude_calls().is_empty(),
+            home.claude_mutating_calls().is_empty(),
             "{name}: {:?}",
-            home.claude_calls()
+            home.claude_mutating_calls()
         );
-        assert!(home.host_calls("codex").is_empty(), "{name}");
+        assert!(home.host_mutating_calls("codex").is_empty(), "{name}");
         assert_eq!(
             fs::read(global_state(&home)).unwrap(),
             state_before,
@@ -1241,8 +1241,9 @@ case "$2" in
       add) if [ "$scope" = project ]; then printf '%s' "$4" > "$sim/pm"; fi;;
       remove) rm -f "$sim/pm";;
     esac;;
-  install) if [ "$scope" = project ]; then : > "$sim/pe"; fi;;
-  uninstall) if [ "$scope" = project ]; then rm -f "$sim/pe"; fi;;
+  list) [ ! -f "$sim/live" ] || cat "$sim/live";;
+  install) if [ "$scope" = project ]; then : > "$sim/pe"; else printf '%s\n' "$3" >> "$sim/live"; fi;;
+  uninstall) if [ "$scope" = project ]; then rm -f "$sim/pe"; elif [ -f "$sim/live" ]; then grep -Fvx -- "$3" "$sim/live" > "$sim/live.tmp" || :; mv "$sim/live.tmp" "$sim/live"; fi;;
 esac
 if [ -f "$sim/pm" ] || [ -f "$sim/pe" ]; then
   mkdir -p .claude
@@ -1274,7 +1275,7 @@ fn local_install_leaves_no_directory_marketplace_in_the_repo() {
     let (home, kit, repo) = setup("local-no-dir-market");
     fake_claude_scoped(&home);
     assert_ok(&local(&home, &kit, &repo, &["--claude"]));
-    let calls = home.claude_calls();
+    let calls = home.claude_mutating_calls();
     assert!(
         calls
             .iter()
@@ -1334,7 +1335,7 @@ fn legacy_project_marketplace_record_is_migrated() {
     let _ = fs::remove_file(home.path("claude-cwd.log"));
 
     assert_ok(&local(&home, &kit, &repo, &["--claude"]));
-    let calls = home.claude_calls();
+    let calls = home.claude_mutating_calls();
     let cwds = home.host_cwds("claude");
     let at = |sub: &[&str]| {
         calls
@@ -1407,7 +1408,7 @@ fn migration_drops_the_repo_declaration_while_a_global_record_shares_the_marketp
         "{settings:?}"
     );
     assert!(settings.path(&["enabledPlugins", "vibe@vibe"]).is_some());
-    for c in home.claude_calls() {
+    for c in home.claude_mutating_calls() {
         if c.len() > 2 && c[1] == "marketplace" && c[2] == "remove" {
             assert!(
                 c.windows(2).any(|w| w == ["--scope", "project"]),
@@ -1435,7 +1436,7 @@ fn a_legacy_global_record_without_marketplace_scope_is_not_churned() {
     let _ = fs::remove_file(home.path("claude-argv.log"));
     assert_ok(&install(&home, &kit, &["--claude"]));
     let plugin: Vec<_> = home
-        .claude_calls()
+        .claude_mutating_calls()
         .into_iter()
         .filter(|c| c[0] == "plugin")
         .collect();

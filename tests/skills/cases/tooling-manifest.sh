@@ -9,31 +9,44 @@ _TOOL_MANIFEST="$REPO_ROOT/crates/vibe/src/tooling.rs"
 assert_population "tooling-manifest" "the manifest module exists" \
   "$([[ -f "$_TOOL_MANIFEST" ]] && echo 1 || echo 0)" 1
 
-# Every tool in a root skill's `compatibility:` line is a manifest id.
-_declared=0
-for _skill in "$REPO_ROOT/vibe/SKILL.md" "$REPO_ROOT/flow/SKILL.md"; do
-  _line="$(grep -m1 '^compatibility:' "$_skill" || true)"
-  if [[ -z "$_line" ]]; then
-    fail "tooling-manifest" "$(basename "$(dirname "$_skill")")/SKILL.md declares a compatibility line"
+# tooling-skill-reliability/7: derive coverage from the build inventory.
+_inventory="$REPO_ROOT/crates/vibe/build.rs"
+_sources="$(sed -n 's/^[[:space:]]*source: "\([^"]*\)",/\1/p' "$_inventory")"
+_count_skills=0
+for _src in $_sources; do
+  _count_skills=$((_count_skills + 1))
+  _file="$REPO_ROOT/$_src/SKILL.md"
+  _name="$_src"; [[ "$_src" == tasks ]] && _name=task
+  if [[ -f "$_file" ]]; then pass "tooling-skill-reliability/7" "$_name exists"; else fail "tooling-skill-reliability/7" "$_name missing"; continue; fi
+  if grep -q "^name: $_name$" "$_file"; then pass "tooling-skill-reliability/7" "$_name frontmatter"; else fail "tooling-skill-reliability/7" "$_name frontmatter"; fi
+  _links="$(resolve_links "$_file" "$REPO_ROOT")"; if [[ -z "$_links" ]]; then pass "tooling-skill-reliability/7" "$_name links"; else fail "tooling-skill-reliability/7" "$_name links: $_links"; fi
+done
+assert_eq "tooling-skill-reliability/7" "all six packaged skills covered" "6" "$_count_skills"
+# Every card declares prerequisites in a parseable form. `vibe` is the base CLI,
+# not an extra installed by its own tooling manifest.
+for _src in $_sources; do
+  _compat="$(sed -n 's/^compatibility: //p' "$REPO_ROOT/$_src/SKILL.md")"
+  _required="$(printf '%s' "$_compat" | sed -n 's/^Required: \([^.;]*\)\. Optional: .*/\1/p')"
+  _optional="$(printf '%s' "$_compat" | sed -n 's/^Required: [^.;]*\. Optional: \([^.;]*\)\..*/\1/p')"
+  if [[ -z "$_required" || -z "$_optional" ]]; then
+    fail "tooling-skill-reliability/7" "$_src declares parseable tool requirements"
     continue
   fi
-  _declared=$((_declared + 1))
-  # `compatibility: Requires bash + jq. macOS and Linux.` -> `bash + jq`
-  _needs="$(printf '%s\n' "$_line" | sed -E 's/^compatibility:[[:space:]]*//; s/^Requires[[:space:]]*//; s/\..*$//')"
-  _old_ifs="$IFS"
-  IFS='+'
-  for _need in $_needs; do
-    _need="$(printf '%s' "$_need" | tr -d '[:space:]')"
-    [[ -n "$_need" ]] || continue
-    if grep -q "id: \"$_need\"" "$_TOOL_MANIFEST"; then
-      pass "tooling-manifest" "the manifest declares \`$_need\` (from $(basename "$(dirname "$_skill")")/SKILL.md)"
-    else
-      fail "tooling-manifest" "the manifest declares \`$_need\` (from $(basename "$(dirname "$_skill")")/SKILL.md)"
-    fi
+  for _mode in required optional; do
+    _value="$_required"; [[ "$_mode" == optional ]] && _value="$_optional"
+    _words="$(printf '%s' "$_value" | tr ',' ' ')"
+    for _tool in $_words; do
+      [[ "$_tool" == none ]] && continue
+      if [[ "$_tool" == vibe ]]; then
+        if [[ "$_mode" == required ]]; then pass "tooling-skill-reliability/7" "$_src needs the base CLI"; else fail "tooling-skill-reliability/7" "$_src base CLI status"; fi
+        continue
+      fi
+      _status="$(awk -v id="$_tool" '$0 ~ "id: \"" id "\"" { f=1 } f && /required:/ { print $2; exit }' "$_TOOL_MANIFEST" | tr -d ',')"
+      _want=false; [[ "$_mode" == required ]] && _want=true
+      assert_eq "tooling-skill-reliability/7" "$_src $_tool $_mode matches manifest" "$_want" "$_status"
+    done
   done
-  IFS="$_old_ifs"
 done
-assert_eq "tooling-manifest" "both root skills declare compatibility" "2" "$_declared"
 
 # The manifest is the only copy of the ids.
 for _id in vibe-spec vibe-flow superpowers feature-dev; do

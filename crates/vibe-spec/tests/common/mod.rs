@@ -71,6 +71,30 @@ pub fn spec(cwd: &Path, args: &[&str], env: &[(&str, &str)]) -> Out {
     run(cmd, cwd, env)
 }
 
+/// Runs the same typed Codex guard entry used by the host adapter.
+pub fn codex_guard(cwd: &Path, env: &[(&str, &str)], stdin: &[u8]) -> Out {
+    let mut vars: std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString> =
+        std::collections::BTreeMap::new();
+    vars.insert("PATH".into(), std::env::var_os("PATH").unwrap_or_default());
+    vars.insert("HOME".into(), cwd.as_os_str().to_owned());
+    for (key, value) in env {
+        vars.insert((*key).into(), (*value).into());
+    }
+    let out = vibe_spec::run_codex_guard(
+        &vibe_spec::Runtime {
+            cwd: cwd.to_path_buf(),
+            env: vars,
+        },
+        stdin,
+        None,
+    );
+    Out {
+        code: out.exit.into(),
+        stdout: out.stdout,
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
 /// Runs the frozen oracle `oracles/bash/spec/scripts/<script>` the same way.
 pub fn oracle(cwd: &Path, script: &str, args: &[&str]) -> Out {
     let mut cmd = Command::new("bash");

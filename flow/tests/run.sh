@@ -680,7 +680,9 @@ assert_contains "flow-mvp/10" "deps.json still declares feature-dev" "$dep_names
 # Healthy dogfood repo: the sandbox lacks .claude/spec, so this check runs the
 # (byte-identical) sandbox doctor against the real SRC_ROOT explicitly. doctor is
 # read-only — it never writes the repo or its cursor.
-out="$(bash "$DOCTOR" "$SRC_ROOT" 2>&1; echo "rc=$?")"
+ln -s "$SRC_ROOT/spec" "$SANDBOX/.agents/skills/spec"
+cp -R "$SRC_ROOT/.claude" "$SANDBOX/.claude"
+out="$(bash "$DOCTOR" "$SANDBOX" 2>&1; echo "rc=$?")"
 assert_contains "install-tooling/4" "doctor exits 0 on a healthy repo" "$out" "rc=0"
 assert_contains "install-tooling/4" "doctor reports core.vibe ok" "$out" "ok   core.vibe"
 assert_contains "install-tooling/4" "doctor reports machine ok" "$out" "ok   machine"
@@ -692,6 +694,12 @@ assert_contains "install-tooling/4" "doctor reports adapter.activation ok in the
 assert_contains "install-tooling/4" "doctor lists dep superpowers" "$out" "dep.superpowers"
 assert_contains "install-tooling/4" "doctor lists dep feature-dev" "$out" "dep.feature-dev"
 assert_not_contains "flow-mvp/10" "doctor no longer lists dep.caveman" "$out" "dep.caveman"
+# tooling-skill-reliability/5: the current binary reads the split dogfood layout.
+_candidate="${CARGO_TARGET_DIR:-$SRC_ROOT/target}/debug/vibe"
+if [[ -x "$_candidate" ]]; then
+  current_out="$("$_candidate" flow doctor --root "$SRC_ROOT" 2>&1)"
+  assert_contains "tooling-skill-reliability/5" "current doctor reads flow data" "$current_out" "ok   machine"
+fi
 # Broken install (dead vibe symlink, no machine/adapter): warns, still exits 0.
 d="$(mktemp -d)"; mkdir -p "$d/.spec" "$d/.agents/skills"
 ln -s /nonexistent-vibe "$d/.agents/skills/vibe"

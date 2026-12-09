@@ -36,3 +36,75 @@ pub fn plan_uninstall(ctx: &Ctx, h: Harness) -> Projection {
     p.merge(super::plugin::plan_uninstall(ctx, h));
     p
 }
+
+/// True only if the owned registration still names our source and no unowned plugin
+/// in any registered scope uses it. Unknown or malformed host state is never removed.
+pub(crate) fn official_marketplace_exclusive(ctx: &Ctx, owned: &[String]) -> Result<bool, String> {
+    use std::path::Path;
+    use vibe_core::json::{self, Value};
+
+    fn read(path: &Path) -> Result<Option<Value>, String> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => json::parse(&text).map(Some).map_err(|e| e.to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
+    }
+    fn used(doc: &Value, ignored: &[String]) -> Result<bool, String> {
+        let plugins = doc
+            .path(&["plugins"])
+            .and_then(Value::as_object)
+            .ok_or("invalid OMP plugin registry")?;
+        if plugins
+            .iter()
+            .any(|(_, entries)| entries.as_array().is_none())
+        {
+            return Err("invalid OMP plugin registry entries".into());
+        }
+        Ok(plugins.keys().any(|id| {
+            id.ends_with("@claude-plugins-official") && !ignored.iter().any(|item| item == id)
+        }))
+    }
+    let root = ctx.paths.home.join(".omp");
+    let registry =
+        read(&root.join("marketplaces.json"))?.ok_or("OMP marketplace registry missing")?;
+    let marketplaces = registry
+        .path(&["marketplaces"])
+        .and_then(Value::as_array)
+        .ok_or("invalid OMP marketplace registry")?;
+    let matches: Vec<_> = marketplaces
+        .iter()
+        .filter(|v| {
+            v.path(&["name"]).and_then(Value::as_str) == Some(super::marketplace::MARKETPLACE)
+        })
+        .collect();
+    if matches.len() != 1
+        || matches[0].path(&["sourceUri"]).and_then(Value::as_str)
+            != Some("https://github.com/anthropics/claude-plugins-official.git")
+    {
+        return Err("OMP official marketplace is missing or its source changed".into());
+    }
+    if let Some(global) = read(&root.join("plugins/installed_plugins.json"))?
+        && used(&global, owned)?
+    {
+        return Ok(false);
+    }
+    if let Some(projects) = read(&root.join("plugins/project_registries.json"))? {
+        let registries = projects
+            .path(&["registries"])
+            .and_then(Value::as_array)
+            .ok_or("invalid OMP project registry list")?;
+        for entry in registries {
+            let path = entry.as_str().ok_or("invalid OMP project registry path")?;
+            if !Path::new(path).is_absolute() {
+                return Err("relative OMP project registry path".into());
+            }
+            let project =
+                read(Path::new(path))?.ok_or("registered OMP project registry missing")?;
+            if used(&project, &[])? {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}

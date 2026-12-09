@@ -286,3 +286,78 @@ fn the_env_root_is_a_tooth_target() {
         "blocked: invoke Skill(spec) before editing custom/a.md"
     );
 }
+
+#[test]
+fn codex_completed_skill_read_unlocks_only_codex_guard() {
+    let (p, t) = setup("g-codex-read", &[]);
+    let skill = p.join(".agents/skills/spec/SKILL.md");
+    fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    fs::write(&skill, "spec skill\n").unwrap();
+    let command = format!("cat {}", skill.display());
+    let input = format!("text(await tools.exec_command({{cmd:{}}}))", json!(command));
+    let call = json!({"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","status":"completed","call_id":"c1","input":input}});
+    let result = json!({"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"c1","output":[{"type":"input_text","text":"Script completed\nWall time 0.0 seconds\nOutput:\n"},{"type":"input_text","text":json!({"exit_code":0,"output":"spec skill\n"}).to_string()}]}});
+    fs::write(&t, format!("{call}\n{result}\n")).unwrap();
+    let stdin = payload("main-write.json", &p, &t, "docs/spec/a.md");
+    assert_eq!(guard(&p, &stdin).code, 2);
+    let ambient = common::spec_stdin(
+        &p,
+        &["hook", "guard"],
+        &[
+            ("VIBE_INTERNAL_HOOK_HOST", "codex"),
+            ("VIBE_INTERNAL_HOOK_EXE", "/fake"),
+            ("VIBE_INTERNAL_SPEC_SKILL", "fake"),
+        ],
+        &stdin,
+    );
+    assert_eq!(ambient.code, 2, "ambient variables must not select a host");
+    let out = common::codex_guard(&p, &[], &stdin);
+    assert_eq!((out.code, out.stderr.as_str()), (0, ""));
+    let nested = p.join("nested");
+    fs::create_dir_all(&nested).unwrap();
+    let nested_stdin = payload("main-write.json", &nested, &t, "../docs/spec/a.md");
+    let nested_out = common::codex_guard(&nested, &[], &nested_stdin);
+    assert_eq!((nested_out.code, nested_out.stderr.as_str()), (0, ""));
+    let run = |call: Value, result: Value| {
+        fs::write(&t, format!("{call}\n{result}\n")).unwrap();
+        common::codex_guard(&p, &[], &stdin).code
+    };
+    let mut bad = call.clone();
+    bad["payload"]["input"] = json!(format!("{}; text(1)", input));
+    assert_eq!(run(bad, result.clone()), 2);
+    let mut bad = call.clone();
+    bad["payload"]["status"] = json!("in_progress");
+    assert_eq!(run(bad, result.clone()), 2);
+    let mut bad = result.clone();
+    bad["payload"]["call_id"] = json!("another");
+    assert_eq!(run(call.clone(), bad), 2);
+    let mut bad = result.clone();
+    bad["payload"]["output"][1]["text"] =
+        json!(json!({"exit_code":1,"output":"spec skill\n"}).to_string());
+    assert_eq!(run(call.clone(), bad), 2);
+    let mut bad = result.clone();
+    bad["payload"]["output"][1]["text"] =
+        json!(json!({"exit_code":0,"output":"other"}).to_string());
+    assert_eq!(run(call, bad), 2);
+}
+
+#[test]
+fn codex_skill_read_accepts_safely_quoted_unicode_path() {
+    let (parent, _) = setup("g-codex-quoted", &[]);
+    let project = parent.join("spaces å and ' quote");
+    fs::create_dir_all(project.join("docs/spec")).unwrap();
+    fs::write(project.join("docs/spec/README.md"), "# Spec\n").unwrap();
+    let skill = project.join(".agents/skills/spec/SKILL.md");
+    fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    fs::write(&skill, "spec skill\n").unwrap();
+    let quoted = format!("'{}'", skill.display().to_string().replace("'", "'\\''"));
+    let command = format!("cat {quoted}");
+    let input = format!("text(await tools.exec_command({{cmd:{}}}))", json!(command));
+    let call = json!({"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","status":"completed","call_id":"c1","input":input}});
+    let result = json!({"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"c1","output":[{"type":"input_text","text":"Script completed\nWall time 0.0 seconds\nOutput:\n"},{"type":"input_text","text":json!({"exit_code":0,"output":"spec skill\n"}).to_string()}]}});
+    let transcript = parent.join("quoted.jsonl");
+    fs::write(&transcript, format!("{call}\n{result}\n")).unwrap();
+    let stdin = payload("main-write.json", &project, &transcript, "docs/spec/a.md");
+    let out = common::codex_guard(&project, &[], &stdin);
+    assert_eq!((out.code, out.stderr.as_str()), (0, ""));
+}

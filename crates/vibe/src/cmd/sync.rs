@@ -21,7 +21,24 @@ fn run(
         proj.stamp = Some(common::stamp(paths, &loaded.store, common::mcp_hash(paths)));
     }
     let Loaded { state, store } = loaded;
-    let (mut outcome, _) = exec::apply(paths, proj, state, dry_run, claude_bin);
+    let mut omp_hash = None;
+    let version = env!("CARGO_PKG_VERSION");
+    let (mut outcome, mut state) =
+        exec::apply_before_cli(paths, proj, state, dry_run, claude_bin, |projected| {
+            omp_hash = crate::payload::reconcile_omp(paths, &bin, version, projected, false)?;
+            Ok(())
+        });
+    outcome.notes.extend(
+        crate::payload::missing_omp_scopes(&state)
+            .into_iter()
+            .map(Note::Info),
+    );
+    if let Some(hash) = omp_hash
+        && !outcome.host_failed.contains(&Harness::Omp)
+        && crate::payload::stamp_omp(&mut state, version, &hash)
+    {
+        exec::save(paths, &state, &mut outcome);
+    }
     outcome
         .notes
         .extend(store.notes.into_iter().map(Note::Info));

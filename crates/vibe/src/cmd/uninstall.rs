@@ -140,6 +140,16 @@ fn stale_marketplaces(paths: &Paths, remaining: &BTreeSet<String>) -> Result<Vec
 }
 
 /// The marketplace directories that the plugin records still left in `state` point at.
+/// A versioned payload may hold runtime left by a legacy installation.
+fn contains_legacy_runtime(dir: &Path) -> bool {
+    ["claude", "codex", "droid", "omp"].iter().any(|host| {
+        let legacy = dir.join(host).join("skills/vibe");
+        ["state.json", "evidence"]
+            .iter()
+            .any(|name| fs::symlink_metadata(legacy.join(name)).is_ok())
+    })
+}
+
 fn referenced(state: &state::State, going: &[Harness]) -> BTreeSet<String> {
     state
         .owned
@@ -280,11 +290,18 @@ fn run(
     let state_line = format!("remove {}", paths.state_file().display());
     if let Some((would_remove, remaining)) = predicted {
         let market = stale_marketplaces(paths, &remaining)?;
-        outcome.applied.extend(
-            market
-                .iter()
-                .map(|d| format!("would remove {}", d.display())),
-        );
+        for dir in market {
+            if contains_legacy_runtime(&dir) {
+                outcome.notes.push(Note::Kept(format!(
+                    "{} (legacy flow runtime)",
+                    dir.display()
+                )));
+            } else {
+                outcome
+                    .applied
+                    .push(format!("would remove {}", dir.display()));
+            }
+        }
         outcome
             .applied
             .extend(would_remove.into_iter().map(|l| format!("would {l}")));
@@ -300,6 +317,13 @@ fn run(
     vibe_core::lock::verify_path(&paths.lock_file())?;
     let remaining = referenced(&after, &[]);
     for dir in stale_marketplaces(paths, &remaining)? {
+        if contains_legacy_runtime(&dir) {
+            outcome.notes.push(Note::Kept(format!(
+                "{} (legacy flow runtime)",
+                dir.display()
+            )));
+            continue;
+        }
         fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         outcome.applied.push(format!("remove {}", dir.display()));
     }

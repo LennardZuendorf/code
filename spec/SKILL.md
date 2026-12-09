@@ -1,11 +1,7 @@
 ---
 name: spec
 description: >-
-  Use this ALWAYS for the spec layer: requirements, rules, decisions, milestones, the root hubs, a
-  feature design or plan, and any edit under the spec root or docs/superpowers. It routes the work
-  to `strategy.md` or `feature.md` and says where it is recorded. Trigger on spec, PRD, design
-  doc, plan, roadmap, requirements, architecture decision, or "how should X be built". NOT the
-  entry point — load `vibe` first — and NOT for explaining code with no change planned.
+  Write requirements, plans, designs, decisions or roadmap notes. Use this ALWAYS for the spec layer and edits under the spec root or docs/superpowers. Route through vibe first; skip it for explaining unchanged code.
 user-invocable: true
 argument-hint: "[strategy|feature [<feature>]|interview [<feature>]|promote <feature>|diff <feature>|health|research <feature>|lessons-for <tag>|product|tech|design|plan|lessons|setup|validate]"
 allowed-tools:
@@ -16,7 +12,7 @@ allowed-tools:
   - Grep
   - Bash
   - Agent
-compatibility: Requires the vibe-spec binary on PATH (see the README Install section). Without it, the legacy scripts check a flat legacy root only. macOS and Linux.
+compatibility: Required: vibe-spec. Optional: none.
 ---
 
 # spec
@@ -39,13 +35,18 @@ Do not write code, plans or design docs before § Routing has a row for the work
 A reply is not a route.
 </HARD-GATE>
 
+## Codex guarded writes
+
+When the Codex spec tooth is active, use the dedicated skill read described in
+[README.md](README.md#codex-guarded-writes) before editing a guarded path.
+
 ## The Rule
 
 1. Load this skill when `vibe` routes spec work here, or the user names the spec, a PRD,
    a design doc, a plan or a roadmap.
 2. Run `vibe-spec lessons-for <area tags>` for the area you touch, and read that
    area's hub. Read the whole `<root>/lessons.md` only at strategy and wrap-up.
-   No root (exit 3), spec-less: create none unasked; report config errors (exit 2/3).
+   No root: spec-less: create none unasked. Inspect the diagnostic: a missing configured path or malformed config is an error even at exit 3.
 3. Route the work by the table below. Announce the route in one line.
 4. Write only where the route says. Nowhere else.
 5. Finish: bump `updated:` on every spec you edited, then run `vibe-spec validate`.
@@ -91,19 +92,7 @@ A wrapped-up feature has no folder: route to its live surface, never restore it.
 
 ## Red Flags
 
-| Thought | Reality |
-|---|---|
-| "This is too small for a spec" | Small work routes too: bounded features to the bounded row, fixes to the quick-fix row. |
-| "It's a one-line fix, I'll just fix it" | Quick fixes route to the bug/quick-fix row. Invoke this skill first. |
-| "It's a small change, I'll read the file first" | Invoke this skill before reading code, in any permission mode. |
-| "I'll update the spec after the code" | The spec leads. Route first. |
-| "The user only asked a question" | "How should we build X" is design. Route it. |
-| "I know this codebase" | Lessons exist because agents knew it. Read them. |
-| "Superpowers will handle it" | Superpowers designs; this skill decides where it is recorded. Invoke both. |
-| "I'll write the feature spec into `<root>/features/`" | Only on a fallback trigger. Default is superpowers' own artifacts. |
-| "The plan already exists, I can edit the design doc" | Design docs are frozen during impl. Route back to design. |
-
-**Any of these thoughts means: stop, invoke this skill, route.**
+Do not skip routing for a small fix, defer spec work until after code, or edit a frozen design during implementation. Superpowers handles method; this skill chooses the record. **Any of these thoughts means: stop, invoke this skill, route.**
 
 ## Layers
 

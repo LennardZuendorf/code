@@ -258,3 +258,257 @@ fn hosts_without_a_marketplace_cli_get_a_note() {
         );
     }
 }
+
+// tooling-skill-reliability/2: an unselected missing plugin is retained without repair.
+#[test]
+fn filtered_observation_does_not_repair_unselected_plugin() {
+    let home = home_with_plugins("extras-filter-live", "{}");
+    let paths = paths(&home);
+    let store = store::load(&paths).unwrap();
+    let state = recorded(Harness::Claude, &["feature-dev", "superpowers"]);
+    let ctx = Ctx {
+        paths: &paths,
+        store: &store,
+        state: &state,
+        vibe_bin: Path::new(BIN),
+        mode: Mode::Sync,
+        harnesses: &[Harness::Claude],
+    };
+    let listing = vibe::adapters::marketplace::Observation::Listed(
+        "superpowers@claude-plugins-official\n".into(),
+    );
+    let choice = SetChoice::Set(vec!["superpowers".into()]);
+    let p = marketplace::plan_install_observed(
+        &ctx,
+        Harness::Claude,
+        &target(Scope::Global),
+        &choice,
+        Some(&["superpowers"]),
+        Some(&listing),
+        None,
+    );
+    assert!(calls(&p).is_empty(), "{:?}", calls(&p));
+    assert!(p.edits.is_empty(), "{:?}", p.edits);
+}
+
+// tooling-skill-reliability/3: a listed unowned plugin proves the marketplace is present.
+#[test]
+fn droid_unowned_listing_avoids_duplicate_marketplace_add() {
+    let home = home_with_plugins("extras-droid-existing", "{}");
+    let paths = paths(&home);
+    let store = store::load(&paths).unwrap();
+    let state = State::default();
+    let ctx = Ctx {
+        paths: &paths,
+        store: &store,
+        state: &state,
+        vibe_bin: Path::new(BIN),
+        mode: Mode::Sync,
+        harnesses: &[Harness::Droid],
+    };
+    let listing =
+        vibe::adapters::marketplace::Observation::Listed("other@claude-plugins-official\n".into());
+    let p = marketplace::plan_install_observed(
+        &ctx,
+        Harness::Droid,
+        &target(Scope::Global),
+        &SetChoice::Default,
+        None,
+        Some(&listing),
+        None,
+    );
+    assert_eq!(
+        calls(&p),
+        ["droid install superpowers@claude-plugins-official --scope user"]
+    );
+}
+
+// tooling-skill-reliability/3: each successful action has its own ownership receipt.
+#[test]
+fn each_extra_action_records_its_own_success() {
+    let home = home_with_plugins("extras-independent-receipts", "{}");
+    let p = plan(
+        &home,
+        &State::default(),
+        Harness::Claude,
+        &SetChoice::Default,
+    );
+    let edits: Vec<_> = p
+        .edits
+        .iter()
+        .filter_map(|(i, e)| match e {
+            OwnedEdit::ExtraPlugins { plugins, .. } => Some((*i, plugins.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(edits.len(), 2);
+    assert_ne!(edits[0].0, edits[1].0);
+    assert_eq!(edits[0].1, ["feature-dev@claude-plugins-official"]);
+    assert_eq!(
+        edits[1].1,
+        [
+            "feature-dev@claude-plugins-official",
+            "superpowers@claude-plugins-official"
+        ]
+    );
+}
+
+// tooling-skill-reliability/3: already-absent owned extras do not block other removals.
+#[test]
+fn confirmed_absent_owned_extra_is_forgotten_without_a_host_call() {
+    let home = home_with_plugins("extras-absent-removal", "{}");
+    let paths = paths(&home);
+    let store = store::load(&paths).unwrap();
+    let state = recorded(Harness::Claude, &["feature-dev", "superpowers"]);
+    let ctx = Ctx {
+        paths: &paths,
+        store: &store,
+        state: &state,
+        vibe_bin: Path::new(BIN),
+        mode: Mode::Sync,
+        harnesses: &[Harness::Claude],
+    };
+    let listing = marketplace::Observation::Listed("superpowers@claude-plugins-official\n".into());
+    let p = marketplace::plan_install_observed(
+        &ctx,
+        Harness::Claude,
+        &target(Scope::Global),
+        &SetChoice::Set(vec![]),
+        None,
+        Some(&listing),
+        None,
+    );
+    assert_eq!(
+        calls(&p),
+        ["claude uninstall superpowers@claude-plugins-official -s user"]
+    );
+    assert!(p.edits.iter().any(|(i,e)| *i == usize::MAX && matches!(e, OwnedEdit::ExtraPlugins { plugins, .. } if plugins == &["superpowers@claude-plugins-official"])));
+}
+
+// tooling-skill-reliability/6: only an OMP marketplace registration proven new is owned.
+#[test]
+fn omp_marketplace_ownership_requires_native_absence() {
+    let home = home_with_plugins("omp-own-market", "{}");
+    let paths = paths(&home);
+    let store = store::load(&paths).unwrap();
+    let state = State::default();
+    let ctx = Ctx {
+        paths: &paths,
+        store: &store,
+        state: &state,
+        vibe_bin: Path::new(BIN),
+        mode: Mode::Sync,
+        harnesses: &[Harness::Omp],
+    };
+    let listing = marketplace::Observation::Listed(String::new());
+    for (native, owns) in [
+        (Ok(None), true),
+        (
+            Ok(Some(
+                "https://github.com/anthropics/claude-plugins-official.git".into(),
+            )),
+            false,
+        ),
+        (Err("unavailable".into()), false),
+    ] {
+        let p = marketplace::plan_install_observed(
+            &ctx,
+            Harness::Omp,
+            &target(Scope::Global),
+            &SetChoice::Default,
+            None,
+            Some(&listing),
+            Some(&native),
+        );
+        assert_eq!(
+            p.edits
+                .iter()
+                .any(|(_, e)| matches!(e, OwnedEdit::OmpOfficialMarketplace { owned: true })),
+            owns
+        );
+        assert_eq!(
+            calls(&p).iter().any(|s| s.contains("marketplace add")),
+            owns
+        );
+    }
+}
+
+// tooling-skill-reliability/6: preserve legacy, foreign, shared and uncertain OMP registrations.
+#[test]
+fn omp_cleanup_requires_owned_exclusive_marketplace() {
+    let home = home_with_plugins("omp-clean-market", "{}");
+    home.write_json(".omp/marketplaces.json", r#"{"marketplaces":[{"name":"claude-plugins-official","sourceUri":"https://github.com/anthropics/claude-plugins-official.git"}]}"#);
+    let mut state = recorded(Harness::Omp, &["superpowers"]);
+    let has_remove = |s: &State| {
+        calls(&uninstall(&home, s, Harness::Omp))
+            .iter()
+            .any(|c| c.contains("marketplace remove"))
+    };
+    assert!(!has_remove(&state));
+    state.owned.omp_official_marketplace = true;
+    assert!(has_remove(&state));
+    home.write_json(".omp/plugins/installed_plugins.json", r#"{"plugins":{"superpowers@claude-plugins-official":[],"other@claude-plugins-official":[]}}"#);
+    assert!(!has_remove(&state));
+    home.write_json(
+        ".omp/plugins/installed_plugins.json",
+        r#"{"plugins":{"superpowers@claude-plugins-official":[]}}"#,
+    );
+    let project = home.dir.join("repo/.omp/plugins/installed_plugins.json");
+    home.write_json(
+        "repo/.omp/plugins/installed_plugins.json",
+        r#"{"plugins":{"other@claude-plugins-official":[]}}"#,
+    );
+    home.write_json(
+        ".omp/plugins/project_registries.json",
+        &format!(r#"{{"registries":["{}"]}}"#, project.display()),
+    );
+    assert!(!has_remove(&state));
+    home.write_json(
+        "repo/.omp/plugins/installed_plugins.json",
+        r#"{"plugins":{}}"#,
+    );
+    assert!(has_remove(&state));
+    home.write("repo/.omp/plugins/installed_plugins.json", "broken");
+    assert!(!has_remove(&state));
+    home.write_json(".omp/marketplaces.json", r#"{"marketplaces":[{"name":"claude-plugins-official","sourceUri":"https://example.com/foreign.git"}]}"#);
+    assert!(!has_remove(&state));
+}
+
+// tooling-skill-reliability/3: a matching name alone cannot authorize an unknown source.
+#[test]
+fn droid_refuses_conflicting_or_unavailable_marketplace() {
+    let home = home_with_plugins("extras-droid-conflict", "{}");
+    let paths = paths(&home);
+    let store = store::load(&paths).unwrap();
+    let state = State::default();
+    let ctx = Ctx {
+        paths: &paths,
+        store: &store,
+        state: &state,
+        vibe_bin: Path::new(BIN),
+        mode: Mode::Sync,
+        harnesses: &[Harness::Droid],
+    };
+    let listing = marketplace::Observation::Listed(String::new());
+    for native in [
+        Ok(Some("github:other/claude-plugins-official".to_string())),
+        Err("listing failed".to_string()),
+    ] {
+        let p = marketplace::plan_install_observed(
+            &ctx,
+            Harness::Droid,
+            &target(Scope::Global),
+            &SetChoice::Default,
+            None,
+            Some(&listing),
+            Some(&native),
+        );
+        assert!(calls(&p).is_empty());
+        assert!(p.edits.is_empty());
+        assert!(
+            p.notes
+                .iter()
+                .any(|n| matches!(n, vibe::plan::Note::Refused(_)))
+        );
+    }
+}

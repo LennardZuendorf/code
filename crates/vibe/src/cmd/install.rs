@@ -167,12 +167,10 @@ pub struct Answers {
     pub scope: Scope,
 }
 
-/// True when `vibe install` should ask: a terminal (or `VIBE_INTERACTIVE=1`, which the test
-/// harness sets), no `--yes`, no `--claude-cloud`, and no host flag narrowing the set already.
-pub fn asks(yes: bool, cloud: bool, harnesses: Option<&[Harness]>) -> bool {
+/// True when `vibe install` should ask in a terminal, unless unattended or cloud mode was requested.
+pub fn asks(yes: bool, cloud: bool) -> bool {
     use std::io::IsTerminal;
     !yes && !cloud
-        && harnesses.is_none()
         && (std::io::stdin().is_terminal()
             || std::env::var("VIBE_INTERACTIVE").as_deref() == Ok("1"))
 }
@@ -186,12 +184,15 @@ pub fn defaults(detected: &[Harness]) -> Answers {
     }
 }
 
-/// One line from `input`; end of input reads as an empty answer, which takes the default.
+/// One line from `input`; end of input cancels the installation.
 fn read_answer(input: &mut dyn BufRead) -> Result<String, String> {
     let mut line = String::new();
-    input
+    let count = input
         .read_line(&mut line)
         .map_err(|e| format!("reading the answer: {e}"))?;
+    if count == 0 || !line.ends_with('\n') {
+        return Err("installation cancelled: end of input".to_string());
+    }
     Ok(line.trim().to_string())
 }
 
@@ -241,26 +242,96 @@ fn parse_where(answer: &str, root: &Path) -> Result<Scope, String> {
 
 /// Asks *what* and, inside a git work tree, *where*. `Enter` at both prompts is [`defaults`]:
 /// the detected set and the user store. A bad answer is asked again once, then refused.
-pub fn ask(
-    detected: &[Harness],
-    cwd: &Path,
+pub fn host_eligible(h: Harness, which: &dyn Fn(&str) -> bool) -> bool {
+    !(plugin::has_plugin_cli(h) || h == Harness::Hermes) || which(h.id())
+}
+
+fn host_name(host: Harness) -> &'static str {
+    match host {
+        Harness::Claude => "Claude Code",
+        Harness::Codex => "Codex",
+        Harness::Droid => "Droid",
+        Harness::Opencode => "OpenCode",
+        Harness::Hermes => "Hermes",
+        Harness::Omp => "Oh My Pi",
+    }
+}
+
+/// Options for the interactive host and scope dialog.
+pub struct DialogOptions<'a> {
+    pub detected: &'a [Harness],
+    pub eligible: &'a [Harness],
+    pub disabled_store: &'a [Harness],
+    pub cwd: &'a Path,
+    pub initial_scope: Scope,
+    pub ask_hosts: bool,
+    pub ask_scope: bool,
+}
+
+/// Ask for selections independently, keeping explicitly supplied choices intact.
+pub fn ask_options(
+    options: DialogOptions<'_>,
     input: &mut dyn BufRead,
     out: &mut dyn Write,
 ) -> Result<Answers, String> {
-    let mut answers = defaults(detected);
-    if detected.len() > 1 {
-        let list: Vec<String> = detected
-            .iter()
-            .enumerate()
-            .map(|(i, h)| format!("{}) {}", i + 1, h.id()))
-            .collect();
-        let _ = writeln!(out, "detected: {}", list.join("  "));
+    let DialogOptions {
+        detected,
+        eligible,
+        disabled_store,
+        cwd,
+        initial_scope,
+        ask_hosts,
+        ask_scope,
+    } = options;
+    let mut answers = Answers {
+        hosts: if ask_hosts {
+            eligible.to_vec()
+        } else {
+            detected.to_vec()
+        },
+        scope: initial_scope,
+    };
+    if ask_hosts {
+        for (i, h) in detected.iter().enumerate() {
+            if eligible.contains(h) {
+                let _ = writeln!(out, "[x] {}) {} ({})", i + 1, host_name(*h), h.id());
+            } else {
+                let _ = writeln!(
+                    out,
+                    "[ ] {}) {} ({}) — {}",
+                    i + 1,
+                    host_name(*h),
+                    h.id(),
+                    if disabled_store.contains(h) {
+                        "disabled in store"
+                    } else {
+                        "CLI not found on PATH"
+                    }
+                );
+            }
+        }
+        if eligible.is_empty() {
+            return Err(
+                "no eligible detected agents; install a host CLI or configure OpenCode".into(),
+            );
+        }
         let mut asked = 0;
         loop {
-            let _ = write!(out, "wire which harnesses? [Enter = all detected] ");
+            let _ = write!(out, "wire which harnesses? [Enter = all enabled] ");
             let _ = out.flush();
             let answer = read_answer(input)?;
-            match parse_hosts(&answer, detected) {
+            let parsed = if answer.is_empty() {
+                Ok(eligible.to_vec())
+            } else {
+                parse_hosts(&answer, detected).and_then(|hosts| {
+                    if hosts.iter().all(|h| eligible.contains(h)) {
+                        Ok(hosts)
+                    } else {
+                        Err("disabled agents cannot be selected".into())
+                    }
+                })
+            };
+            match parsed {
                 Ok(hosts) => {
                     answers.hosts = hosts;
                     break;
@@ -273,42 +344,85 @@ pub fn ask(
             }
         }
     }
-    if let Some(root) = git_root(cwd) {
-        let _ = writeln!(out, "this repo: {}", root.display());
-        let mut asked = 0;
-        loop {
-            let _ = write!(
-                out,
-                "where should vibe write? 1) this machine \u{2014} ~/.config/vibe, every repository (default)  2) this repo \u{2014} its .vibe/ and AGENTS.md  "
-            );
-            let _ = out.flush();
-            let answer = read_answer(input)?;
-            match parse_where(&answer, &root) {
-                Ok(scope) => {
-                    answers.scope = scope;
-                    break;
+    if !ask_hosts && eligible.is_empty() {
+        return Err("no eligible selected agents".into());
+    }
+    if ask_scope {
+        if let Some(root) = git_root(cwd) {
+            let _ = writeln!(out, "this repo: {}", root.display());
+            let mut asked = 0;
+            loop {
+                let _ = write!(
+                    out,
+                    "where should vibe write? 1) this machine — ~/.config/vibe (default)  2) this repo — {}  ",
+                    root.display()
+                );
+                let _ = out.flush();
+                match parse_where(&read_answer(input)?, &root) {
+                    Ok(scope) => {
+                        answers.scope = scope;
+                        break;
+                    }
+                    Err(e) if asked == 0 => {
+                        let _ = writeln!(out, "{e}");
+                        asked += 1;
+                    }
+                    Err(e) => return Err(e),
                 }
-                Err(e) if asked == 0 => {
-                    let _ = writeln!(out, "{e}");
-                    asked += 1;
-                }
-                Err(e) => return Err(e),
             }
+        } else {
+            let _ = writeln!(out, "scope: user");
         }
     }
     Ok(answers)
+}
+
+pub fn ask(
+    detected: &[Harness],
+    cwd: &Path,
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+) -> Result<Answers, String> {
+    ask_options(
+        DialogOptions {
+            detected,
+            eligible: detected,
+            disabled_store: &[],
+            cwd,
+            initial_scope: Scope::Global,
+            ask_hosts: true,
+            ask_scope: true,
+        },
+        input,
+        out,
+    )
+}
+
+/// Only an explicit affirmative authorizes writes.
+pub fn confirm(input: &mut dyn BufRead, out: &mut dyn Write) -> bool {
+    let _ = write!(out, "Install now? [y/N] ");
+    let _ = out.flush();
+    matches!(
+        read_answer(input)
+            .map(|s| s.to_ascii_lowercase())
+            .as_deref(),
+        Ok("y" | "yes")
+    )
 }
 
 /// The directories a toolkit must hold, which are not one-for-one with the skill names: the
 /// flow skill keeps the legacy `vibe` path (the parity corpus and the engine read it there),
 /// so the root `vibe` skill installs beside it as `vibe-root`. The name each `SKILL.md`
 /// declares is what the host shows; this list only proves a directory is a complete toolkit.
-const TOOLKIT_DIRS: [&str; 6] = ["vibe", "vibe-root", "spec", "review", "task", "config"];
+const TOOLKIT_DIRS: [&str; 5] = ["vibe", "spec", "review", "task", "config"];
 
 fn is_toolkit(dir: &Path) -> bool {
     TOOLKIT_DIRS
         .iter()
         .all(|name| dir.join(name).join("SKILL.md").is_file())
+        && ["flow", "vibe-root"]
+            .iter()
+            .any(|name| dir.join(name).join("SKILL.md").is_file())
 }
 
 fn resolve(dir: &Path, notes: &mut Vec<Note>) -> Option<PathBuf> {
@@ -502,6 +616,15 @@ fn select(paths: &Paths, opts: &InstallOpts, store: &Store, claude_bin: &str) ->
     let detected = detect(paths, &env);
     let filter = opts.harnesses.as_deref().unwrap_or(&detected);
     let wanted = enabled_harnesses(paths, store, Some(filter), false);
+    let disabled_errors: Vec<String> = if opts.explicit {
+        filter
+            .iter()
+            .filter(|h| !wanted.contains(h))
+            .map(|h| format!("{}: disabled in store", h.id()))
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut notes = Vec::new();
     if opts.harnesses.is_none() {
         for h in Harness::ALL {
@@ -532,7 +655,7 @@ fn select(paths: &Paths, opts: &InstallOpts, store: &Store, claude_bin: &str) ->
     Selected {
         harnesses,
         notes,
-        errors: check.errors,
+        errors: check.errors.into_iter().chain(disabled_errors).collect(),
         claude_skipped,
     }
 }
@@ -624,11 +747,42 @@ fn plan(
             if plugin::has_plugin_cli(*h) {
                 proj.merge(plugin::plan_install(&ctx, *h, target));
             }
-            proj.merge(marketplace::plan_install(
+            let choice = marketplace_choice(opts, ctx.store, *h);
+            let observation = if !opts.dry_run
+                && marketplace::supports(*h)
+                && matches!(target.scope, Scope::Global)
+                && marketplace::actionable(*h, ctx.store, ctx.state, &choice, opts.only.as_deref())
+            {
+                Some(super::doctor::checks::observe(
+                    ctx.paths,
+                    *h,
+                    std::env::var("PATH").ok().as_deref(),
+                    None,
+                ))
+            } else {
+                None
+            };
+            let registration = if !opts.dry_run
+                && matches!(*h, Harness::Droid | Harness::Omp)
+                && observation.is_some()
+            {
+                Some(super::doctor::checks::observe_marketplace_registration(
+                    ctx.paths,
+                    *h,
+                    std::env::var("PATH").ok().as_deref(),
+                    marketplace::MARKETPLACE,
+                ))
+            } else {
+                None
+            };
+            proj.merge(marketplace::plan_install_observed(
                 &ctx,
                 *h,
                 target,
-                &marketplace_choice(opts, ctx.store, *h),
+                &choice,
+                opts.only.as_deref(),
+                observation.as_ref(),
+                registration.as_ref(),
             ));
             if plugin::has_plugin_cli(*h) {
                 if opts.cloud && *h == Harness::Claude {
@@ -949,7 +1103,7 @@ fn run(paths: &Paths, opts: &InstallOpts, claude_bin: &str) -> Result<Outcome, S
             &paths.plugins_dir().join(version).join("marketplace"),
             &mut BTreeSet::new(),
         );
-        payload::materialize(paths, &bin, version)?
+        payload::materialize_with_hub(paths, &bin, version, Some(&state))?
     } else {
         paths.plugins_dir().join(version)
     };
@@ -1023,7 +1177,50 @@ fn run(paths: &Paths, opts: &InstallOpts, claude_bin: &str) -> Result<Outcome, S
     }
     // The manifest verdict needs to know what this run added, so keep the state it started from.
     let before = state.clone();
-    let (mut outcome, new_state) = exec::apply(&scoped, proj, state, opts.dry_run, claude_bin);
+    let mut omp_hash = None;
+    let (mut outcome, mut new_state) = exec::apply_before_cli(
+        &scoped,
+        proj,
+        state,
+        opts.dry_run,
+        claude_bin,
+        |projected| {
+            omp_hash = payload::reconcile_omp(
+                paths,
+                &bin,
+                version,
+                projected,
+                harnesses.contains(&Harness::Omp),
+            )?;
+            Ok(())
+        },
+    );
+    if outcome.shared_skills_changed {
+        outcome
+            .host_changed
+            .extend(harnesses.iter().copied().filter(|h| *h != Harness::Claude));
+    }
+    outcome.notes.extend(
+        crate::payload::missing_omp_scopes(&new_state)
+            .into_iter()
+            .map(Note::Info),
+    );
+    if let Some(hash) = omp_hash
+        && !outcome.host_failed.contains(&Harness::Omp)
+        && payload::stamp_omp(&mut new_state, version, &hash)
+    {
+        exec::save(&scoped, &new_state, &mut outcome);
+    }
+    for host in &harnesses {
+        let prefix = format!("{}:", host.id());
+        if outcome
+            .notes
+            .iter()
+            .any(|note| matches!(note, Note::Refused(message) if message.starts_with(&prefix)))
+        {
+            outcome.host_failed.insert(*host);
+        }
+    }
     if !outcome.failed.is_empty()
         && let Some(dir) = &made_dir
     {
@@ -1074,6 +1271,58 @@ fn run(paths: &Paths, opts: &InstallOpts, claude_bin: &str) -> Result<Outcome, S
             eval_choice.as_ref(),
             &tooling::installed_ids(&before, &new_state),
         );
+        if matches!(opts.scope, Scope::Global) {
+            let observations = harnesses
+                .iter()
+                .filter(|h| {
+                    marketplace::supports(**h)
+                        && marketplace::actionable(
+                            **h,
+                            &eval_store,
+                            &new_state,
+                            &marketplace_choice(opts, &eval_store, **h),
+                            opts.only.as_deref(),
+                        )
+                })
+                .map(|h| {
+                    (
+                        *h,
+                        super::doctor::checks::observe(paths, *h, env.var("PATH"), None),
+                    )
+                })
+                .collect();
+            for host in &harnesses {
+                let mut host_rows = tooling::evaluate(
+                    &new_state,
+                    &eval_store,
+                    &[*host],
+                    env.var("PATH"),
+                    &exe,
+                    eval_choice.as_ref(),
+                    &tooling::installed_ids(&before, &new_state),
+                );
+                tooling::observe_marketplace(
+                    &mut host_rows,
+                    &new_state,
+                    &eval_store,
+                    &observations,
+                    eval_choice.as_ref(),
+                );
+                if let Some(only) = opts.only.as_deref() {
+                    tooling::only_not_needed(&mut host_rows, only);
+                }
+                if !tooling::failed_required(&host_rows).is_empty() {
+                    outcome.host_failed.insert(*host);
+                }
+            }
+            tooling::observe_marketplace(
+                &mut rows,
+                &new_state,
+                &eval_store,
+                &observations,
+                eval_choice.as_ref(),
+            );
+        }
         // A project-scope run leaves the marketplace plugins to the user-scope install: it
         // plans none of them, so it must not report them missing either.
         if !matches!(opts.scope, Scope::Global) {
@@ -1086,7 +1335,11 @@ fn run(paths: &Paths, opts: &InstallOpts, claude_bin: &str) -> Result<Outcome, S
         outcome.tooling = rows.iter().map(tooling::ToolRow::line).collect();
         outcome.failed.extend(tooling::failed_required(&rows));
     }
-    if !opts.dry_run && outcome.failed.is_empty() && opts.harnesses.is_none() {
+    if !opts.dry_run
+        && outcome.failed.is_empty()
+        && outcome.host_failed.is_empty()
+        && opts.harnesses.is_none()
+    {
         let store = store::load(paths)?;
         let mcp_hash = if outcome.cli_missing || claude_skipped {
             new_state.mcp_hash.clone()
@@ -1096,8 +1349,42 @@ fn run(paths: &Paths, opts: &InstallOpts, claude_bin: &str) -> Result<Outcome, S
         let stamp = common::stamp(paths, &store, mcp_hash);
         exec::record_stamp(&scoped, new_state, stamp, &mut outcome);
     }
-    outcome.notes.extend(notes);
+    for host in &harnesses {
+        let prefix = format!("{}:", host.id());
+        if errors.iter().any(|error| error.starts_with(&prefix)) {
+            outcome.host_failed.insert(*host);
+        }
+    }
+    if let Some(requested) = opts.harnesses.as_deref() {
+        for host in requested {
+            let prefix = format!("{}:", host.id());
+            if errors.iter().any(|error| error.starts_with(&prefix)) {
+                outcome.host_failed.insert(*host);
+            }
+        }
+    }
     outcome.failed.extend(errors);
+    let host_global_failure = !outcome.failed.is_empty() && outcome.host_failed.is_empty();
+    if !opts.dry_run {
+        let env = Env::from_process();
+        let detected = detect(paths, &env);
+        let requested = opts.harnesses.as_deref().unwrap_or(&detected);
+        for host in requested {
+            let status = if !harnesses.contains(host) {
+                if opts.explicit { "failed" } else { "skipped" }
+            } else if outcome.host_failed.contains(host) || host_global_failure {
+                "failed"
+            } else if outcome.host_changed.contains(host) {
+                "updated"
+            } else {
+                "already configured"
+            };
+            outcome
+                .notes
+                .push(Note::Info(format!("host {} {status}", host.id())));
+        }
+    }
+    outcome.notes.extend(notes);
     Ok(outcome)
 }
 

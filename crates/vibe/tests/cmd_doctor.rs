@@ -26,7 +26,15 @@ fn fake_listing(home: &Home, id: &str) {
     let dir = home.bin_dir();
     let script = format!(
         "#!/bin/sh\nprintf '%s\\037' \"$@\" >> '{log}'\nprintf '\\n' >> '{log}'\n\
-         if [ \"$1\" = plugin ] && [ \"$2\" = list ]; then cat '{list}' 2>/dev/null; fi\nexit 0\n",
+         if [ \"$1\" = plugin ] && [ \"$2\" = marketplace ] && [ \"$3\" = list ]; then
+\
+           case '{id}' in droid) echo 'No marketplaces registered.';; omp) echo 'No marketplaces configured';; esac
+\
+           exit 0
+\
+         fi
+\
+         if [ \"$1\" = plugin ]; then case \"$2\" in list) cat '{list}' 2>/dev/null || :;; install|add) printf '%s\\n' \"$3\" >> '{list}';; esac; fi\nexit 0\n",
         log = home.path(&format!("{id}-argv.log")).display(),
         list = home.path(&format!("{id}-list.txt")).display(),
     );
@@ -423,7 +431,7 @@ fn broken_fixtures() -> Vec<(&'static str, Mutate, &'static [&'static str])> {
             |fx| {
                 fx.home.write("claude-list.txt", &listing_bare("claude"));
             },
-            &["plugin-missing"],
+            &["plugin-missing", "tool-missing"],
         ),
         (
             "opencode plugin file replaced by the user's",
@@ -606,6 +614,7 @@ fn doctor_names_each_broken_wiring_fixture() {
             "state-invalid",
             "store-invalid",
             "store-not-projected",
+            "tool-missing",
             "vibe-not-on-path",
         ])
     );
@@ -656,7 +665,18 @@ fn doctor_clean_tree_exits_0() {
     // makes are `plugin list`.
     assert_eq!(snapshot(&fx.home), before);
     for (id, n) in HOSTS.iter().zip(calls_before) {
-        for call in &fx.home.host_calls(id)[n..] {
+        let calls = fx.home.host_calls(id);
+        let expected = if ["claude", "codex", "droid", "omp"].contains(id) {
+            2
+        } else {
+            0
+        };
+        assert_eq!(
+            calls[n..].len(),
+            expected,
+            "{id}: two doctor runs should each observe once"
+        );
+        for call in &calls[n..] {
             assert_eq!(&call[..], ["plugin", "list"], "{id}: doctor ran {call:?}");
         }
     }
@@ -1027,13 +1047,13 @@ fn another_plugins_disabled_row_does_not_fail_vibe() {
     fx.home.write(
         "codex-list.txt",
         &format!(
-            "PLUGIN     STATUS              VERSION  SOURCE\nvibe@vibe  installed, enabled  {VERSION}  /x\nother@m    installed, disabled 1.0  /y\n"
+            "PLUGIN     STATUS              VERSION  SOURCE\nvibe@vibe  installed, enabled  {VERSION}  /x\nother@m    installed, disabled 1.0  /y\nsuperpowers@claude-plugins-official\n"
         ),
     );
     // Droid: rows under a heading.
     fx.home.write(
         "droid-list.txt",
-        &format!("Installed plugins:\nActive:\n  vibe@{VERSION}  [user]  abc\n  other@m  [user]  def (disabled)\n"),
+        &format!("Installed plugins:\nActive:\n  vibe@{VERSION}  [user]  abc\n  other@m  [user]  def (disabled)\n  superpowers@claude-plugins-official\n"),
     );
     // Claude: one block per plugin; the next block is the disabled one.
     fx.home.write(
@@ -1121,32 +1141,26 @@ fn programs_that_print_a_lot_still_answer() {
 }
 
 #[test]
-fn omp_duplicate_skills_needs_the_plugins_skills_and_a_vibe_hub_link() {
+fn tooling_skill_reliability_6_reports_actual_duplicate_origins() {
     let fx = fixture("doctor-omp-dups");
     assert!(names(&fx.doctor(&[])).contains("omp-duplicate-skills"));
-    // The hub entries are not vibe's: nothing recorded them.
+    let plugin = fx.home.path(&format!(
+        ".local/share/vibe/plugins/{VERSION}/omp/skills/vibe"
+    ));
+    fs::create_dir_all(&plugin).unwrap();
+    fs::write(plugin.join("SKILL.md"), "---\nname: vibe\n---\n").unwrap();
+    // Ownership records are not proof of what OMP can actually see.
     edit_state(&fx, |d| {
         at(d, &["owned"]).insert("links", Value::Array(Vec::new()));
     });
     let out = fx.doctor(&["--omp"]);
     assert!(
-        !names(&out).contains("omp-duplicate-skills"),
+        names(&out).contains("omp-duplicate-skills"),
         "{}",
         out.text()
     );
-    // The plugin carries no skills any more.
-    let fx = fixture("doctor-omp-noskills");
-    fs::remove_dir_all(
-        fx.home
-            .path(&format!(".local/share/vibe/plugins/{VERSION}/omp/skills")),
-    )
-    .unwrap();
-    let out = fx.doctor(&["--omp"]);
-    assert!(
-        !names(&out).contains("omp-duplicate-skills"),
-        "{}",
-        out.text()
-    );
+    assert!(out.text().contains("omp/skills/vibe/SKILL.md"));
+    assert!(out.text().contains(".agents/skills/vibe/SKILL.md"));
 }
 
 #[test]
@@ -1764,5 +1778,31 @@ fn doctor_flags_double_load_under_a_parent_block_with_instruction_files() {
     assert_eq!(
         severity_of(&out, "instructions-double-load").as_deref(),
         Some("warning")
+    );
+}
+
+// tooling-skill-reliability/3: ownership is not proof of a live plugin.
+#[test]
+fn doctor_tooling_uses_exact_live_plugin_identity() {
+    let fx = fixture("doctor-extra-live");
+    fx.home.write(
+        "claude-list.txt",
+        &format!(
+            "{}  superpowers@claude-plugins-official-lookalike\n",
+            listing_bare("claude")
+        ),
+    );
+    let out = fx.doctor(&["--claude"]);
+    let doc = json::parse(&out.text()).unwrap();
+    let rows = doc.path(&["tooling"]).and_then(Value::as_array).unwrap();
+    let row = rows
+        .iter()
+        .find(|r| r.path(&["id"]).and_then(Value::as_str) == Some("superpowers"))
+        .unwrap();
+    assert_eq!(
+        row.path(&["status"]).and_then(Value::as_str),
+        Some("missing"),
+        "{}",
+        out.text()
     );
 }
