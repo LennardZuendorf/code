@@ -511,6 +511,17 @@ compare_restored() {
   grep -vE "$re" "$2" >"$T/out/$4.before"
   grep -vE "$re" "$3" >"$T/out/$4.after"
   grep -E "$re" "$3" | cut -d' ' -f1 >"$T/out/$4.residue"
+  if [ "$HOST:$scope" = droid:home ]; then
+    # Host-owned config present before the run is user state, even though newly-created
+    # empty host shells are allowed residue. The native diagnostic log is checked separately.
+    grep -E '^\./\.factory/host\.json ' "$2" >"$T/out/$4.host-config-before" || :
+    if [ -s "$T/out/$4.host-config-before" ]; then
+      cut -d' ' -f1 "$T/out/$4.host-config-before" | while IFS= read -r f; do
+        grep -F "${f}  " "$3" || :
+      done >"$T/out/$4.host-config-after"
+      compare "$T/out/$4.host-config-before" "$T/out/$4.host-config-after" "$4-host-config" "pre-existing Droid host configuration stays byte-identical"
+    fi
+  fi
   if [ -s "$T/out/$4.residue" ]; then
     compare "$T/out/$4.before" "$T/out/$4.after" "$4" "$5 (with the listed residue)"
   else
@@ -537,9 +548,93 @@ residue_clean() {
   fi
 }
 
+# Droid may serialize its settings and leave an empty native plugin map after uninstall.
+# Compare every parsed field, allowing only an absent-to-empty enabledPlugins transition and
+# the exact official registration whose native source and catalogue bytes are checked below.
+droid_settings_check() {
+  local before="$1" id="$2" result
+  if [ ! -f "$before" ]; then return 0; fi
+  if result="$(python3 - "$before" "$SB_HOME/.factory/settings.json" <<'PYJSON'
+import json, sys
+try:
+    with open(sys.argv[1]) as f:
+        before = json.load(f)
+    with open(sys.argv[2]) as f:
+        after = json.load(f)
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        raise ValueError("settings must be JSON objects")
+    empty_shell = "enabledPlugins" not in before and after.get("enabledPlugins") == {}
+    if empty_shell:
+        del after["enabledPlugins"]
+    added_official = False
+    old_markets = before.get("extraKnownMarketplaces", {})
+    new_markets = after.get("extraKnownMarketplaces", {})
+    official = {"source": {"source": "github", "repo": "anthropics/claude-plugins-official"}}
+    if isinstance(old_markets, dict) and isinstance(new_markets, dict) and "claude-plugins-official" not in old_markets and new_markets.get("claude-plugins-official") == official:
+        del new_markets["claude-plugins-official"]
+        if "extraKnownMarketplaces" not in before and not new_markets:
+            del after["extraKnownMarketplaces"]
+        added_official = True
+    if before != after:
+        raise ValueError("pre-existing settings changed")
+    notes = []
+    if empty_shell:
+        notes.append("empty enabledPlugins added by Droid")
+    if added_official:
+        notes.append("official marketplace registration retained by Droid")
+    print(", ".join(notes) if notes else "all settings fields preserved")
+except (OSError, ValueError) as exc:
+    print(str(exc))
+    sys.exit(1)
+PYJSON
+)"; then
+    pass "$id-settings" "pre-existing Droid settings preserved: $result"
+  else
+    fail "$id-settings" "Droid settings differ: $result"
+  fi
+}
+
+# Droid retains the official third-party catalogue by design. Capture its exact files after a
+# fresh install and require every byte to survive uninstall; do not filter any changed file.
+droid_catalog_capture() {
+  grep -E '^\./\.factory/plugins/(known_marketplaces/claude-plugins-official-[^/]+\.json |marketplaces/claude-plugins-official/)' "$1" >"$2" || :
+  if ! grep -qE '^\./\.factory/plugins/known_marketplaces/claude-plugins-official-[^/]+\.json ' "$2" ||
+    ! grep -qE '^\./\.factory/plugins/marketplaces/claude-plugins-official/\.claude-plugin/marketplace\.json ' "$2"; then
+    fail "$3" "official catalogue registration or manifest missing"
+    return 1
+  fi
+}
+
+droid_catalog_check() {
+  local expected="$1" after="$2" id="$3"
+  grep -Fxf "$expected" "$after" >"$T/out/$id.catalog-after" || :
+  compare "$expected" "$T/out/$id.catalog-after" "$id-catalog" "retained official catalogue bytes match the installed catalogue"
+  run "$T/repo" - droid plugin marketplace list
+  if [ "$RC" -eq 0 ] && grep -qE 'claude-plugins-official[[:space:]]+github:anthropics/claude-plugins-official' "$OUT" && ! grep -qiE 'vibe|/vibe-smoke-.*/home/\.local/share/vibe' "$OUT"; then
+    pass "$id-marketplaces" "official marketplace remains registered at its native source, without a Vibe marketplace"
+  else
+    fail "$id-marketplaces" "marketplace listing does not preserve the official source or still names Vibe"
+    show "$OUT" 8
+    show "$ERR" 4
+  fi
+  run "$T/repo" - droid plugin list
+  if [ "$RC" -eq 0 ] && ! grep -qiE 'vibe@|superpowers@claude-plugins-official' "$OUT"; then
+    pass "$id-plugins" "Vibe and its installed extra are absent from the native plugin list"
+  else
+    fail "$id-plugins" "native plugin listing still contains Vibe or its installed extra"
+    show "$OUT" 8
+    show "$ERR" 4
+  fi
+}
+
 # The global leg: install, list, doctor, hooks, re-install, uninstall.
 leg_global() {
   local s0="$T/out/snap0.txt" s1="$T/out/snap1.txt" s2="$T/out/snap2.txt" s3="$T/out/snap3.txt"
+  if [ "$HOST" = droid ]; then
+    mkdir -p "$SB_HOME/.factory"
+    printf '%s\n' '{"userOwnedSmoke":{"nested":["unchanged"]},"enabledPlugins":{"other@unrelated":false}}' >"$SB_HOME/.factory/settings.json"
+    cp "$SB_HOME/.factory/settings.json" "$T/out/global-settings-before.json"
+  fi
   snap "$SB_HOME" "$s0"
   run "$T/repo" - vibe install "--$HOST" --global
   keep_out install
@@ -550,6 +645,10 @@ leg_global() {
     show "$ERR"
   fi
   show "$OUT" 14
+  if [ "$HOST" = droid ]; then
+    snap "$SB_HOME" "$T/out/catalog-install-snap"
+    droid_catalog_capture "$T/out/catalog-install-snap" "$T/out/catalog-installed" uninstall || :
+  fi
   step_native_listing
   step_doctor doctor "--$HOST"
   step_hooks
@@ -562,7 +661,14 @@ leg_global() {
     fail reinstall "re-install exit $RC"
     show "$ERR"
   else
-    compare "$s1" "$s2" reinstall-noop "re-install leaves every file byte-identical"
+    if [ "$HOST" = droid ]; then
+      # Droid writes its own diagnostic log when listing plugins.
+      grep -v '^\./\.factory/logs/droid-log-single\.log  ' "$s1" > "$T/out/reinstall-before.txt" || :
+      grep -v '^\./\.factory/logs/droid-log-single\.log  ' "$s2" > "$T/out/reinstall-after.txt" || :
+      compare "$T/out/reinstall-before.txt" "$T/out/reinstall-after.txt" reinstall-noop "re-install leaves all non-log files byte-identical"
+    else
+      compare "$s1" "$s2" reinstall-noop "re-install leaves every file byte-identical"
+    fi
   fi
   if [ "$RC" -eq 0 ] && grep -qE 'uninstall|marketplace remove' "$OUT" 2>/dev/null; then
     note "re-install re-ran host plugin commands (uninstall / marketplace remove) although it should be a no-op"
@@ -579,6 +685,12 @@ leg_global() {
     show "$ERR"
   fi
   show "$OUT" 14
+  if [ "$HOST" = droid ] && [ -s "$T/out/catalog-installed" ]; then
+    droid_catalog_check "$T/out/catalog-installed" "$s3" uninstall
+    droid_settings_check "$T/out/global-settings-before.json" uninstall
+    grep -Fvx -f "$T/out/catalog-installed" "$s3" >"$T/out/snap3-without-verified-catalog" || :
+    s3="$T/out/snap3-without-verified-catalog"
+  fi
   compare_restored home "$s0" "$s3" uninstall-restores "uninstall restores the pre-install home bytes"
   residue_clean "$SB_HOME" "$s3" uninstall-restores
 }
@@ -700,6 +812,18 @@ leg_local() {
 leg_both() {
   local r="$T/brepo" o="$T/out" lrc
   new_repo "$r"
+  if [ "$HOST" = droid ]; then
+    run "$r" - droid plugin marketplace add https://github.com/anthropics/claude-plugins-official.git
+    if [ "$RC" -ne 0 ]; then
+      fail both-preexisting "could not pre-register the shared official marketplace"
+      show "$ERR" 8
+      return 0
+    fi
+    pass both-preexisting "registered the official marketplace before Vibe installation"
+    if [ -f "$SB_HOME/.factory/settings.json" ]; then
+      cp "$SB_HOME/.factory/settings.json" "$o/both-settings-before.json"
+    fi
+  fi
   snap "$SB_HOME" "$o/bsnap0.txt"
   run "$r" - vibe install "--$HOST" --global
   if [ "$RC" -ne 0 ]; then
@@ -740,6 +864,13 @@ leg_both() {
   else
     fail both-uninstall "uninstall --local exit $lrc, --global exit $RC"
     show "$ERR"
+  fi
+  if [ "$HOST" = droid ]; then
+    droid_catalog_capture "$o/bsnap0.txt" "$o/both-catalog-before" both || :
+    if [ -s "$o/both-catalog-before" ]; then
+      droid_catalog_check "$o/both-catalog-before" "$o/bsnap3.txt" both
+      droid_settings_check "$o/both-settings-before.json" both
+    fi
   fi
   compare_restored home "$o/bsnap0.txt" "$o/bsnap3.txt" both-restores "both uninstalled: the home is back to its pre-install bytes"
   residue_clean "$SB_HOME" "$o/bsnap3.txt" both-restores
