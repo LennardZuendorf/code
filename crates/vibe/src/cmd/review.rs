@@ -17,7 +17,8 @@ static PROBE_SEQ: AtomicU64 = AtomicU64::new(0);
 /// A sibling engine that can be run to identify itself gets this long, no longer: a candidate
 /// that hangs must not hang the gate that decides whether code passes.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
-const MISSING: &str = "vibe: vibe-flow is not installed; vibe review needs it on PATH";
+/// Named remedy, not just the symptom: npm `vibe-flow` is a different, unrelated package.
+const MISSING: &str = "vibe: vibe-flow is not installed; install it from a vibe release (or run `vibe install`), never from npm";
 const NOT_INSTALLED: u8 = 1;
 
 fn candidate(dir: &Path) -> Option<PathBuf> {
