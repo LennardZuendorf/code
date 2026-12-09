@@ -2629,6 +2629,20 @@ fn host_result_reports_non_plugin_cli_failure() {
     assert!(out.text().contains("host claude failed"), "{}", out.text());
 }
 
+fn assert_omp_standalone(home: &Home) {
+    let packaged = home.path(&format!(
+        ".local/share/vibe/plugins/{}/omp/skills",
+        env!("CARGO_PKG_VERSION")
+    ));
+    for name in ["vibe", "flow", "spec", "review", "task", "config"] {
+        assert!(packaged.join(name).join("SKILL.md").is_file(), "{name}");
+        assert!(
+            !home.path(&format!(".agents/skills/{name}")).exists(),
+            "{name}"
+        );
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn tooling_skill_reliability_6_omp_refresh_retries_after_failure() {
@@ -2636,7 +2650,19 @@ fn tooling_skill_reliability_6_omp_refresh_retries_after_failure() {
     common::fake_host(&home, "omp");
     let kit = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.agents/skills");
     let kit = fs::canonicalize(kit).unwrap();
-    assert_ok(&home.vibe(&["install", "--yes", "--omp", "--no-plugins"], &[]));
+    let no_toolkit = non_toolkit(&home);
+    assert_ok(&home.vibe(
+        &[
+            "install",
+            "--yes",
+            "--omp",
+            "--no-plugins",
+            "--toolkit",
+            no_toolkit.to_str().unwrap(),
+        ],
+        &[],
+    ));
+    assert_omp_standalone(&home);
     let args = [
         "install",
         "--yes",
@@ -2673,18 +2699,33 @@ fn tooling_skill_reliability_6_partial_scope_failure_keeps_hub_for_retry() {
     let home = store_home("omp-refresh-scopes");
     common::fake_host(&home, "omp");
     let project = repo(&home);
-    assert_ok(&home.vibe(&["install", "--yes", "--omp", "--no-plugins"], &[]));
+    let no_toolkit = non_toolkit(&home);
     assert_ok(&home.vibe(
         &[
             "install",
             "--yes",
             "--omp",
             "--no-plugins",
+            "--toolkit",
+            no_toolkit.to_str().unwrap(),
+        ],
+        &[],
+    ));
+    assert_omp_standalone(&home);
+    assert_ok(&home.vibe(
+        &[
+            "install",
+            "--yes",
+            "--omp",
+            "--no-plugins",
+            "--toolkit",
+            no_toolkit.to_str().unwrap(),
             "--local",
             project.to_str().unwrap(),
         ],
         &[],
     ));
+    assert_omp_standalone(&home);
     let shim = home.path("bin/omp");
     let body = fs::read_to_string(&shim).unwrap();
     let body = body.replacen("#!/bin/sh\n", "#!/bin/sh\ncase \" $* \" in *\" --scope project --force \"*) if [ -n \"$FAIL_PROJECT_REFRESH\" ]; then exit 1; fi;; esac\n", 1);
