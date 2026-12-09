@@ -48,10 +48,12 @@ runtime_state_path() {
   local status=0
   runtime_cursor_status "$candidate" || status=$?
   if [[ "$status" == 1 ]]; then
-    local project_legacy="$root/.agents/skills/vibe/state.json" legacy_status=0
-    runtime_cursor_status "$project_legacy" || legacy_status=$?
-    if [[ "$legacy_status" != 1 ]]; then printf '%s\n' "$project_legacy"
-    else printf '%s\n' "$legacy"; fi
+    if [[ "$1" == "$root/.agents/skills/flow" && ! -f "$root/.agents/skills/vibe/scripts/detect-context.sh" ]]; then
+      local project_legacy="$root/.agents/skills/vibe/state.json" legacy_status=0
+      runtime_cursor_status "$project_legacy" || legacy_status=$?
+      if [[ "$legacy_status" != 1 ]]; then printf '%s\n' "$project_legacy"; return; fi
+    fi
+    printf '%s\n' "$legacy"
   else
     [[ "$status" != 2 ]] || printf 'cursor: WARN — present but invalid: %s\n' "$candidate" >&2
     printf '%s\n' "$candidate"
