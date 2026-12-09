@@ -280,15 +280,26 @@ fn run(
     }
     let created = state.owned.created.clone();
     let predicted = dry_run.then(|| {
+        let omp_receipt_remains =
+            proj.edits
+                .iter()
+                .fold(
+                    state.owned.omp_official_marketplace,
+                    |owned, (_, edit)| match edit {
+                        OwnedEdit::OmpOfficialMarketplace { owned } => *owned,
+                        _ => owned,
+                    },
+                );
         (
             dirs_to_remove(paths, &created, &proj),
             referenced(&state, &sel.hosts),
+            omp_receipt_remains,
         )
     });
     let (mut outcome, after) = exec::apply(paths, proj, state, dry_run, claude_bin);
     outcome.notes.extend(notes);
     let state_line = format!("remove {}", paths.state_file().display());
-    if let Some((would_remove, remaining)) = predicted {
+    if let Some((would_remove, remaining, omp_receipt_remains)) = predicted {
         let market = stale_marketplaces(paths, &remaining)?;
         for dir in market {
             if contains_legacy_runtime(&dir) {
@@ -305,7 +316,7 @@ fn run(
         outcome
             .applied
             .extend(would_remove.into_iter().map(|l| format!("would {l}")));
-        if sel.full {
+        if sel.full && !omp_receipt_remains {
             outcome.applied.push(format!("would {state_line}"));
         }
         return Ok(outcome);

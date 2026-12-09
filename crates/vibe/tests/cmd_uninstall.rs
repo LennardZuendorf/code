@@ -1259,6 +1259,13 @@ fn omp_shared_marketplace_preserves_state_for_retry() {
         ".omp/plugins/installed_plugins.json",
         r#"{"plugins":{"other@claude-plugins-official":[]}}"#,
     );
+    let preview = home.vibe(&["uninstall", "--omp", "--dry-run"], &[]);
+    assert_ok(&preview);
+    assert!(
+        !preview
+            .text()
+            .contains(&format!("would remove {}", state_path(&home).display()))
+    );
     let first = home.vibe(&["uninstall", "--omp"], &[]);
     assert_ok(&first);
     assert!(state_path(&home).exists());
@@ -1269,6 +1276,13 @@ fn omp_shared_marketplace_preserves_state_for_retry() {
                 .contains("marketplace\u{1f}remove")
     );
     home.write_json(".omp/plugins/installed_plugins.json", r#"{"plugins":{}}"#);
+    let preview = home.vibe(&["uninstall", "--omp", "--dry-run"], &[]);
+    assert_ok(&preview);
+    assert!(
+        preview
+            .text()
+            .contains(&format!("would remove {}", state_path(&home).display()))
+    );
     let retry = home.vibe(&["uninstall", "--omp"], &[]);
     assert_ok(&retry);
     assert!(!state_path(&home).exists());
