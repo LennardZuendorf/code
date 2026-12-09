@@ -266,3 +266,48 @@ fn release_recipe_pins_installed_version() {
     let text = readme();
     assert!(text.contains("v0.5.0/install.sh | sh -s -- --version 0.5.0"));
 }
+
+#[path = "../build_path.rs"]
+mod build_path;
+
+// tooling-skill-reliability/4: both Cargo layouts and split roots map to artifacts.
+#[test]
+fn cargo_build_layout_maps_to_artifact_profile() {
+    use std::path::Path;
+    assert_eq!(
+        build_path::profile_dir(Path::new("/cargo/target/debug/build/vibe-hash/out")).as_deref(),
+        Some(Path::new("/cargo/target/debug"))
+    );
+    assert_eq!(
+        build_path::profile_dir(Path::new("/cargo/intermediates/debug/build/vibe/hash/out"))
+            .as_deref(),
+        Some(Path::new("/cargo/intermediates/debug"))
+    );
+    assert_eq!(
+        build_path::profile_dir(Path::new(
+            "/cargo/intermediates/aarch64-linux/release/build/vibe/hash/out"
+        ))
+        .as_deref(),
+        Some(Path::new("/cargo/intermediates/aarch64-linux/release"))
+    );
+    assert!(build_path::profile_dir(Path::new("/wrong/out")).is_none());
+}
+
+// tooling-skill-reliability/4: only Cargo's profile marker, not a directory name, proves a split build.
+#[test]
+fn cargo_artifact_marker_is_scoped_to_its_profile() {
+    let root = scratch("artifact-profile");
+    let target = root.join("target");
+    let profile = target.join("debug");
+    let deps = profile.join("deps");
+    let relocated = root.join("installed");
+    fs::create_dir_all(&deps).unwrap();
+    fs::create_dir_all(&relocated).unwrap();
+    assert!(!vibe::cmd::common::in_build_dir(&target.join("vibe")));
+    assert!(!vibe::cmd::common::in_build_dir(&relocated.join("vibe")));
+    fs::write(profile.join(".cargo-artifact-lock"), "").unwrap();
+    assert!(vibe::cmd::common::in_build_dir(&profile.join("vibe")));
+    assert!(vibe::cmd::common::in_build_dir(&deps.join("vibe")));
+    assert!(!vibe::cmd::common::in_build_dir(&target.join("vibe")));
+    assert!(!vibe::cmd::common::in_build_dir(&relocated.join("vibe")));
+}

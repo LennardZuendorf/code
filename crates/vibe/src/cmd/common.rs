@@ -47,11 +47,20 @@ pub fn vibe_bin() -> Result<PathBuf, String> {
 
 /// Whether `bin` lies inside a cargo build directory.
 pub fn in_build_dir(bin: &std::path::Path) -> bool {
-    let build = std::path::Path::new(env!("VIBE_BUILD_PROFILE_DIR"));
-    let build = std::fs::canonicalize(build).unwrap_or_else(|_| build.to_path_buf());
+    let recorded = env!("VIBE_BUILD_PROFILE_DIR");
+    let build = (!recorded.is_empty()).then(|| {
+        let path = std::path::Path::new(recorded);
+        std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    });
     let bin = std::fs::canonicalize(bin).unwrap_or_else(|_| bin.to_path_buf());
-    bin.parent()
-        .is_some_and(|parent| parent == build || parent == build.join("deps"))
+    bin.parent().is_some_and(|parent| {
+        build.as_ref().is_some_and(|build| parent == build || parent == build.join("deps"))
+            // New Cargo writes this marker in the actual artifact directory, even
+            // when --target-dir and a separate build-dir hide it from metadata.
+            || parent.join(".cargo-artifact-lock").is_file()
+            || (parent.file_name().is_some_and(|name| name == "deps")
+                && parent.parent().is_some_and(|profile| profile.join(".cargo-artifact-lock").is_file()))
+    })
 }
 
 fn strip_verbatim(path: PathBuf) -> PathBuf {

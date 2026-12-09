@@ -100,17 +100,18 @@ const SKILLS: &[Skill] = &[
     },
 ];
 
+mod build_path;
+
 type Found = Vec<(String, PathBuf, bool)>;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let profile_dir = PathBuf::from(env::var("OUT_DIR")?)
-        .ancestors()
-        .nth(3)
-        .ok_or("unexpected Cargo OUT_DIR")?
-        .to_path_buf();
+    let out = PathBuf::from(env::var("OUT_DIR")?);
+    let profile_dir = build_path::profile_dir(&out);
     println!(
         "cargo:rustc-env=VIBE_BUILD_PROFILE_DIR={}",
-        profile_dir.display()
+        profile_dir
+            .as_deref()
+            .map_or_else(String::new, |path| path.display().to_string())
     );
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
     let repo = manifest.join("../..").canonicalize()?;
