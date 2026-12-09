@@ -242,3 +242,50 @@ jobs:
           fi
           gh release edit "$TAG" --draft=false --prerelease="$PRERELEASE"
           gh release view "$TAG" --json tagName,isPrerelease,assets --jq '.tagName, .isPrerelease, (.assets[].name)'
+
+      # The tap follows stable releases only. The release is already public when this runs, so
+      # a missing token fails the job loudly rather than leaving the tap silently behind. The tap
+      # is shared with other projects: this step commits Formula/vibe-kit.rb and nothing else.
+      - name: Check the tap token
+        if: env.PRERELEASE != 'true'
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          test -n "$HOMEBREW_TAP_TOKEN" || {
+            echo "::error::HOMEBREW_TAP_TOKEN is not set; the Homebrew tap was not updated" >&2
+            exit 1
+          }
+
+      - name: Check out the tap
+        if: env.PRERELEASE != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: LennardZuendorf/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+
+      - name: Render and push the Homebrew formula
+        if: env.PRERELEASE != 'true'
+        run: |
+          set -eu
+          # Never move the tap backwards: refuse a formula older than the one already published.
+          current=$(sed -n 's|.*/releases/download/v\([^/]*\)/.*|\1|p' tap/Formula/vibe-kit.rb | head -n 1)
+          if [ -n "$current" ] && [ "$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -n 1)" != "$VERSION" ]; then
+            echo "::error::tap publishes $current, newer than $VERSION; refusing to move the tap backwards" >&2
+            exit 1
+          fi
+          sh scripts/release/homebrew.sh dist tap
+          git -C tap add -- Formula/vibe-kit.rb
+          if git -C tap diff --cached --quiet; then
+            echo "tap already current for $VERSION"
+            exit 0
+          fi
+          git -C tap config user.name 'github-actions[bot]'
+          git -C tap config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -C tap commit -m "chore: release vibe $VERSION"
+          for attempt in 1 2 3; do
+            if git -C tap push origin HEAD:main; then exit 0; fi
+            echo "tap push rejected (attempt $attempt of 3); rebasing onto the tap" >&2
+            git -C tap pull --rebase origin main
+          done
+          exit 1

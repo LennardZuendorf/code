@@ -1,6 +1,5 @@
 #!/bin/sh
-# Render the vibe Homebrew formula, tap README and tap-side CI from a verified dist
-# directory.
+# Render the vibe Homebrew formula from a verified dist directory.
 #
 #   scripts/release/homebrew.sh <dist-dir> <tap-checkout> [--dry-run] [--allow-prerelease]
 #
@@ -15,20 +14,14 @@
 # formula must not pin a prerelease, so a version with a prerelease suffix (0.4.0-rc)
 # is refused unless --allow-prerelease is passed explicitly.
 #
-# Output, inside <tap-checkout>:
-#   Formula/vibe-kit.rb                    the formula
-#   README.vibe.md                     the tap-facing description
-#   .github/workflows/verify-vibe.yml  the tap-side lint/audit workflow
-#
-# Sibling file names are deliberate. The tap is shared with shards-cli, whose renderer
-# owns README.md and .github/workflows/verify.yml; rewriting either would delete that
-# project's documentation and CI. `--dry-run` renders into a temp directory, prints the
-# formula on stdout and leaves the tap untouched.
+# Output, inside <tap-checkout>: Formula/vibe-kit.rb, and nothing else. The tap is shared
+# by several projects. Its packages.json, README.md and .github/workflows/ belong to the
+# tap, and this renderer never writes them. `--dry-run` renders into a temp directory,
+# prints the formula on stdout and leaves the tap untouched.
 set -eu
 
 TRIPLES='aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl'
 RELEASE_REPOSITORY=LennardZuendorf/vibe
-TAP_NAME=LennardZuendorf/tap
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 TEMPLATES=$ROOT/packaging/homebrew
 
@@ -176,7 +169,6 @@ write_values() {
   : >"$VALUES"
   put VERSION "$VERSION"
   put RELEASE_REPOSITORY "$RELEASE_REPOSITORY"
-  put TAP_NAME "$TAP_NAME"
   put MACOS_ARM_URL "$base/vibe-$VERSION-aarch64-apple-darwin.tar.gz"
   put MACOS_ARM_SHA "$(sha_for aarch64-apple-darwin)"
   put MACOS_INTEL_URL "$base/vibe-$VERSION-x86_64-apple-darwin.tar.gz"
@@ -188,10 +180,8 @@ write_values() {
 }
 
 render_all() { # <out-root>
-  mkdir -p "$1/Formula" "$1/.github/workflows"
+  mkdir -p "$1/Formula"
   render Formula/vibe-kit.rb.in "$1/Formula/vibe-kit.rb"
-  render README.md.in "$1/README.vibe.md"
-  render verify.yml.in "$1/.github/workflows/verify-vibe.yml"
 }
 
 parse_args "$@"
@@ -205,10 +195,7 @@ write_values
 
 if [ "$DRY_RUN" -eq 1 ]; then
   render_all "$TMP/out"
-  printf 'homebrew: dry run: rendered 3 files for %s, tap untouched:\n' "$VERSION" >&2
-  printf 'homebrew:   %s/Formula/vibe-kit.rb\n' "$TAP" >&2
-  printf 'homebrew:   %s/README.vibe.md\n' "$TAP" >&2
-  printf 'homebrew:   %s/.github/workflows/verify-vibe.yml\n' "$TAP" >&2
+  printf 'homebrew: dry run: rendered %s/Formula/vibe-kit.rb for %s, tap untouched\n' "$TAP" "$VERSION" >&2
   cat "$TMP/out/Formula/vibe-kit.rb"
   exit 0
 fi
@@ -218,12 +205,7 @@ fi
 [ -d "$TAP/Formula" ] || die "not a Homebrew tap checkout: $TAP/Formula is missing"
 
 render_all "$TMP/out"
-mkdir -p "$TAP/Formula" "$TAP/.github/workflows"
 cp "$TMP/out/Formula/vibe-kit.rb" "$TAP/Formula/vibe-kit.rb"
-cp "$TMP/out/README.vibe.md" "$TAP/README.vibe.md"
-cp "$TMP/out/.github/workflows/verify-vibe.yml" "$TAP/.github/workflows/verify-vibe.yml"
 
 printf 'homebrew: wrote %s/Formula/vibe-kit.rb\n' "$TAP"
-printf 'homebrew: wrote %s/README.vibe.md\n' "$TAP"
-printf 'homebrew: wrote %s/.github/workflows/verify-vibe.yml\n' "$TAP"
-printf 'homebrew: next: review the diff in %s, commit, and push the tap\n' "$TAP" >&2
+printf 'homebrew: next: review the diff in %s, commit only Formula/vibe-kit.rb, and push the tap\n' "$TAP" >&2

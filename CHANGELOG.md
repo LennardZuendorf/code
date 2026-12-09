@@ -87,11 +87,11 @@ store the whole fleet projects from.
 - **Two-command install.** `curl -fsSL …/install.sh | sh` fetches and verifies the release (the
   bootstrapper, about 120 lines of POSIX `sh`, replaces the 2230-line installer); `vibe install`
   wires the agents. `install.sh --version X.Y.Z`, `--bin-dir DIR` and `--from-source` are the only flags.
-- **Homebrew tap package.** `packaging/homebrew/` carries the formula, tap README and tap CI
-  templates; `scripts/release/homebrew.sh <dist> <tap-checkout>` verifies `SHA256SUMS`, refuses
-  a prerelease unless explicitly allowed, and renders `Formula/vibe-kit.rb` for
-  `LennardZuendorf/homebrew-tap` (shared with `shards-cli`, so vibe writes sibling files).
-  Publishing the tap is a manual step after a release.
+- **Homebrew tap package.** `packaging/homebrew/Formula/vibe-kit.rb.in` is the only template.
+  `scripts/release/homebrew.sh <dist> <tap-checkout>` verifies `SHA256SUMS`, refuses a prerelease
+  unless explicitly allowed, and writes `Formula/vibe-kit.rb` and nothing else into
+  `LennardZuendorf/homebrew-tap`, a tap shared with `shards-cli`. The release publishes the tap
+  after each stable release, and refuses to move it backwards.
 - **`vibe install [hosts] [--global|--local]`** for claude, codex, droid, opencode, hermes and omp.
   Host flags are `--claude --codex --droid --opencode --hermes --omp` (and `--all`, which skips a host without its CLI instead of failing); `--harness` is superseded by the host flags (hidden alias kept).
   Claude, Codex and Droid install the embedded plugin through the agent's own plugin CLI and the
