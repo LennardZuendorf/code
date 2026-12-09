@@ -482,7 +482,7 @@ pub fn observe_marketplace(
     observations: &std::collections::BTreeMap<Harness, marketplace::Observation>,
     choice: Option<&SetChoice>,
 ) {
-    use crate::adapters::marketplace::{Observation, lists};
+    use crate::adapters::marketplace::{Observation, lists_user};
     for row in rows
         .iter_mut()
         .filter(|r| r.mechanism == Mechanism::Marketplace && r.status != Status::NotNeeded)
@@ -502,7 +502,9 @@ pub fn observe_marketplace(
             }
             let id = format!("{}@{}", row.id, marketplace::MARKETPLACE);
             match observations.get(h) {
-                Some(Observation::Listed(text)) if !lists(text, &id) => missing.push(h.id()),
+                Some(Observation::Listed(text)) if !lists_user(*h, text, &id) => {
+                    missing.push(h.id())
+                }
                 Some(Observation::Listed(_)) => {}
                 Some(Observation::Unavailable(_)) => unknown.push(format!(
                     "{}: listing failed ({})",

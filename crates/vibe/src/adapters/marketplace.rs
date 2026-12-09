@@ -22,6 +22,37 @@ pub fn lists(listing: &str, id: &str) -> bool {
     !entries(listing, id).is_empty()
 }
 
+/// Whether a user-scope plugin is listed. Scope-bearing project entries do not satisfy
+/// global extras; scope-less output retains compatibility with hosts that omit scope.
+pub fn lists_user(h: Harness, listing: &str, id: &str) -> bool {
+    entries(listing, id).iter().any(|block| {
+        let scope = match h {
+            Harness::Claude => block
+                .iter()
+                .find_map(|line| line.trim().strip_prefix("Scope:"))
+                .map(str::trim),
+            Harness::Droid => {
+                let row = block[0];
+                let tail = row.find(id).map(|i| &row[i + id.len()..]).unwrap_or("");
+                tail.split_once('[')
+                    .and_then(|(_, rest)| rest.split_once(']').map(|(scope, _)| scope.trim()))
+                    .or_else(|| {
+                        tail.split_whitespace()
+                            .find(|word| matches!(*word, "user" | "project" | "local"))
+                    })
+            }
+            Harness::Omp => block[0]
+                .rsplit_once('(')
+                .and_then(|(_, rest)| rest.split_once(')').map(|(scope, _)| scope.trim())),
+            _ => None,
+        };
+        !matches!(
+            scope.map(str::to_ascii_lowercase).as_deref(),
+            Some("project" | "local")
+        )
+    })
+}
+
 /// One entry of a plugin listing: the lines that describe the plugin `id`.
 ///
 /// Claude prints a block per plugin (`❯ id`, then indented fields, up to a blank line or the
@@ -221,7 +252,7 @@ pub fn plan_install_observed(
             });
             selected
                 && match observation {
-                    Some(Observation::Listed(listing)) => !lists(listing, id),
+                    Some(Observation::Listed(listing)) => !lists_user(h, listing, id),
                     _ => !have.contains(id),
                 }
         })
@@ -281,7 +312,7 @@ pub fn plan_install_observed(
     }
     let mut owned = have.clone();
     let (absent, dropped): (Vec<_>, Vec<_>) = dropped.into_iter().partition(
-        |id| matches!(observation, Some(Observation::Listed(listing)) if !lists(listing, id)),
+        |id| matches!(observation, Some(Observation::Listed(listing)) if !lists_user(h, listing, id)),
     );
     if !absent.is_empty() {
         owned.retain(|id| !absent.contains(&id));
@@ -363,7 +394,7 @@ pub fn plan_uninstall(ctx: &Ctx, h: Harness) -> Projection {
     ));
     if h == Harness::Omp && ctx.state.owned.omp_official_marketplace {
         match super::omp::official_marketplace_exclusive(ctx, &plugins) {
-            Ok(true) => {
+            Ok(Some(true)) => {
                 let at = push_cli(
                     &mut p,
                     h,
@@ -374,10 +405,19 @@ pub fn plan_uninstall(ctx: &Ctx, h: Harness) -> Projection {
                 p.edits
                     .push((at, OwnedEdit::OmpOfficialMarketplace { owned: false }));
             }
-            Ok(false) => p.notes.push(Note::Refused(
+            Ok(Some(false)) => p.notes.push(Note::Kept(
                 "omp: official marketplace stays because another plugin uses it".into(),
             )),
-            Err(reason) => p.notes.push(Note::Refused(format!(
+            Ok(None) => {
+                p.notes.push(Note::Info(
+                    "omp: original official marketplace registration is absent or replaced".into(),
+                ));
+                p.edits.push((
+                    usize::MAX,
+                    OwnedEdit::OmpOfficialMarketplace { owned: false },
+                ));
+            }
+            Err(reason) => p.notes.push(Note::Kept(format!(
                 "omp: official marketplace stays: {reason}"
             ))),
         }

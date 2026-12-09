@@ -1083,3 +1083,49 @@ fn droid_full_uninstall_reinstall_reuses_official_marketplace() {
         "{calls:?}"
     );
 }
+
+// tooling-skill-reliability/3: Droid refuses a user install when a project copy exists.
+#[test]
+fn droid_project_scope_conflict_reports_failure_without_removing_project_plugin() {
+    let home = Home::with_store("tooling-droid-project-conflict");
+    fs::create_dir_all(home.path(".factory")).unwrap();
+    fake_host(&home, "droid");
+    let kit = toolkit(&home);
+    let args = [
+        "install",
+        "--toolkit",
+        kit.to_str().unwrap(),
+        "--yes",
+        "--droid",
+    ];
+    assert_ok(&home.vibe(&args, &[]));
+    fs::write(
+        home.path("droid-live-plugins"),
+        format!(
+            "vibe@{} Enabled user abc\nsuperpowers@claude-plugins-official Enabled project abc\n",
+            env!("CARGO_PKG_VERSION")
+        ),
+    )
+    .unwrap();
+    let before = home.host_mutating_calls("droid").len();
+    let out = home.vibe(&args, &[("FAKE_FAIL_MATCH", "superpowers@claude-plugins-official"), ("FAKE_FAIL_TEXT", "Error: Plugin is already installed at project scope. Uninstall it first to change scope.")]);
+    assert_ne!(out.code, 0, "{}", out.text());
+    assert!(out.text().contains("host droid failed"), "{}", out.text());
+    assert!(
+        out.text().contains("tooling superpowers missing"),
+        "{}",
+        out.text()
+    );
+    assert!(
+        out.stderr.contains("already installed at project scope"),
+        "{}",
+        out.stderr
+    );
+    let calls = home.host_mutating_calls("droid");
+    assert!(
+        !calls[before..]
+            .iter()
+            .any(|args| args.iter().any(|arg| arg == "uninstall")),
+        "{calls:?}"
+    );
+}

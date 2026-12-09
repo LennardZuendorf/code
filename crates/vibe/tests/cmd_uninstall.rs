@@ -1260,7 +1260,7 @@ fn omp_shared_marketplace_preserves_state_for_retry() {
         r#"{"plugins":{"other@claude-plugins-official":[]}}"#,
     );
     let first = home.vibe(&["uninstall", "--omp"], &[]);
-    assert_eq!(first.code, 1, "{} {}", first.text(), first.stderr);
+    assert_ok(&first);
     assert!(state_path(&home).exists());
     assert!(
         !home.path("omp-argv.log").exists()
@@ -1288,4 +1288,92 @@ fn omp_missing_cli_retains_marketplace_ownership() {
             .and_then(|v| v.as_bool()),
         Some(true)
     );
+}
+
+// tooling-skill-reliability/6: a shared or absent official marketplace never blocks other hosts.
+#[test]
+fn omp_marketplace_state_does_not_block_core_or_other_hosts() {
+    for (case, registry, plugin_registry, receipt) in [
+        (
+            "shared",
+            r#"{"marketplaces":[{"name":"claude-plugins-official","sourceUri":"https://github.com/anthropics/claude-plugins-official.git"}]}"#,
+            r#"{"plugins":{"foreign@claude-plugins-official":[]}}"#,
+            true,
+        ),
+        (
+            "absent",
+            r#"{"marketplaces":[]}"#,
+            r#"{"plugins":{}}"#,
+            false,
+        ),
+        (
+            "changed",
+            r#"{"marketplaces":[{"name":"claude-plugins-official","sourceUri":"https://example.com/foreign"}]}"#,
+            r#"{"plugins":{}}"#,
+            false,
+        ),
+        (
+            "invalid-entry",
+            r#"{"marketplaces":[{}]}"#,
+            r#"{"plugins":{}}"#,
+            true,
+        ),
+        (
+            "malformed",
+            r#"{"marketplaces":null}"#,
+            r#"{"plugins":{}}"#,
+            true,
+        ),
+    ] {
+        let home = store_home(&format!("omp-multi-{case}"));
+        common::fake_host(&home, "omp");
+        common::fake_host(&home, "codex");
+        home.write_json(".local/state/vibe/state.json", r#"{"v":1,"store_hash":"","mcp_hash":"","owned":{"omp_official_marketplace":true,"plugin_actions":{"omp":{"marketplace_dir":"/tmp/vibe-payload","marketplace":"vibe","plugin":"vibe@vibe","version":"1","vibe_bin":"/tmp/vibe","scope":"user","installed":true},"codex":{"marketplace_dir":"/tmp/vibe-payload","marketplace":"vibe","plugin":"vibe@vibe","version":"1","vibe_bin":"/tmp/vibe","scope":"user","installed":true}}}}"#);
+        home.write_json(".omp/marketplaces.json", registry);
+        home.write_json(".omp/plugins/installed_plugins.json", plugin_registry);
+        let out = home.vibe(&["uninstall", "--omp", "--codex"], &[]);
+        assert_ok(&out);
+        let omp_calls = home.read("omp-argv.log");
+        let codex_calls = home.read("codex-argv.log");
+        assert!(
+            omp_calls.contains("uninstall\u{1f}vibe@vibe"),
+            "{case}: {omp_calls}"
+        );
+        assert!(
+            codex_calls.contains("remove\u{1f}vibe@vibe"),
+            "{case}: {codex_calls}"
+        );
+        assert!(
+            !omp_calls.contains("remove\u{1f}claude-plugins-official"),
+            "{case}: {omp_calls}"
+        );
+        assert_eq!(state_path(&home).exists(), receipt, "{case}");
+        assert_eq!(
+            home.read(".omp/marketplaces.json"),
+            vibe_core::json::to_pretty(&vibe_core::json::parse(registry).unwrap())
+        );
+        if case == "changed" {
+            home.write_json(".omp/marketplaces.json", r#"{"marketplaces":[{"name":"claude-plugins-official","sourceUri":"https://github.com/anthropics/claude-plugins-official.git"}]}"#);
+            let before_calls = home.read("omp-argv.log");
+            assert_ok(&home.vibe(&["uninstall", "--omp"], &[]));
+            assert_eq!(home.read("omp-argv.log"), before_calls);
+        }
+        if receipt {
+            let remaining = state(&home);
+            assert!(
+                remaining.path(&["owned", "plugin_actions"]).is_none(),
+                "{case}"
+            );
+            assert_eq!(
+                remaining
+                    .path(&["owned", "omp_official_marketplace"])
+                    .and_then(|v| v.as_bool()),
+                Some(true)
+            );
+            assert_eq!(
+                home.read(".omp/marketplaces.json"),
+                vibe_core::json::to_pretty(&vibe_core::json::parse(registry).unwrap())
+            );
+        }
+    }
 }

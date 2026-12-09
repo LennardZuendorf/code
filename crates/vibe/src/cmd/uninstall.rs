@@ -336,7 +336,7 @@ fn run(
     vibe_core::lock::verify_path(&paths.lock_file())?;
     outcome.applied.extend(remove_created_dirs(paths, &created));
     vibe_core::lock::verify_path(&paths.lock_file())?;
-    if sel.full {
+    if sel.full && !after.owned.omp_official_marketplace {
         fs::remove_file(paths.state_file())
             .map_err(|e| format!("{}: {e}", paths.state_file().display()))?;
         outcome.applied.push(state_line);

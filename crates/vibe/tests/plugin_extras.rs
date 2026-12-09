@@ -512,3 +512,97 @@ fn droid_refuses_conflicting_or_unavailable_marketplace() {
         );
     }
 }
+
+// tooling-skill-reliability/3: project-only extras cannot satisfy a global install.
+#[test]
+fn global_extras_repair_project_only_entries_for_fresh_and_owned_hosts() {
+    let home = home_with_plugins("extras-project-only", "{}");
+    let paths = paths(&home);
+    let store = store::load(&paths).unwrap();
+    let id = "superpowers@claude-plugins-official";
+    for (host, listing) in [
+        (
+            Harness::Claude,
+            format!("Installed plugins:\n\n  ❯ {id}\n    Scope: project\n    Status: enabled\n"),
+        ),
+        (
+            Harness::Droid,
+            format!("PLUGIN STATUS SOURCE VERSION\n{id} Enabled project abc\n"),
+        ),
+        (
+            Harness::Droid,
+            format!("Installed plugins:\nActive:\n  {id} [project] abc\n"),
+        ),
+        (
+            Harness::Omp,
+            format!("Marketplace Plugins:\n  {id} (1.0) (project)\n"),
+        ),
+    ] {
+        for state in [State::default(), recorded(host, &["superpowers"])] {
+            let ctx = Ctx {
+                paths: &paths,
+                store: &store,
+                state: &state,
+                vibe_bin: Path::new(BIN),
+                mode: Mode::Sync,
+                harnesses: &[host],
+            };
+            let observation = marketplace::Observation::Listed(listing.clone());
+            let registration = Ok(Some(
+                match host {
+                    Harness::Droid => "github:anthropics/claude-plugins-official",
+                    _ => "https://github.com/anthropics/claude-plugins-official.git",
+                }
+                .to_string(),
+            ));
+            let p = marketplace::plan_install_observed(
+                &ctx,
+                host,
+                &target(Scope::Global),
+                &SetChoice::Set(vec!["superpowers".into()]),
+                None,
+                Some(&observation),
+                Some(&registration),
+            );
+            assert!(
+                calls(&p)
+                    .iter()
+                    .any(|call| call.contains(&format!("install {id}"))),
+                "{host:?}: {:?}",
+                calls(&p)
+            );
+            assert!(!marketplace::lists_user(host, &listing, id));
+            let choice = SetChoice::Set(vec!["superpowers".into()]);
+            let mut rows = vibe::tooling::evaluate(
+                &state,
+                &store,
+                &[host],
+                Some(""),
+                Path::new(BIN),
+                Some(&choice),
+                &std::collections::BTreeSet::new(),
+            );
+            let observations = [(host, observation.clone())].into_iter().collect();
+            vibe::tooling::observe_marketplace(
+                &mut rows,
+                &state,
+                &store,
+                &observations,
+                Some(&choice),
+            );
+            let row = rows.iter().find(|row| row.id == "superpowers").unwrap();
+            assert_eq!(
+                row.status,
+                vibe::tooling::Status::Missing,
+                "{host:?}: {}",
+                row.detail
+            );
+        }
+        let both = match host {
+            Harness::Claude => format!("{listing}\n  ❯ {id}\n    Scope: user\n"),
+            Harness::Droid => format!("{listing}{id} Enabled user abc\n"),
+            _ => format!("{listing}  {id} (1.0) (user)\n"),
+        };
+        assert!(marketplace::lists_user(host, &both, id));
+    }
+}

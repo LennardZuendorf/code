@@ -342,8 +342,8 @@ fn parse_omp_marketplace(listing: &str, name: &str) -> Result<Option<String>, St
 fn parse_droid_marketplace(listing: &str, name: &str) -> Result<Option<String>, String> {
     let mut lines = listing
         .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty());
+        .map(str::trim_end)
+        .filter(|line| !line.trim().is_empty());
     let Some(header) = lines.next() else {
         return Err("empty Droid marketplace listing".to_string());
     };
@@ -367,7 +367,17 @@ fn parse_droid_marketplace(listing: &str, name: &str) -> Result<Option<String>, 
         return Err("unrecognized Droid marketplace listing".to_string());
     }
     let mut found = None;
+    let mut previous_target = None;
     for line in lines {
+        if line
+            .get(..source_at)
+            .is_some_and(|prefix| prefix.trim().is_empty())
+        {
+            if previous_target != Some(false) || line[source_at..].trim().is_empty() {
+                return Err("ambiguous Droid marketplace continuation".to_string());
+            }
+            continue;
+        }
         let fields = (
             line.get(..source_at),
             line.get(source_at..plugins_at),
@@ -383,6 +393,7 @@ fn parse_droid_marketplace(listing: &str, name: &str) -> Result<Option<String>, 
         {
             return Err("unrecognized Droid marketplace row".to_string());
         }
+        previous_target = Some(row_name.trim() == name);
         if row_name.trim() == name && found.replace(source.trim().to_string()).is_some() {
             return Err("duplicate Droid marketplace name".to_string());
         }
@@ -1082,7 +1093,7 @@ fn extras_checks(c: &Inputs, h: Harness, o: &mut Out) {
         Some(Observation::Listed(listing)) => {
             for id in want {
                 let plugin = format!("{id}@{}", marketplace::MARKETPLACE);
-                if lists(listing, &plugin) {
+                if marketplace::lists_user(h, listing, &plugin) {
                     o.note("plugin-installed", h, format!("{plugin} is installed"));
                 } else {
                     o.warn(
@@ -1537,6 +1548,18 @@ mod marketplace_registration_tests {
             parse_droid_marketplace("MARKETPLACE  SOURCE  PLUGINS  DISPLAY NAME\nbroken", "x")
                 .is_err()
         );
+    }
+
+    #[test]
+    fn droid_wrapped_unrelated_source_does_not_hide_official_marketplace() {
+        let listing = "MARKETPLACE              SOURCE                                                PLUGINS  DISPLAY NAME\n0.5.0                    local:/tmp/vibe-droid-native/clean-home/.local/share        1  vibe\n                         /vibe/plugins/0.5.0\nclaude-plugins-official  github:anthropics/claude-plugins-official                 316  —\n";
+        assert_eq!(
+            parse_droid_marketplace(listing, "claude-plugins-official")
+                .unwrap()
+                .as_deref(),
+            Some("github:anthropics/claude-plugins-official")
+        );
+        assert!(parse_droid_marketplace(listing, "0.5.0").is_err());
     }
 
     #[test]
