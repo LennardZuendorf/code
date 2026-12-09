@@ -227,6 +227,33 @@ ln -s ../../flow "$ALIGNED/.agents/skills/flow"
 ln -s ../../router "$ALIGNED/.agents/skills/vibe"
 printf '%s\n' '{"flow":"feature","phase":"design","feature":"demo","updated":"x"}' > "$ALIGNED/.vibe/run/flow/state.json"
 printf '%s' '{"tool_name":"Agent","tool_response":{"status":"completed"}}' > "$WORK/aligned-delegate.json"
+
+printf '%s\n' '{"flow":"quick","phase":"verify","feature":null,"updated":"x"}' > "$ALIGNED/.vibe/run/flow/state.json"
+printf '%s' '{"tool_name":"Write","tool_input":{"file_path":".vibe/run/flow/state.json"}}' > "$WORK/aligned-guard.json"
+printf '%s' '{"tool_name":"Write","tool_input":{"file_path":"src/example.rs"}}' > "$WORK/aligned-allowed.json"
+for path in "$NOBIN" "$FBJQ"; do
+  for pair in "stop-gate:$WORK/stop.json" "pre-tool-use-guard:$WORK/aligned-guard.json"; do
+    ev="${pair%%:*}"; input="${pair#*:}"
+    out="$(env -u VIBE_ENGINE -u VIBE_FLOW_BIN -u CLAUDE_PLUGIN_ROOT CLAUDE_PROJECT_DIR="$ALIGNED" PATH="$path" sh "$P4/bin/hook.sh" "$ev" < "$input" 2>&1; echo "rc=$?")"
+    assert_contains "tooling-skill-reliability/5" "aligned no-node $ev blocks ($path)" "$out" "rc=2"
+  done
+  out="$(env -u VIBE_ENGINE -u VIBE_FLOW_BIN -u CLAUDE_PLUGIN_ROOT CLAUDE_PROJECT_DIR="$ALIGNED" PATH="$path" sh "$P4/bin/hook.sh" pre-tool-use-guard < "$WORK/aligned-allowed.json" 2>&1; echo "rc=$?")"
+  assert_contains "tooling-skill-reliability/5" "aligned no-node ordinary write allows ($path)" "$out" "rc=0"
+  mkdir -p "$ALIGNED/.vibe/run/flow/evidence"
+  printf 'ran: test; observed: passed\n' > "$ALIGNED/.vibe/run/flow/evidence/quick.md"
+  out="$(env -u VIBE_ENGINE -u VIBE_FLOW_BIN -u CLAUDE_PLUGIN_ROOT CLAUDE_PROJECT_DIR="$ALIGNED" PATH="$path" sh "$P4/bin/hook.sh" stop-gate < "$WORK/stop.json" 2>&1; echo "rc=$?")"
+  assert_contains "tooling-skill-reliability/5" "aligned no-node stop allows a receipt ($path)" "$out" "rc=0"
+  rm -f "$ALIGNED/.vibe/run/flow/evidence/quick.md"
+done
+rm -f "$ALIGNED/.vibe/run/flow/state.json"
+printf '%s\n' '{"flow":"quick","phase":"verify","feature":null,"updated":"x"}' > "$ALIGNED/router/state.json"
+for path in "$NOBIN" "$FBJQ"; do
+  out="$(env -u VIBE_ENGINE -u VIBE_FLOW_BIN -u CLAUDE_PLUGIN_ROOT CLAUDE_PROJECT_DIR="$ALIGNED" PATH="$path" sh "$P4/bin/hook.sh" stop-gate < "$WORK/stop.json" 2>&1; echo "rc=$?")"
+  assert_contains "tooling-skill-reliability/5" "aligned no-node stop reads legacy cursor ($path)" "$out" "rc=2"
+done
+rm -f "$ALIGNED/router/state.json"
+printf '%s\n' '{"flow":"feature","phase":"design","feature":"demo","updated":"x"}' > "$ALIGNED/.vibe/run/flow/state.json"
+
 out="$(env -u VIBE_ENGINE CLAUDE_PROJECT_DIR="$ALIGNED" sh "$SHIM" delegate-returned < "$WORK/aligned-delegate.json" 2>&1)"
 assert_contains "tooling-skill-reliability/5" "delegate return finds aligned engine and cursor" "$out" "[vibe · delegate returned] feature.design"
 out="$(env -u VIBE_ENGINE CLAUDE_PROJECT_DIR="$ALIGNED" bash "$SRC_ROOT/.claude/hooks/session-start-doctrine.sh" < "$WORK/empty" 2>&1)"
