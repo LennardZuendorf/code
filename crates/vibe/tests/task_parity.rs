@@ -91,7 +91,7 @@ fn bootstrap_matches_install_sh_on_shared_files() {
     fs::create_dir_all(&home).unwrap();
 
     // Both twins carry this repository's own flow data, without the runtime cursor.
-    let flow_src = repo_root().join(".agents/skills/vibe");
+    let flow_src = repo_root().join(".agents/flow");
     let seed = |repo: &Path| {
         let data = repo.join(".agents/skills/vibe");
         copy_tree(&flow_src, &data);

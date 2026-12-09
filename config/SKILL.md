@@ -1,16 +1,11 @@
 ---
 name: config
 description: >-
-  Use this ALWAYS when a request changes agent configuration rather than code: "add an MCP
-  server", "add a skill", "put this rule in every agent's AGENTS.md", "install vibe in this repo",
-  "sync the config", "why does doctor report drift", "make this apply everywhere". It explains the
-  one store at ~/.config/vibe, how install and config sync project it into each host, and the
-  rule: edit the store, then sync — never hand-edit a host file. NOT for spec, flow, review or
-  task work.
+  Change agent configuration, MCP servers, skills, shared instructions or host setup. Use this ALWAYS for the vibe store, install, sync and configuration drift. Start with status and a dry-run, then edit the store and sync. Use flow for workflow setup.
 user-invocable: true
 argument-hint: "[init|import-mcp|status|sync]"
 allowed-tools: Read, Edit, Write, Bash
-compatibility: Requires the vibe binary. macOS and Linux.
+compatibility: Required: vibe. Optional: none.
 ---
 
 # config
@@ -21,6 +16,8 @@ holds your orders.
 </SUBAGENT-STOP>
 
 ## Overview
+
+Start with `vibe config status`, preview with `vibe config sync --dry-run`, then run `vibe config sync` to refresh user projections after editing the store. Refresh a repository projection with `vibe install --local` in that repository.
 
 **Core principle:** one store, many hosts. `~/.config/vibe` is the source; every host's own
 configuration is a projection of it. You edit the store, then run `vibe config sync`. You do not

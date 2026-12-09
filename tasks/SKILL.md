@@ -1,16 +1,11 @@
 ---
 name: task
 description: >-
-  Use this ALWAYS when work spans two or more repositories, or needs its own folder and cursor:
-  `vibe task start` gives it one git worktree per repository, a task-level spec folder outside
-  every repository, and one flow cursor, so an interrupted task resumes. Trigger on "start a
-  task", "work across repos", "open a workspace", "where a task stands", "archive/remove my task",
-  or when the `vibe` root skill routes here. NOT a flow state and NOT a review: the five verbs are
-  deterministic commands.
+  Start, inspect, archive or remove an isolated task workspace. Use this ALWAYS for work across repositories or work needing its own folder and cursor. A task may also contain one repository. This is not a flow state or a review.
 user-invocable: true
 argument-hint: "[start <id>|list|status [<id>]|archive <id>|remove <id>]"
 allowed-tools: Read, Bash
-compatibility: Requires the vibe binary. macOS and Linux.
+compatibility: Required: vibe. Optional: none.
 ---
 
 # task
@@ -20,6 +15,7 @@ compatibility: Requires the vibe binary. macOS and Linux.
 Reach for a task when the work:
 
 - touches **two or more repositories** that must land on one branch, or
+- needs an isolated workspace for one repository, or
 - outlives one session and must **resume** rather than restart, or
 - needs its spec folder **outside** every repository, so no checkout is left half-finished.
 
@@ -44,7 +40,7 @@ vibe task remove <id>
   recent ledger events, and `stale` after 14 days.
 - **`archive`** moves uncommitted spec residue into the primary repository's archive before it
   removes the workspace.
-- **`remove`** refuses only while the workspace is mid-flow or was not made by `start`.
+- **`remove`** refuses only while the workspace is mid-flow or was not made by `start`. It removes the workspace and its worktrees, including dirty and ignored files; inspect them before removal.
 
 An `<id>` matches `^[a-z0-9][a-z0-9-]{0,62}$`; the branch is `task/<id>` unless `--branch` is
 given. Repositories must be registered `vibe-spec` projects. The commands are deterministic:

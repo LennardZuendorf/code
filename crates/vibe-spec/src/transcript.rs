@@ -101,3 +101,88 @@ fn command_names(s: &str) -> impl Iterator<Item = &str> {
         name.strip_prefix('/')
     })
 }
+
+/// Codex records a dedicated skill read as a completed `exec` call and its
+/// matching output. General JavaScript and shell commands are not evidence.
+pub fn loaded_codex(
+    main: &Path,
+    project: &Path,
+    names: &[&str],
+    embedded: Option<(&str, &str)>,
+) -> std::io::Result<bool> {
+    if !names.contains(&"spec") {
+        return Ok(false);
+    }
+    let mut accepted: Vec<(String, String)> = Vec::new();
+    let skill = project.join(".agents/skills/spec/SKILL.md");
+    if let (Some(path), Ok(content)) = (skill.to_str(), std::fs::read_to_string(&skill))
+        && !content.is_empty()
+    {
+        let quoted = format!("'{}'", path.replace('\'', "'\\''"));
+        accepted.push((format!("cat {quoted}"), content.clone()));
+        if path
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+        {
+            accepted.push((format!("cat {path}"), content));
+        }
+    }
+    if let Some((exe, skill)) = embedded
+        && !exe.is_empty()
+        && !skill.is_empty()
+    {
+        let quoted = format!("'{}'", exe.replace('\'', "'\\''"));
+        accepted.push((format!("{quoted} hook print-spec-skill"), skill.to_owned()));
+    }
+    let mut pending = std::collections::HashMap::new();
+    for line in BufReader::new(File::open(main)?).lines() {
+        let line = line?;
+        let Ok(record) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if record["type"] != "response_item" {
+            continue;
+        }
+        let payload = &record["payload"];
+        if payload["type"] == "custom_tool_call"
+            && payload["name"] == "exec"
+            && payload["status"] == "completed"
+        {
+            let Some(input) = payload["input"].as_str() else {
+                continue;
+            };
+            let Some(arg) = input
+                .trim()
+                .strip_prefix("text(await tools.exec_command({cmd:")
+                .and_then(|s| s.strip_suffix("}))"))
+            else {
+                continue;
+            };
+            let Ok(command) = serde_json::from_str::<String>(arg) else {
+                continue;
+            };
+            if let Some((_, expected)) = accepted.iter().find(|(allowed, _)| *allowed == command)
+                && let Some(id) = payload["call_id"].as_str()
+            {
+                pending.insert(id.to_owned(), expected.clone());
+            }
+        } else if payload["type"] == "custom_tool_call_output"
+            && let Some(id) = payload["call_id"].as_str()
+            && let Some(expected) = pending.remove(id)
+            && let Some(items) = payload["output"].as_array()
+            && items.len() == 2
+            && items[0]["type"] == "input_text"
+            && items[0]["text"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("Script completed\n"))
+            && items[1]["type"] == "input_text"
+            && let Some(output) = items[1]["text"].as_str()
+            && let Ok(result) = serde_json::from_str::<Value>(output)
+            && result["exit_code"] == 0
+            && result["output"].as_str() == Some(expected.as_str())
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}

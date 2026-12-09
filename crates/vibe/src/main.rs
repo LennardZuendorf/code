@@ -1,6 +1,6 @@
 //! `vibe`: the v0.5 CLI front door.
 use std::ffi::OsString;
-use std::io;
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -18,6 +18,7 @@ use vibe_core::exit;
 #[command(
     name = "vibe",
     version,
+    long_version = concat!(env!("CARGO_PKG_VERSION"), " (revision ", env!("VIBE_SOURCE_REVISION"), ")"),
     about = "Manage agent configuration and project specifications.",
     arg_required_else_help = true
 )]
@@ -286,6 +287,8 @@ fn host_id(id: &str) -> Result<Harness, String> {
 
 #[derive(Subcommand)]
 enum HookEvent {
+    /// Print the spec skill embedded in the running hook binary.
+    PrintSpecSkill,
     /// Re-project the store and add the session context at session start.
     SessionStart {
         /// The harness that started the session (legacy: the notice only).
@@ -324,6 +327,14 @@ enum HookEvent {
 /// Runs a hook event. `SessionStart` without `--host` keeps the legacy notice-only path.
 fn hook_command(event: HookEvent) -> ExitCode {
     let (host, kind) = match event {
+        HookEvent::PrintSpecSkill => {
+            return match vibe::payload::embedded_spec_skill() {
+                Some(skill) if io::stdout().write_all(skill.as_bytes()).is_ok() => {
+                    ExitCode::SUCCESS
+                }
+                _ => ExitCode::FAILURE,
+            };
+        }
         HookEvent::SessionStart {
             host: None,
             harness,
@@ -502,6 +513,7 @@ fn install_command(
         Ok(d) => d,
         Err(e) => return usage(&format!("current directory: {e}")),
     };
+    let scope_explicit = scope.global || scope.local.is_some();
     let mut scope = match scope_name {
         Some(name) => match install::resolve_scope_named(name, &cwd) {
             Ok(s) => s,
@@ -520,22 +532,53 @@ fn install_command(
     let sel = install::resolve_hosts(&paths, &named, hosts.all, &|name| {
         find_on_path(name, env.var("PATH")).is_some()
     });
-    // The dialogue, when the caller can answer one: ask what and where before anything is
-    // planned. `Enter` takes the same defaults `--yes` accepts, so the two paths agree.
+    let interactive = install::asks(yes, cloud);
     let mut harnesses = (!named.is_empty() || hosts.all).then_some(sel.hosts.clone());
-    let mut explicit = sel.explicit;
-    if !sel.hosts.is_empty() && install::asks(yes, cloud, harnesses.as_deref()) {
+    let explicit = sel.explicit;
+    let mut interactive_eligible = Vec::new();
+    if interactive {
+        let store = match vibe::store::load(&paths) {
+            Ok(store) => store,
+            Err(e) => return refuse(&e.to_string()),
+        };
+        let disabled_store: Vec<_> = sel
+            .hosts
+            .iter()
+            .copied()
+            .filter(|h| !store.config.enabled.get(h).copied().unwrap_or(true))
+            .collect();
+        let eligible: Vec<_> = sel
+            .hosts
+            .iter()
+            .copied()
+            .filter(|h| {
+                !disabled_store.contains(h)
+                    && install::host_eligible(*h, &|name| {
+                        find_on_path(name, env.var("PATH")).is_some()
+                    })
+            })
+            .collect();
+        interactive_eligible = eligible.clone();
         let stdin = io::stdin();
         let mut input = stdin.lock();
-        match install::ask(&sel.hosts, &cwd, &mut input, &mut io::stdout()) {
+        match install::ask_options(
+            install::DialogOptions {
+                detected: &sel.hosts,
+                eligible: &eligible,
+                disabled_store: &disabled_store,
+                cwd: &cwd,
+                initial_scope: scope.clone(),
+                ask_hosts: harnesses.is_none(),
+                ask_scope: scope_name.is_none() && !scope_explicit,
+            },
+            &mut input,
+            &mut io::stdout(),
+        ) {
             Ok(answers) => {
-                if answers.hosts != sel.hosts {
+                if harnesses.is_some() || answers.hosts != sel.hosts {
                     harnesses = Some(answers.hosts);
                 }
                 scope = answers.scope;
-                // A picked host that turns out to have no CLI is skipped with a note, exactly
-                // like a detected one; the dialogue is not an explicit flag.
-                explicit = false;
             }
             Err(e) => return usage(&e),
         }
@@ -560,6 +603,65 @@ fn install_command(
         cloud,
         remote: env.var("CLAUDE_CODE_REMOTE") == Some("true"),
     };
+    if interactive && !dry_run {
+        let mut preview = opts.clone();
+        preview.dry_run = true;
+        if explicit {
+            for host in &sel.hosts {
+                if !interactive_eligible.contains(host) {
+                    let _ = writeln!(
+                        io::stdout(),
+                        "host {} failed — unavailable or disabled",
+                        host.id()
+                    );
+                }
+            }
+            preview.harnesses = Some(interactive_eligible.clone());
+            preview.explicit = false;
+        }
+        let _ = writeln!(
+            io::stdout(),
+            "Selected agents: {}",
+            opts.harnesses
+                .as_deref()
+                .unwrap_or(&sel.hosts)
+                .iter()
+                .map(|h| h.id())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        match &opts.scope {
+            Scope::Global => {
+                let _ = writeln!(
+                    io::stdout(),
+                    "Destination: user store {}",
+                    paths.store_json().display()
+                );
+            }
+            Scope::Local(dir) => {
+                let _ = writeln!(
+                    io::stdout(),
+                    "Destination: {} (also user store and host marketplaces/settings)",
+                    dir.display()
+                );
+            }
+        }
+        let preview_code = cmd::install::install(
+            &paths,
+            preview,
+            "claude",
+            &mut io::stdout(),
+            &mut io::stderr(),
+        );
+        if preview_code != 0 {
+            return code(preview_code);
+        }
+        let stdin = io::stdin();
+        if !install::confirm(&mut stdin.lock(), &mut io::stdout()) {
+            let _ = writeln!(io::stdout(), "Installation cancelled.");
+            return ExitCode::SUCCESS;
+        }
+    }
     code(cmd::install::install(
         &paths,
         opts,

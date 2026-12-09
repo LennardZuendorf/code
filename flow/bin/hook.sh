@@ -1,12 +1,13 @@
 #!/bin/sh
 # Five-tier hook discovery; complete output proves a block, crashes allow.
 set -u
+# shellcheck disable=SC3028
 case ${BASH:-} in */bash) shell=$BASH ;; *) shell=bash ;; esac
 event=${1:-}
 case $event in pre-tool-use-guard|stop-gate|delegate-returned) ;; *) exit 0 ;; esac
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P) || exit 0
 bin=${VIBE_FLOW_BIN:-}
-engine=${VIBE_ENGINE:-${CLAUDE_PROJECT_DIR:-$PWD}/.agents/skills/vibe/engine}
+engine=${VIBE_ENGINE:-${CLAUDE_PROJECT_DIR:-$PWD}/.agents/skills/flow/engine}; [ -n "${VIBE_ENGINE:-}" ] || [ -f "$engine/cli.mjs" ] || engine=${CLAUDE_PROJECT_DIR:-$PWD}/.agents/skills/vibe/engine
 # delegate-returned (conductor-role D5) is node-only: vibe-flow's hook.rs knows just GUARD and STOP, so a binary
 # tier would swallow it. It prints its JSON on stdout and always exits 0; no node means a note, not a failure.
 if [ "$event" = delegate-returned ]; then

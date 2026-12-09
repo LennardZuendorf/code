@@ -226,3 +226,13 @@ assert_contains "cloud-install/13" "setup prose says to commit the AGENTS.md blo
 assert_contains "cloud-install/13" "setup prose names the AGENTS.md block it commits" "$_setup_prose" "${_bt}AGENTS.md${_bt}"
 assert_contains "cloud-install/13" "setup prose writes no hooks or settings into the repo" "$_setup_prose" 'write no hooks or settings into the repo'
 assert_contains "cloud-install/13" "setup prose points at the README cloud recipe" "$_setup_prose" '"Claude Code on the web" recipe'
+# tooling-skill-reliability/7: prose lists every machine transition in order.
+if command -v jq >/dev/null 2>&1; then
+  _transitions="$(mktemp)"
+  jq -r '.states | to_entries[] | "\(.key)|\(.value.next | join(", "))"' "$REPO_ROOT/flow/state-machine.json" > "$_transitions"
+  while IFS='|' read -r _state _next; do
+    _row="$(grep -F "| \`$_state\` |" "$REPO_ROOT/flow/SKILL.md" || true)"
+    assert_contains "tooling-skill-reliability/7" "$_state transitions match machine" "$_row" "| $_next |"
+  done < "$_transitions"
+  rm -f "$_transitions"
+fi

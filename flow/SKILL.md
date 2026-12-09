@@ -1,15 +1,11 @@
 ---
 name: flow
 description: >-
-  Use this ALWAYS once work is inside the vibe flow: it owns the cursor, the 13 states, the three
-  human gates and the per-turn orders. Trigger on any /flow command, any vibe-flow state, "what
-  should I do next", "where are we", "advance/abort the flow", or when the `vibe` root skill
-  routes here. NOT the entry point - the `vibe` skill decides what kind of work this is - and NOT
-  the spec itself: load `spec` for the rules a state writes.
+  Navigate the vibe flow, its cursor, states, gates and per-turn orders. Use this ALWAYS for /flow, a flow state, what to do next, or advancing or aborting work. The vibe skill is the entry point; spec owns the rules a state writes.
 user-invocable: true
 argument-hint: "[setup|strategy|feature|quick]"
 allowed-tools: Read, Edit, Write, Bash
-compatibility: Requires bash + jq. macOS and Linux.
+compatibility: Required: vibe. Optional: bash, jq.
 metadata:
   author: lennarddib
   version: "3.0"
@@ -71,7 +67,7 @@ A Claude Code on the web session starts in a fresh container, so the environment
 
 ## strategy
 
-Strategy owns the spec's rules: principles, requirements, decisions and milestones (D56). This track needs a spec root (`vibe-spec root`); in a spec-less repo it is unavailable until `vibe spec init`. Read the hubs, the decisions index, open `questions/tension-*` notes and lessons, then shape direction through brainstorming. The human approves the direction at the gate. In `strategy.spec`, update the root hubs and rule notes, resolve or carry each tension note, validate, and record a durable lesson when one surfaced.
+Strategy owns the spec's rules: principles, requirements, decisions and milestones (D56). This track needs a spec root (`vibe-spec root`); in a spec-less repo it is unavailable until `vibe spec init`. Read the hubs, the decisions index, open `questions/tension-*` notes and lessons, then shape direction through brainstorming. The human approves the direction at the gate. In `strategy.spec`, update the root hubs and typed area, concept, decision, part, platform, question and tech notes as needed; resolve or carry each tension note, validate, and record a durable lesson when one surfaced.
 
 ## feature
 

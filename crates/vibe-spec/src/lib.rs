@@ -68,6 +68,25 @@ pub use api::{
 };
 use cli::wants_help;
 pub use cli::{run_cli, run_cli_from_process, run_process};
+
+/// Runs the guard for the in-process Codex host adapter. The ordinary CLI never selects
+/// this path from environment variables or hook payload fields.
+pub fn run_codex_guard(
+    runtime: &Runtime,
+    stdin: &[u8],
+    embedded: Option<(&str, &str)>,
+) -> CommandOutput {
+    let cx = execution::Execution::new(runtime);
+    if cx.var_os("SPEC_DIR").is_some() {
+        diag!(
+            &cx,
+            "vibe-spec: SPEC_DIR is ignored; set VIBE_SPEC_ROOT instead"
+        );
+    }
+    let (exit, stdout) = hook::guard(&cx, stdin, hook::GuardHost::Codex(embedded));
+    cx.finish(exit, stdout)
+}
+
 pub use context::{
     BranchId, ContextSelector, ProjectId, RecordId, SpecContext, StorageMode, resolve,
 };

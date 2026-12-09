@@ -2093,6 +2093,7 @@ const PERF_COMMANDS = [
 ];
 
 test('performance budget: every ported command stays under tech.md\'s 150 ms wall-time ceiling', () => {
+  const perfSandbox = makeHookSandbox();
   const control = minOf(() => runCommand(process.execPath, ['-e', '0']));
   const controlMin = control[0];
 
@@ -2102,7 +2103,7 @@ test('performance budget: every ported command stays under tech.md\'s 150 ms wal
   for (const [name, argv] of PERF_COMMANDS) {
     let lastResult;
     const samples = minOf(() => {
-      lastResult = runCli(argv);
+      lastResult = runCli(argv, { cwd: perfSandbox.dir, env: { CLAUDE_PROJECT_DIR: perfSandbox.dir } });
       // A command that CRASHES is fast. Without this the budget would happily
       // certify a broken engine as well within its performance envelope.
       assertEqual(lastResult.code, 0, `\`vibe ${name}\` exited ${lastResult.code} while being timed: ${lastResult.stderr}`);
@@ -2116,6 +2117,8 @@ test('performance budget: every ported command stays under tech.md\'s 150 ms wal
       over.push(`${name}: ${min.toFixed(1)}ms > ${PERF_CEILING_MS}ms (median ${median.toFixed(1)}ms, max ${max.toFixed(1)}ms)`);
     }
   }
+
+  perfSandbox.cleanup();
 
   // "records wall time per command" — the numbers go to the log on every run,
   // pass, fail or skip, so a slow trend is observable before it becomes a

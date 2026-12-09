@@ -961,7 +961,7 @@ fn execute(
             HookEvent::Guard => {
                 let mut stdin = Vec::new();
                 let _ = std::io::Read::read_to_end(input, &mut stdin);
-                hook::guard(&cx, &stdin).0
+                hook::guard(&cx, &stdin, hook::GuardHost::Standalone).0
             }
             HookEvent::Validate => {
                 let mut stdin = Vec::new();

@@ -140,6 +140,16 @@ fn stale_marketplaces(paths: &Paths, remaining: &BTreeSet<String>) -> Result<Vec
 }
 
 /// The marketplace directories that the plugin records still left in `state` point at.
+/// A versioned payload may hold runtime left by a legacy installation.
+fn contains_legacy_runtime(dir: &Path) -> bool {
+    ["claude", "codex", "droid", "omp"].iter().any(|host| {
+        let legacy = dir.join(host).join("skills/vibe");
+        ["state.json", "evidence"]
+            .iter()
+            .any(|name| fs::symlink_metadata(legacy.join(name)).is_ok())
+    })
+}
+
 fn referenced(state: &state::State, going: &[Harness]) -> BTreeSet<String> {
     state
         .owned
@@ -270,25 +280,43 @@ fn run(
     }
     let created = state.owned.created.clone();
     let predicted = dry_run.then(|| {
+        let omp_receipt_remains =
+            proj.edits
+                .iter()
+                .fold(
+                    state.owned.omp_official_marketplace,
+                    |owned, (_, edit)| match edit {
+                        OwnedEdit::OmpOfficialMarketplace { owned } => *owned,
+                        _ => owned,
+                    },
+                );
         (
             dirs_to_remove(paths, &created, &proj),
             referenced(&state, &sel.hosts),
+            omp_receipt_remains,
         )
     });
     let (mut outcome, after) = exec::apply(paths, proj, state, dry_run, claude_bin);
     outcome.notes.extend(notes);
     let state_line = format!("remove {}", paths.state_file().display());
-    if let Some((would_remove, remaining)) = predicted {
+    if let Some((would_remove, remaining, omp_receipt_remains)) = predicted {
         let market = stale_marketplaces(paths, &remaining)?;
-        outcome.applied.extend(
-            market
-                .iter()
-                .map(|d| format!("would remove {}", d.display())),
-        );
+        for dir in market {
+            if contains_legacy_runtime(&dir) {
+                outcome.notes.push(Note::Kept(format!(
+                    "{} (legacy flow runtime)",
+                    dir.display()
+                )));
+            } else {
+                outcome
+                    .applied
+                    .push(format!("would remove {}", dir.display()));
+            }
+        }
         outcome
             .applied
             .extend(would_remove.into_iter().map(|l| format!("would {l}")));
-        if sel.full {
+        if sel.full && !omp_receipt_remains {
             outcome.applied.push(format!("would {state_line}"));
         }
         return Ok(outcome);
@@ -300,6 +328,13 @@ fn run(
     vibe_core::lock::verify_path(&paths.lock_file())?;
     let remaining = referenced(&after, &[]);
     for dir in stale_marketplaces(paths, &remaining)? {
+        if contains_legacy_runtime(&dir) {
+            outcome.notes.push(Note::Kept(format!(
+                "{} (legacy flow runtime)",
+                dir.display()
+            )));
+            continue;
+        }
         fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         outcome.applied.push(format!("remove {}", dir.display()));
     }
@@ -312,7 +347,7 @@ fn run(
     vibe_core::lock::verify_path(&paths.lock_file())?;
     outcome.applied.extend(remove_created_dirs(paths, &created));
     vibe_core::lock::verify_path(&paths.lock_file())?;
-    if sel.full {
+    if sel.full && !after.owned.omp_official_marketplace {
         fs::remove_file(paths.state_file())
             .map_err(|e| format!("{}: {e}", paths.state_file().display()))?;
         outcome.applied.push(state_line);

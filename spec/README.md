@@ -307,3 +307,28 @@ Everything below is the `spec` skill, addressed at runtime under `.agents/skills
 - [the root README](https://github.com/LennardZuendorf/vibe#readme) — the umbrella: the spec/flow split and install.
 - [`flow/README.md`](https://github.com/LennardZuendorf/vibe/blob/main/flow/README.md) — the other half: the state-machine flow.
 - [SKILL.md](SKILL.md) — the canonical rules agents follow.
+
+## Codex guarded writes
+
+When the Codex spec tooth is active, read this project's skill in a dedicated
+`functions.exec` call before editing a guarded spec or plan path:
+
+```javascript
+text(await tools.exec_command({cmd:"cat '/absolute/project/.agents/skills/spec/SKILL.md'"}))
+```
+
+Replace `/absolute/project` with the checkout path. For an apostrophe in that
+path, use `'\\''` inside the JavaScript command string. The call must
+return the complete skill and exit successfully. Batched JavaScript, other
+commands, and tool output alone do not count as a load. Unguarded paths need no
+such evidence. This applies when the installed hook includes Codex read tracking.
+
+For a plugin-only install without that project-local path, use the absolute binary
+path configured in the active Codex hook and read its embedded skill instead:
+
+```javascript
+text(await tools.exec_command({cmd:"'<absolute-hook-binary>' hook print-spec-skill"}))
+```
+
+The binary path must be the one in the active hook, single-quoted with any
+apostrophe escaped as above. The full command output must be returned successfully.

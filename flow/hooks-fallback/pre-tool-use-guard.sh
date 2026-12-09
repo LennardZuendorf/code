@@ -75,6 +75,7 @@ set -euo pipefail
 
 ROOT="${CLAUDE_PROJECT_DIR:-$PWD}"
 DETECT="$ROOT/.agents/skills/vibe/scripts/detect-context.sh"
+[[ -f "$DETECT" ]] || DETECT="$ROOT/.agents/skills/flow/scripts/detect-context.sh"
 WARN_LOG="$ROOT/.agents/skills/vibe/warnings.log"
 
 have_jq() { command -v jq >/dev/null 2>&1; }

@@ -201,14 +201,20 @@ fn words(command: &str) -> Vec<&str> {
         .collect()
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum GuardHost<'a> {
+    Standalone,
+    Codex(Option<(&'a str, &'a str)>),
+}
+
 /// The PreToolUse tooth (P4-R3, P4-R4): `(0|2, stdout)`; stderr is printed here.
-pub fn guard(cx: &crate::api::Execution<'_>, stdin: &[u8]) -> (u8, Vec<u8>) {
+pub fn guard(cx: &crate::api::Execution<'_>, stdin: &[u8], host: GuardHost<'_>) -> (u8, Vec<u8>) {
     let payload = match parse(stdin) {
         Ok(p) => p,
         Err(e) => return allow(cx, &e),
     };
     match managed_context(cx, &payload.cwd) {
-        Ok(Some(context)) => return managed_guard(cx, &payload, &context),
+        Ok(Some(context)) => return managed_guard(cx, &payload, &context, host),
         Ok(None) => {}
         Err(error) => return allow(cx, &error.to_string()),
     }
@@ -261,7 +267,14 @@ pub fn guard(cx: &crate::api::Execution<'_>, stdin: &[u8]) -> (u8, Vec<u8>) {
     let Some(transcript) = payload.transcript.as_deref() else {
         return allow(cx, "the payload has no transcript_path");
     };
-    match crate::transcript::loaded(transcript, payload.agent_id.as_deref(), target.names()) {
+    match loaded_skill(
+        cx,
+        transcript,
+        &root.project,
+        payload.agent_id.as_deref(),
+        target.names(),
+        host,
+    ) {
         Ok(true) => return (0, Vec::new()),
         Ok(false) => {}
         Err(e) => {
@@ -282,6 +295,22 @@ pub fn guard(cx: &crate::api::Execution<'_>, stdin: &[u8]) -> (u8, Vec<u8>) {
             (0, Vec::new())
         }
         Err(e) => allow(cx, &e),
+    }
+}
+
+fn loaded_skill(
+    _cx: &crate::api::Execution<'_>,
+    transcript: &Path,
+    project: &Path,
+    agent: Option<&str>,
+    names: &[&str],
+    host: GuardHost<'_>,
+) -> std::io::Result<bool> {
+    match host {
+        GuardHost::Codex(embedded) => {
+            crate::transcript::loaded_codex(transcript, project, names, embedded)
+        }
+        GuardHost::Standalone => crate::transcript::loaded(transcript, agent, names),
     }
 }
 
@@ -647,6 +676,7 @@ fn managed_guard(
     cx: &crate::api::Execution<'_>,
     payload: &Payload,
     context: &crate::SpecContext,
+    host: GuardHost<'_>,
 ) -> (u8, Vec<u8>) {
     let absolute = |file: &str| {
         if is_absolute(file) {
@@ -679,7 +709,14 @@ fn managed_guard(
     let Some(transcript) = payload.transcript.as_deref() else {
         return allow(cx, "the payload has no transcript_path");
     };
-    match crate::transcript::loaded(transcript, payload.agent_id.as_deref(), target.names()) {
+    match loaded_skill(
+        cx,
+        transcript,
+        context.checkout.as_deref().unwrap_or(&payload.cwd),
+        payload.agent_id.as_deref(),
+        target.names(),
+        host,
+    ) {
         Ok(true) => return (0, Vec::new()),
         Err(error) => return allow(cx, &error.to_string()),
         Ok(false) => {}

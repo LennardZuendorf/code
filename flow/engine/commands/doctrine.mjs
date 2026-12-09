@@ -30,7 +30,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolveSkillsDir } from '../root.mjs';
+import { resolveSkillsDir, isFlowSkill } from '../root.mjs';
 import { extractBlock } from '../blocks.mjs';
 
 // Mirrors bash `$(...)`, which strips ALL trailing newlines from a captured
@@ -59,7 +59,10 @@ export function runDoctrine(skillsDir) {
     return SILENT; // missing skill / SKILL.md — degrade, never fail
   }
 
-  const rawBlock = extractBlock(text, 'vibe:doctrine');
+  let rawBlock = extractBlock(text, 'vibe:doctrine');
+  if (rawBlock === undefined && isFlowSkill(path.join(skillsDir, 'flow'))) {
+    try { rawBlock = extractBlock(fs.readFileSync(path.join(skillsDir, 'flow', 'SKILL.md'), 'utf8'), 'vibe:doctrine'); } catch { /* no aligned flow skill */ }
+  }
   if (rawBlock === undefined) return SILENT; // no opener, or opener with no closer before EOF
 
   const doctrine = stripTrailingNewlines(rawBlock);

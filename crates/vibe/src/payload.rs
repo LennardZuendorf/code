@@ -57,9 +57,14 @@ pub fn embedded_paths() -> Vec<&'static str> {
 }
 
 /// A file of an embedded skill, by path relative to the embedded `skills/` tree
-/// (`vibe/state-machine.json`).
+/// (`flow/state-machine.json`).
 fn skill_asset(rel: &str) -> Option<&'static [u8]> {
     asset(&format!("skills/{rel}")).ok()
+}
+
+/// The spec skill shipped in this binary.
+pub fn embedded_spec_skill() -> Option<&'static str> {
+    std::str::from_utf8(skill_asset("spec/SKILL.md")?).ok()
 }
 
 /// The flow data the binary embeds, for a repository that carries none of its own.
@@ -304,7 +309,42 @@ fn build(vibe_bin: &Path, version: &str) -> Result<Vec<Out>, String> {
 /// prunes anything an older build left behind, so the tree is byte-identical to a fresh one.
 /// Other versions' directories are never touched.
 pub fn materialize(paths: &Paths, vibe_bin: &Path, version: &str) -> Result<PathBuf, String> {
-    let files = build(vibe_bin, version)?;
+    materialize_with_hub(paths, vibe_bin, version, None)
+}
+
+/// Reconcile OMP after hub projection has completed. Only suppress a bundled skill
+/// when the hub actually exposes that name, so a failed link never loses the skill.
+pub fn materialize_with_hub(
+    paths: &Paths,
+    vibe_bin: &Path,
+    version: &str,
+    state: Option<&crate::state::State>,
+) -> Result<PathBuf, String> {
+    let mut files = build(vibe_bin, version)?;
+    if let Some(state) = state {
+        files.retain(|(rel, _, _)| {
+            let Some(rest) = rel.strip_prefix("omp/skills/") else {
+                return true;
+            };
+            let Some((name, _)) = rest.split_once('/') else {
+                return true;
+            };
+            let link = paths.agents_skills.join(name);
+            let ours = fs::read_link(&link).ok().is_some_and(|target| {
+                state.owned.links.iter().any(|(path, recorded)| {
+                    Path::new(path) == link && Path::new(recorded) == target
+                })
+            });
+            let prefix = format!("skills/{name}/");
+            let identical = embedded::EMBEDDED
+                .iter()
+                .filter_map(|(path, bytes, _)| path.strip_prefix(&prefix).map(|tail| (tail, bytes)))
+                .all(|(tail, bytes)| {
+                    fs::read(link.join(tail)).is_ok_and(|actual| actual == *bytes)
+                });
+            !(ours && identical)
+        });
+    }
     let base = paths.plugins_dir().join(version);
     fs::create_dir_all(&base).map_err(|e| format!("{}: {e}", base.display()))?;
 
@@ -399,18 +439,149 @@ fn write_file(dest: &Path, bytes: &[u8], exec: bool) -> Result<(), String> {
     done
 }
 
+/// Reconcile the shared OMP package before a host snapshots it.
+pub fn reconcile_omp(
+    paths: &Paths,
+    bin: &Path,
+    version: &str,
+    state: &crate::state::State,
+    fresh: bool,
+) -> Result<Option<String>, String> {
+    let records: Vec<_> = state
+        .owned
+        .plugin_actions
+        .iter()
+        .filter(|(key, action)| {
+            (*key == "omp" || key.starts_with("omp@"))
+                && action.installed
+                && action.version == version
+                && Path::new(&action.marketplace_dir) == paths.plugins_dir().join(version)
+        })
+        .collect();
+    if !fresh && records.is_empty() {
+        return Ok(None);
+    }
+    materialize_with_hub(paths, bin, version, Some(state))?;
+    let hash = omp_fingerprint(paths, version);
+    for (key, action) in records {
+        let stamp = format!("omp:payload:{key}");
+        if state.targets.get(&stamp) == Some(&hash) {
+            continue;
+        }
+        let mut cmd = std::process::Command::new("omp");
+        cmd.args(["plugin", "install", &action.plugin, "--scope"]);
+        if let Some(repo) = action.scope.strip_prefix("project:") {
+            if !Path::new(repo).is_dir() {
+                continue;
+            }
+            cmd.arg("project").current_dir(repo);
+        } else {
+            cmd.arg("user");
+        }
+        let result = cmd
+            .arg("--force")
+            .output()
+            .map_err(|e| format!("omp refresh: {e}"))?;
+        if !result.status.success() {
+            return Err(format!(
+                "omp refresh {}: {}",
+                action.plugin,
+                String::from_utf8_lossy(&result.stderr).trim()
+            ));
+        }
+    }
+    Ok(Some(hash))
+}
+
+/// Record the effective package for each installed scope after successful host work.
+pub fn stamp_omp(state: &mut crate::state::State, version: &str, hash: &str) -> bool {
+    let keys: Vec<String> = state
+        .owned
+        .plugin_actions
+        .iter()
+        .filter(|(key, action)| {
+            (*key == "omp" || key.starts_with("omp@"))
+                && action.installed
+                && action.version == version
+                && action
+                    .scope
+                    .strip_prefix("project:")
+                    .is_none_or(|repo| Path::new(repo).is_dir())
+        })
+        .map(|(key, _)| format!("omp:payload:{key}"))
+        .collect();
+    let mut changed = false;
+    for key in keys {
+        if state.targets.get(&key).map(String::as_str) != Some(hash) {
+            state.targets.insert(key, hash.to_string());
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Reports unavailable historical scopes without treating unrelated work as failed.
+pub fn missing_omp_scopes(state: &crate::state::State) -> Vec<String> {
+    state
+        .owned
+        .plugin_actions
+        .iter()
+        .filter_map(|(key, action)| {
+            if !(key == "omp" || key.starts_with("omp@")) || !action.installed {
+                return None;
+            }
+            let repo = action.scope.strip_prefix("project:")?;
+            (!Path::new(repo).is_dir())
+                .then(|| format!("omp refresh pending: project {repo} is missing"))
+        })
+        .collect()
+}
+
+/// Fingerprint OMP's packaged skills and shim, excluding legacy runtime files.
+pub fn omp_fingerprint(paths: &Paths, version: &str) -> String {
+    let base = paths.plugins_dir().join(version).join("omp");
+    let mut bytes = Vec::new();
+    for (path, _, _) in embedded::EMBEDDED {
+        if let Some(rel) = path.strip_prefix("skills/") {
+            bytes.extend_from_slice(path.as_bytes());
+            if let Ok(body) = fs::read(base.join("skills").join(rel)) {
+                bytes.extend_from_slice(&(body.len() as u64).to_le_bytes());
+                bytes.extend_from_slice(&body);
+            }
+        }
+    }
+    for rel in ["vibe.ts", "package.json"] {
+        if let Ok(body) = fs::read(base.join(rel)) {
+            bytes.extend_from_slice(&body);
+        }
+    }
+    vibe_core::markers::hash_bytes(&bytes)
+}
+
 /// Removes everything under `dir` that `keep` does not name. Links are removed, not followed.
 fn prune(dir: &Path, keep: &BTreeSet<PathBuf>) -> Result<(), String> {
     let entries = fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     for entry in entries {
         let path = entry.map_err(|e| format!("{}: {e}", dir.display()))?.path();
         let meta = fs::symlink_metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        // Old packages placed the flow skill at `vibe`; runtime files there
+        // are user data even though the surrounding package is refreshed.
+        if path.ends_with("skills/vibe/state.json") || path.ends_with("skills/vibe/evidence") {
+            continue;
+        }
         if keep.contains(&path) {
             if meta.is_dir() {
                 prune(&path, keep)?;
             }
         } else if meta.is_dir() {
-            fs::remove_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            prune(&path, keep)?;
+            if fs::read_dir(&path)
+                .map_err(|e| format!("{}: {e}", path.display()))?
+                .next()
+                .is_none()
+            {
+                fs::remove_dir(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            }
         } else {
             fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         }

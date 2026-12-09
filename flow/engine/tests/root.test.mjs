@@ -1,7 +1,7 @@
 // vibe-spec: literal-file
 // engine/tests/root.test.mjs — engine/root.mjs (js-core/2, R3).
 
-import { mkdirSync, writeFileSync, copyFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, copyFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test, assert, assertEqual, mkTempRoot } from './run.mjs';
@@ -206,26 +206,21 @@ test('resolveVibeDir: self-relative resolves an installed layout to the vibe dir
   }
 });
 
-test('resolveVibeDir: dogfood layout falls back to root + .agents/skills/vibe, which resolves through the flow/ symlink', async () => {
-  // Sanity check against the real, in-repo flow/engine/root.mjs:
-  // self-relative fails here (the skill dir is named "flow", not "vibe"),
-  // so this exercises the fallback. In THIS repo .agents/skills/vibe is a
-  // real symlink to flow/, so reading through the fallback path must land
-  // on the same state-machine.json content as flow/state-machine.json —
-  // proving the fallback isn't just string-equal to the right answer by
-  // luck.
+test('resolveVibeDir: legacy layout resolves the flow symlink', async () => {
   const { resolveVibeDir } = await import(pathToFileURL(ROOT_MJS).href + '?f');
   const prev = process.env.CLAUDE_PROJECT_DIR;
   delete process.env.CLAUDE_PROJECT_DIR;
+  const fixture = mkTempRoot('vibe-legacy-layout-');
   try {
     const repoRoot = path.resolve(path.dirname(ROOT_MJS), '..', '..');
-    const resolved = resolveVibeDir({ cwd: repoRoot });
-    assertEqual(resolved, path.join(repoRoot, '.agents', 'skills', 'vibe'));
-
-    const viaFallback = readFileSync(path.join(resolved, 'state-machine.json'), 'utf8');
-    const viaFlow = readFileSync(path.join(repoRoot, 'flow', 'state-machine.json'), 'utf8');
-    assertEqual(viaFallback, viaFlow, 'fallback path must actually reach the real machine file');
+    mkdirSync(path.join(fixture, '.agents', 'skills'), { recursive: true });
+    symlinkSync(path.join(repoRoot, 'flow'), path.join(fixture, '.agents', 'skills', 'vibe'));
+    const resolved = resolveVibeDir({ cwd: fixture });
+    assertEqual(resolved, path.join(fixture, '.agents', 'skills', 'vibe'));
+    assertEqual(readFileSync(path.join(resolved, 'state-machine.json'), 'utf8'),
+      readFileSync(path.join(repoRoot, 'flow', 'state-machine.json'), 'utf8'));
   } finally {
+    rmSync(fixture, { recursive: true, force: true });
     if (prev !== undefined) process.env.CLAUDE_PROJECT_DIR = prev;
   }
 });

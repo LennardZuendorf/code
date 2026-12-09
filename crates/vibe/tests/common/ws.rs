@@ -14,7 +14,7 @@ use super::{Out, output};
 
 fn real_flow_dir() -> PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    fs::canonicalize(root.join(".agents/skills/vibe")).unwrap()
+    fs::canonicalize(root.join(".agents/flow")).unwrap()
 }
 
 fn copy_tree(src: &Path, dst: &Path) {

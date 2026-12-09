@@ -36,12 +36,12 @@ Know what exists before you read or create files.
 | `docs/spec/` | **Live** — primary source of truth; read every session |
 | `.agents/skills/spec/` | **Live** — spec skill; validation runs `vibe-spec` (`crates/vibe-spec/`) |
 | `AGENTS.md` / `CLAUDE.md` | **Live** — this guide; `CLAUDE.md` → `AGENTS.md` |
-| `.agents/skills/vibe/state-machine.json` | **Present** — static flow definition (data to edit when building flow) |
-| `.agents/skills/vibe/scripts/` | **Legacy** — `set-state.sh`, `detect-context.sh`, etc. Frozen-oracle twins (pinned by `oracles/check.sh`), not shipped; the binary serves `vibe flow …` |
-| `.agents/skills/vibe/state.example.json` | **Present** — template for the cursor file |
-| `.agents/skills/vibe/state.json` | **Often absent** — gitignored runtime cursor; missing is normal |
-| `.agents/skills/vibe/evidence/` (`flow/evidence/`) | **Often absent** — gitignored `*.verify` receipts (`feature-<feature>.md`, `quick.md`); written during verify, missing is normal |
-| `.agents/skills/vibe/` | **Present** — workflow skill (SKILL.md router + phase files) |
+| `.agents/flow/state-machine.json` | **Present** — static flow definition (data to edit when building flow) |
+| `.agents/flow/scripts/` | **Legacy** — `set-state.sh`, `detect-context.sh`, etc. Frozen-oracle twins (pinned by `oracles/check.sh`), not shipped; the binary serves `vibe flow …` |
+| `.agents/flow/state.example.json` | **Present** — template for the cursor file |
+| `.vibe/run/flow/state.json` | **Often absent** — gitignored runtime cursor; missing is normal |
+| `.vibe/run/flow/evidence/` (`flow/evidence/`) | **Often absent** — gitignored `*.verify` receipts (`feature-<feature>.md`, `quick.md`); written during verify, missing is normal |
+| `.agents/skills/flow/` | **Present** — workflow skill (SKILL.md router + phase files) |
 | `.claude/commands/`, `.claude/hooks/`, `.claude/settings.json` | **Present** — this repo's own Claude Code wiring (`/flow` command + legacy hook scripts wired via `settings.json`). The `.claude/hooks/*` scripts are frozen-oracle twins until the compound stage retires them; installs elsewhere use `vibe install` (plugin carries the hooks) |
 | `crates/vibe/payload/`, `crates/vibe/build.rs` | **Live** — the plugin payload the `vibe` binary embeds (Claude, Codex, Droid trees, OpenCode/OMP shims) plus the allowlisted `spec/` and `flow/` skill files |
 | `install.sh` | **Live** — POSIX bootstrapper only: fetches and verifies the `vibe` release tarball; then run `vibe install` |
@@ -60,12 +60,12 @@ Route by **intent**, not by flow cursor.
 | Build a named feature | `docs/superpowers/specs/*-<feature>-design.md` + `docs/superpowers/plans/*-<feature>.md` (default); `docs/spec/features/<feature>/` only as the fallback | per feature Scope |
 | Small bounded fix | the relevant feature spec; a quick fix needs no new doc | minimal |
 | Spec / plan work | `.agents/skills/spec/SKILL.md` | `docs/spec/**` per write rules |
-| Build flow machinery | `docs/spec/tech.md` + `.agents/skills/vibe/` | `.agents/skills/vibe/`, `vibe` skill |
+| Build flow machinery | `docs/spec/tech.md` + `.agents/skills/flow/` | `flow/`, `flow` skill |
 | Build adapters / hooks | `docs/spec/tech.md` + `crates/vibe/` | `crates/vibe/{src,payload,tests}`, `install.sh` |
 | Build AGENTS.md provisioning | `flow/reference/templates/AGENTS.md` | templates, merge scripts |
 | Set up or repair harness | `.agents/skills/vibe/SKILL.md` | `.agents/**`, managed blocks |
 
-`vibe` skill phases are **helpers** for their domains. Read the matching feature spec first;
+`flow` skill phases are **helpers** for their domains. Read the matching feature spec first;
 the skill does not override `docs/spec/`.
 
 ## Target harness
@@ -73,14 +73,14 @@ the skill does not override `docs/spec/`.
 This is the **end-state** the repo is building. Reference the root
 [product.md](docs/spec/product.md) and [tech.md](docs/spec/tech.md) — not for ordinary feature work.
 
-- **Cursor:** `.agents/skills/vibe/state.json` — `{flow, phase, feature, updated}`; create from
+- **Cursor:** `.vibe/run/flow/state.json` — `{flow, phase, feature, updated}`; create from
   `state.example.json` only when testing transitions.
-- **Machine:** `.agents/skills/vibe/state-machine.json` — static states, skills, legal `next`.
+- **Machine:** `.agents/flow/state-machine.json` — static states, skills, legal `next`.
 - **Transitions:** only via `vibe flow state set <flow.phase> [feature]` (`vibe-flow state set` is the same command);
   never edit `state.json` by hand.
 - **Routing:** per-turn orders live in the `vibe` skill (D12, `## Orders` in `SKILL.md`); the machine
   holds the `skill` link, not prose. `vibe flow orders` resolves the current state's orders.
-- **Adapters:** hooks read `.agents/skills/vibe`, not `.claude/state.json`.
+- **Adapters:** hooks read `.agents/flow`, not `.claude/state.json`.
 
 `.claude/` is a runtime adapter — not canonical.
 

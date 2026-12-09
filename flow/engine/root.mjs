@@ -42,7 +42,7 @@ function vendoredVibeDir() {
   const skillsDir = path.dirname(vibeDir);
   const agentsDir = path.dirname(skillsDir);
   const isVendoredLayout =
-    path.basename(vibeDir) === 'vibe' &&
+    ['vibe', 'flow'].includes(path.basename(vibeDir)) &&
     path.basename(skillsDir) === 'skills' &&
     path.basename(agentsDir) === '.agents';
   return isVendoredLayout ? vibeDir : undefined;
@@ -75,7 +75,7 @@ function pluginVibeDir() {
   const vibeDir = path.dirname(__dirname);
   const skillsDir = path.dirname(vibeDir);
   const isPluginLayout =
-    path.basename(vibeDir) === 'vibe' &&
+    ['vibe', 'flow'].includes(path.basename(vibeDir)) &&
     path.basename(skillsDir) === 'skills' &&
     fs.existsSync(path.join(vibeDir, 'SKILL.md'));
   return isPluginLayout ? vibeDir : undefined;
@@ -134,13 +134,20 @@ export function resolveRoot(opts = {}) {
 // still resolves correctly via that symlink. The self-relative leg matches
 // only in a real installed target, where the copy actually IS named
 // `.agents/skills/vibe/engine`.
+export function isFlowSkill(dir) {
+  try { return /^name:\s*flow\s*$/m.test(fs.readFileSync(path.join(dir, 'SKILL.md'), 'utf8')); }
+  catch { return false; }
+}
+
 export function resolveVibeDir(opts = {}) {
   if (opts.vibeDir) return opts.vibeDir;
 
   const selfRelative = selfRelativeVibeDir();
   if (selfRelative) return selfRelative;
 
-  return path.join(resolveRoot(opts), '.agents', 'skills', 'vibe');
+  const root = resolveRoot(opts);
+  const flow = path.join(root, '.agents', 'skills', 'flow');
+  return isFlowSkill(flow) ? flow : path.join(root, '.agents', 'skills', 'vibe');
 }
 
 // The directory containing sibling skills (vibe, spec, ...). Mirrors
@@ -200,6 +207,8 @@ export function resolveCursorRoot(vibeDir) {
       && path.basename(path.dirname(path.dirname(dir))) === '.agents') {
     return path.dirname(path.dirname(path.dirname(dir)));
   }
+  if (path.basename(dir) === 'flow' && path.basename(path.dirname(dir)) === 'skills'
+      && path.basename(path.dirname(path.dirname(dir))) === '.agents') return path.dirname(path.dirname(path.dirname(dir)));
   if (path.basename(dir) === 'flow') return path.basename(path.dirname(dir)) === '.agents'
     ? path.dirname(path.dirname(dir)) : path.dirname(dir);
   return undefined;

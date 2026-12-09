@@ -42,10 +42,19 @@ fn refresh(paths: &Paths) -> Result<Option<String>, String> {
     let bin = common::vibe_bin()?;
     let mut proj = common::project_set(paths, &loaded, &bin, Mode::Hook, &harnesses);
     proj.drop_cli();
-    proj.stamp = Some(Stamp {
-        store_hash: hash,
-        mcp_hash: loaded.state.mcp_hash.clone(),
-    });
+    let omp_installed = loaded
+        .state
+        .owned
+        .plugin_actions
+        .iter()
+        .any(|(key, action)| (key == "omp" || key.starts_with("omp@")) && action.installed);
+    let deferred = omp_installed && proj.defer_shared_skills(&paths.agents_skills);
+    if !deferred {
+        proj.stamp = Some(Stamp {
+            store_hash: hash,
+            mcp_hash: loaded.state.mcp_hash.clone(),
+        });
+    }
     let mut touched: Vec<Harness> = proj
         .items
         .iter()
@@ -70,6 +79,11 @@ fn refresh(paths: &Paths) -> Result<Option<String>, String> {
     }
     let mcp_stale = claude_on && common::mcp_out_of_date(paths, &state);
     if outcome.applied.is_empty() {
+        if deferred {
+            return Ok(Some(
+                "vibe: shared skills need `vibe config sync` to refresh OMP".to_string(),
+            ));
+        }
         return Ok(mcp_stale.then(|| STALE_MCP.to_string()));
     }
     let mut names: Vec<&str> = touched.iter().map(|h| h.id()).collect();
@@ -80,6 +94,9 @@ fn refresh(paths: &Paths) -> Result<Option<String>, String> {
         "vibe: store changed \u{2014} refreshed {}",
         names.join(", ")
     );
+    if deferred {
+        line.push_str("; run `vibe config sync` for shared skills and OMP");
+    }
     if mcp_stale {
         line.push_str("; run `vibe config sync` for Claude MCP");
     }

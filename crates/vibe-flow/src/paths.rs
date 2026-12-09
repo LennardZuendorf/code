@@ -84,7 +84,10 @@ impl FlowPaths {
             Some(path) => absolute(cwd, path),
             None => {
                 let current = root.join(".agents").join("flow");
-                if current.is_dir() {
+                if current.is_dir()
+                    && (current.join("state-machine.json").is_file()
+                        || !legacy_data.join("state-machine.json").is_file())
+                {
                     current
                 } else {
                     legacy_data.clone()
@@ -116,14 +119,14 @@ impl FlowPaths {
     /// True when the flow data comes from the binary: an embedding is set, `--vibe-dir` did
     /// not name a home, and the repository has no data home of its own.
     pub fn uses_embedded(&self) -> bool {
-        self.embedded.is_some() && !self.pinned && !self.data.is_dir()
+        self.embedded.is_some() && !self.pinned && !self.data.join("state-machine.json").exists()
     }
 
     /// The bytes of a data file (`state-machine.json`, `content/policy.json`, `SKILL.md`):
     /// the repository's own, else the embedded copy.
     pub fn read_data(&self, rel: &str) -> std::io::Result<Vec<u8>> {
         if let Some(embedded) = self.embedded.filter(|_| self.uses_embedded()) {
-            return (embedded.0)(&format!("vibe/{rel}"))
+            return (embedded.0)(&format!("flow/{rel}"))
                 .map(<[u8]>::to_vec)
                 .ok_or_else(|| {
                     std::io::Error::new(
@@ -148,6 +151,7 @@ impl FlowPaths {
         self.machine_path().is_file()
             || self.cursor_path().exists()
             || self.legacy_cursor_path().exists()
+            || self.root.join(".agents/flow/state.json").exists()
     }
 
     /// True when the guard and the Stop gate may act: the legacy keystone script exists, or
@@ -155,7 +159,9 @@ impl FlowPaths {
     pub fn flow_enabled(&self) -> bool {
         self.detect_script().exists()
             || (self.uses_embedded()
-                && (self.cursor_path().exists() || self.legacy_cursor_path().exists()))
+                && (self.cursor_path().exists()
+                    || self.legacy_cursor_path().exists()
+                    || self.root.join(".agents/flow/state.json").exists()))
     }
 
     /// The project root.
@@ -237,7 +243,12 @@ impl FlowPaths {
 
     /// The legacy evidence directory the frozen oracle's receipt tooth reads.
     pub fn legacy_evidence_dir(&self) -> PathBuf {
-        self.legacy_data.join("evidence")
+        if !self.legacy_cursor_path().exists() && self.root.join(".agents/flow/state.json").exists()
+        {
+            self.root.join(".agents/flow/evidence")
+        } else {
+            self.legacy_data.join("evidence")
+        }
     }
 
     /// The posix-relative spelling of a sandbox path, `/`-joined, for the
@@ -467,6 +478,7 @@ mod tests {
         assert_eq!(paths.legacy_data_dir(), legacy);
 
         fs::create_dir_all(root.join(".agents").join("flow")).expect("flow data home");
+        fs::write(root.join(".agents/flow/state-machine.json"), "{}").unwrap();
         let paths = FlowPaths::resolve(Some(&root), None, &root, &env);
         assert_eq!(paths.data_dir(), root.join(".agents").join("flow"));
         assert_eq!(paths.legacy_data_dir(), legacy);
@@ -512,7 +524,7 @@ mod tests {
     }
 
     fn embedded_table(rel: &str) -> Option<&'static [u8]> {
-        (rel == "vibe/state-machine.json").then_some(b"{\"from\":\"binary\"}".as_slice())
+        (rel == "flow/state-machine.json").then_some(b"{\"from\":\"binary\"}".as_slice())
     }
 
     #[test]
@@ -536,6 +548,30 @@ mod tests {
         fs::write(root.join(".vibe/run/flow/state.json"), "{}").unwrap();
         assert!(paths.repo_has_flow());
         assert!(paths.flow_enabled());
+    }
+
+    #[test]
+    fn tooling_skill_reliability_5_empty_data_and_flow_cursor() {
+        let root = scratch("empty-flow-router");
+        fs::create_dir_all(root.join(".agents/flow")).unwrap();
+        fs::create_dir_all(root.join(".agents/skills/vibe")).unwrap();
+        fs::write(root.join(".agents/skills/vibe/SKILL.md"), "router").unwrap();
+        let paths = FlowPaths::resolve(Some(&root), None, &root, &Map::new(&[]))
+            .with_embedded(Embedded(embedded_table));
+        assert!(paths.uses_embedded());
+        fs::write(
+            root.join(".agents/flow/state.json"),
+            "{\"flow\":\"quick\",\"phase\":\"verify\"}",
+        )
+        .unwrap();
+        assert_eq!(
+            crate::cursor::read_cursor(&paths).unwrap().state,
+            "quick.verify"
+        );
+        assert_eq!(
+            paths.legacy_evidence_dir(),
+            root.join(".agents/flow/evidence")
+        );
     }
 
     #[test]

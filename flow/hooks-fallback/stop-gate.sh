@@ -80,6 +80,7 @@ runtime_cursor_status() {
 
 ROOT="${CLAUDE_PROJECT_DIR:-$PWD}"
 DETECT="$ROOT/.agents/skills/vibe/scripts/detect-context.sh"
+[[ -f "$DETECT" ]] || DETECT="$ROOT/.agents/skills/flow/scripts/detect-context.sh"
 STATE_FILE="$ROOT/.vibe/run/flow/state.json"
 cursor_status=0
 runtime_cursor_status "$STATE_FILE" || cursor_status=$?

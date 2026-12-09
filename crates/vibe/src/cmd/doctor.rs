@@ -1,7 +1,7 @@
 //! `vibe doctor`: harness CLIs, store, state, lock and per-host findings (see [`checks`]).
 pub mod checks;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -291,6 +291,10 @@ pub fn doctor(paths: &Paths, opts: &DoctorOpts, out: &mut dyn Write, _err: &mut 
                 },
             )),
         }
+        let observations: BTreeMap<_, _> = hosts
+            .iter()
+            .map(|h| (*h, checks::observe(paths, *h, path_var, opts.local)))
+            .collect();
         let inputs = checks::Inputs {
             paths,
             state: &state,
@@ -300,6 +304,7 @@ pub fn doctor(paths: &Paths, opts: &DoctorOpts, out: &mut dyn Write, _err: &mut 
             store: &store,
             cloud,
             cwd: cwd.as_deref(),
+            observations: &observations,
         };
         findings.extend(checks::check(&inputs, &hosts));
         // The same verdict `vibe install` reports, from the same declaration: `installed` is
@@ -314,6 +319,7 @@ pub fn doctor(paths: &Paths, opts: &DoctorOpts, out: &mut dyn Write, _err: &mut 
             None,
             &BTreeSet::new(),
         );
+        tooling::observe_marketplace(&mut rows, &state, &store, &observations, None);
         // In a repository, the marketplace plugins are the user-scope install's business; the
         // project-scope run plans none of them, so doctor does not call them missing there.
         if opts.local.is_some() {
@@ -534,7 +540,7 @@ fn render_rich(style: &Style, path_var: Option<&str>, r: &RichReport, out: &mut 
             match row.status {
                 tooling::Status::Installed | tooling::Status::Present => style.ok(&line),
                 tooling::Status::NotNeeded | tooling::Status::Skipped => style.mute(&line),
-                tooling::Status::Missing => style.warn(&line),
+                tooling::Status::Missing | tooling::Status::Unknown => style.warn(&line),
             }
         );
     }

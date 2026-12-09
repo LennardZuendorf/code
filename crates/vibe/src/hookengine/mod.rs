@@ -279,7 +279,7 @@ fn absolute_in(cwd: &Path, path: &Path) -> PathBuf {
 
 /// Runs one `vibe-spec hook <sub>` over the owner payload. With `root`, the owner sees that
 /// repo as its project: `CLAUDE_PROJECT_DIR` names it.
-fn spec(event: &Event, sub: &str, payload: &[u8], root: Option<&Path>) -> Owned {
+fn spec(host: Harness, event: &Event, sub: &str, payload: &[u8], root: Option<&Path>) -> Owned {
     let mut env: BTreeMap<OsString, OsString> = std::env::vars_os().collect();
     if let Some(root) = root {
         env.insert(
@@ -297,7 +297,25 @@ fn spec(event: &Event, sub: &str, payload: &[u8], root: Option<&Path>) -> Owned 
         OsString::from(sub),
     ];
     let mut input: &[u8] = payload;
-    let out = vibe_spec::run_cli(&argv, &runtime, &mut input);
+    let out = if host == Harness::Codex && sub == "guard" {
+        let exe = std::env::current_exe().ok().map(|exe| {
+            std::env::args_os()
+                .next()
+                .map(PathBuf::from)
+                .filter(|path| {
+                    path.is_absolute()
+                        && std::fs::canonicalize(path).ok() == std::fs::canonicalize(&exe).ok()
+                })
+                .unwrap_or(exe)
+        });
+        let embedded = exe
+            .as_deref()
+            .and_then(Path::to_str)
+            .zip(crate::payload::embedded_spec_skill());
+        vibe_spec::run_codex_guard(&runtime, payload, embedded)
+    } else {
+        vibe_spec::run_cli(&argv, &runtime, &mut input)
+    };
     Owned::from_exit(
         out.exit,
         context_text(&out.stdout),
@@ -397,7 +415,7 @@ fn pre_tool_owners(
     root: Option<&Path>,
 ) -> (Verdict, String) {
     chain(vec![
-        Box::new(|| spec(event, "guard", payload, root)),
+        Box::new(|| spec(host, event, "guard", payload, root)),
         Box::new(|| {
             let paths = flow_paths(event, root);
             flow_owned(if host == Harness::Claude {
@@ -499,12 +517,14 @@ fn per_file(
 }
 
 fn post_tool_owners(
-    _host: Harness,
+    host: Harness,
     event: &Event,
     payload: &[u8],
     root: Option<&Path>,
 ) -> (Verdict, String) {
-    chain(vec![Box::new(|| spec(event, "validate", payload, root))])
+    chain(vec![Box::new(|| {
+        spec(host, event, "validate", payload, root)
+    })])
 }
 
 /// The store re-projection of `vibe hook session-start`: the notice line, when there is one.
@@ -547,21 +567,21 @@ fn repo_owners(
     root: Option<&Path>,
 ) -> (Verdict, String) {
     match kind {
-        Kind::Stop if event.stop_active => {
-            chain(vec![Box::new(|| spec(event, "validate", payload, root))])
-        }
+        Kind::Stop if event.stop_active => chain(vec![Box::new(|| {
+            spec(host, event, "validate", payload, root)
+        })]),
         Kind::Stop => chain(vec![
             Box::new(|| flow_owned(vibe_flow::hook::stop(&flow_paths(event, root), payload))),
-            Box::new(|| spec(event, "validate", payload, root)),
+            Box::new(|| spec(host, event, "validate", payload, root)),
         ]),
         Kind::Prompt if host == Harness::Hermes && event.first_turn => chain(vec![
-            Box::new(|| spec(event, "session-start", payload, root)),
+            Box::new(|| spec(host, event, "session-start", payload, root)),
             Box::new(|| flow_session_start(event, payload, root)),
             Box::new(|| flow_prompt(event, payload, root)),
         ]),
         Kind::Prompt => chain(vec![Box::new(|| flow_prompt(event, payload, root))]),
         Kind::SessionStart => chain(vec![
-            Box::new(|| spec(event, "session-start", payload, root)),
+            Box::new(|| spec(host, event, "session-start", payload, root)),
             Box::new(|| flow_session_start(event, payload, root)),
         ]),
         Kind::PreTool | Kind::PostTool => (Verdict::Pass, String::new()),

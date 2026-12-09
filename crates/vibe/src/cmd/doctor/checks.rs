@@ -1,7 +1,7 @@
 //! The findings `vibe doctor` reports. Every finding has a stable machine name, a severity
 //! and (when it concerns one) a host. Nothing here writes: files are read, and the only
 //! programs run are `<host> plugin list` and `<recorded vibe> --version`.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ use crate::adapters::claude::{
     AGENTS_MD_PLUGIN, INSTRUCTION_FILES_POINTER, INSTRUCTION_FILES_VALUE, claude_md_reaches_agents,
     current_setting,
 };
-use crate::adapters::marketplace::{self, SetChoice};
+use crate::adapters::marketplace::{self, Observation, SetChoice, entries, lists};
 use crate::adapters::{hermes, opencode};
 use crate::cmd::common;
 use crate::paths::{Harness, Paths};
@@ -79,6 +79,8 @@ pub struct Inputs<'a> {
     pub cloud: bool,
     /// The directory doctor runs in, where a repository's own settings are looked up.
     pub cwd: Option<&'a Path>,
+    /// One host-native listing per host, shared by every check.
+    pub observations: &'a BTreeMap<Harness, Observation>,
 }
 
 struct Out {
@@ -249,36 +251,154 @@ fn env_for(paths: &Paths, h: Harness, cmd: &mut Command) {
     };
 }
 
-/// One entry of a plugin listing: the lines that describe the plugin `id`.
-///
-/// Claude prints a block per plugin (`❯ id`, then indented fields, up to a blank line or the
-/// next plugin); Codex, Droid and OMP print one row per plugin, so the entry is that row
-/// alone. A line that holds nothing but the id opens a block.
-fn entries<'a>(listing: &'a str, id: &str) -> Vec<Vec<&'a str>> {
-    let lines: Vec<&str> = listing.lines().collect();
-    let mut out = Vec::new();
-    for (i, line) in lines.iter().enumerate() {
-        let Some(at) = line.find(id) else { continue };
-        let after = line[at + id.len()..].chars().next();
-        if after.is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '_') {
+/// Reads the native host once. A failed query never establishes absence.
+pub fn observe(
+    paths: &Paths,
+    h: Harness,
+    path_var: Option<&str>,
+    repo: Option<&Path>,
+) -> marketplace::Observation {
+    if !marketplace::supports(h) {
+        return marketplace::Observation::Unsupported;
+    }
+    if find_on_path(program(h), path_var).is_none() {
+        return marketplace::Observation::Unavailable(format!("`{}` is not on PATH", program(h)));
+    }
+    let mut cmd = Command::new(program(h));
+    cmd.args(["plugin", "list"]);
+    env_for(paths, h, &mut cmd);
+    if let Some(repo) = repo.filter(|r| r.is_dir()) {
+        cmd.current_dir(repo);
+    }
+    match run(&mut cmd, limit(LIST_TIMEOUT)) {
+        Ok(ran) if ran.ok => marketplace::Observation::Listed(ran.text),
+        Ok(ran) => marketplace::Observation::Unavailable(failed_line(&ran)),
+        Err(e) => marketplace::Observation::Unavailable(e),
+    }
+}
+
+/// Reads a Droid marketplace registration by exact name and returns its native source.
+/// Unknown output and failed commands are errors, never evidence of absence.
+pub fn observe_marketplace_registration(
+    paths: &Paths,
+    h: Harness,
+    path_var: Option<&str>,
+    name: &str,
+) -> Result<Option<String>, String> {
+    if find_on_path(program(h), path_var).is_none() {
+        return Err(format!("`{}` is not on PATH", program(h)));
+    }
+    let mut cmd = Command::new(program(h));
+    cmd.args(["plugin", "marketplace", "list"]);
+    env_for(paths, h, &mut cmd);
+    let ran = run(&mut cmd, limit(LIST_TIMEOUT))?;
+    if !ran.ok {
+        return Err(failed_line(&ran));
+    }
+    if h == Harness::Droid {
+        parse_droid_marketplace(&ran.text, name)
+    } else if h == Harness::Omp {
+        parse_omp_marketplace(&ran.text, name)
+    } else {
+        Err("unsupported marketplace listing".to_string())
+    }
+}
+
+fn parse_omp_marketplace(listing: &str, name: &str) -> Result<Option<String>, String> {
+    let mut lines = listing
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    let Some(header) = lines.next() else {
+        return Err("empty OMP marketplace listing".to_string());
+    };
+    if header == "No marketplaces configured" {
+        return match (lines.next(), lines.next()) {
+            (None, None) | (Some("Add one with: omp plugin marketplace add <source>"), None) => {
+                Ok(None)
+            }
+            _ => Err("unexpected OMP marketplace listing".to_string()),
+        };
+    }
+    if header != "Configured Marketplaces:" {
+        return Err("unrecognized OMP marketplace listing".to_string());
+    }
+    let mut found = None;
+    for line in lines {
+        let Some((row_name, source)) = line.split_once("  ") else {
+            return Err("unrecognized OMP marketplace row".to_string());
+        };
+        let source = source.trim();
+        if row_name.is_empty() || source.is_empty() {
+            return Err("unrecognized OMP marketplace row".to_string());
+        }
+        if row_name == name && found.replace(source.to_string()).is_some() {
+            return Err("duplicate OMP marketplace name".to_string());
+        }
+    }
+    Ok(found)
+}
+
+fn parse_droid_marketplace(listing: &str, name: &str) -> Result<Option<String>, String> {
+    let mut lines = listing
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.trim().is_empty());
+    let Some(header) = lines.next() else {
+        return Err("empty Droid marketplace listing".to_string());
+    };
+    if header == "No marketplaces registered." {
+        return if lines.next().is_none() {
+            Ok(None)
+        } else {
+            Err("unexpected Droid marketplace listing".to_string())
+        };
+    }
+    let Some(source_at) = header.find("SOURCE") else {
+        return Err("unrecognized Droid marketplace listing".to_string());
+    };
+    let Some(plugins_at) = header.find("PLUGINS") else {
+        return Err("unrecognized Droid marketplace listing".to_string());
+    };
+    let Some(display_at) = header.find("DISPLAY NAME") else {
+        return Err("unrecognized Droid marketplace listing".to_string());
+    };
+    if !(header.starts_with("MARKETPLACE") && source_at < plugins_at && plugins_at < display_at) {
+        return Err("unrecognized Droid marketplace listing".to_string());
+    }
+    let mut found = None;
+    let mut previous_target = None;
+    for line in lines {
+        if line
+            .get(..source_at)
+            .is_some_and(|prefix| prefix.trim().is_empty())
+        {
+            if previous_target != Some(false) || line[source_at..].trim().is_empty() {
+                return Err("ambiguous Droid marketplace continuation".to_string());
+            }
             continue;
         }
-        let header = line
-            .trim_start_matches(|c: char| !c.is_alphanumeric())
-            .trim()
-            == id;
-        let mut block = vec![*line];
-        if header {
-            block.extend(
-                lines[i + 1..]
-                    .iter()
-                    .take_while(|l| !l.trim().is_empty() && !l.contains('@'))
-                    .take(8),
-            );
+        let fields = (
+            line.get(..source_at),
+            line.get(source_at..plugins_at),
+            line.get(plugins_at..display_at),
+            line.get(display_at..),
+        );
+        let (Some(row_name), Some(source), Some(count), Some(_)) = fields else {
+            return Err("unrecognized Droid marketplace row".to_string());
+        };
+        if row_name.trim().is_empty()
+            || source.trim().is_empty()
+            || count.trim().parse::<usize>().is_err()
+        {
+            return Err("unrecognized Droid marketplace row".to_string());
         }
-        out.push(block);
+        previous_target = Some(row_name.trim() == name);
+        if row_name.trim() == name && found.replace(source.trim().to_string()).is_some() {
+            return Err("duplicate Droid marketplace name".to_string());
+        }
     }
-    out
+    Ok(found)
 }
 
 /// True when the listing says the plugin `id` is installed but not enabled.
@@ -408,43 +528,33 @@ fn plugin_checks(c: &Inputs, h: Harness, key: &str, project: Option<&Path>, o: &
         );
         return;
     }
-    let mut cmd = Command::new(program(h));
-    cmd.args(["plugin", "list"]);
-    env_for(c.paths, h, &mut cmd);
-    if let Some(repo) = project.filter(|r| r.is_dir()) {
-        cmd.current_dir(repo);
-    }
-    match run(&mut cmd, limit(LIST_TIMEOUT)) {
-        Err(e) => o.fail(
-            "plugin-list-failed",
-            h,
-            format!("`{} plugin list`: {e}", program(h)),
-        ),
-        Ok(ran) if !ran.ok => o.fail(
-            "plugin-list-failed",
-            h,
-            format!("`{} plugin list` {}", program(h), failed_line(&ran)),
-        ),
-        Ok(ran) if !ran.text.contains(&a.plugin) => o.fail(
+    match c.observations.get(&h) {
+        Some(Observation::Listed(listing)) if !lists(listing, &a.plugin) => o.fail(
             "plugin-not-listed",
             h,
             format!(
-                "`{} plugin list` does not show {} \u{2014} run `vibe install --{}`",
+                "`{} plugin list` does not show {} — run `vibe install --{}`",
                 program(h),
                 a.plugin,
                 h.id()
             ),
         ),
-        Ok(ran) => {
-            if listed_disabled(&ran.text, &a.plugin) {
+        Some(Observation::Listed(listing)) => {
+            if listed_disabled(listing, &a.plugin) {
                 o.fail(
                     "plugin-disabled",
                     h,
                     format!("{} is installed but disabled in {}", a.plugin, program(h)),
                 );
             }
-            scope_checks(c, h, a, &ran.text, o);
+            scope_checks(c, h, a, listing, o);
         }
+        Some(Observation::Unavailable(e)) => o.fail(
+            "plugin-list-failed",
+            h,
+            format!("`{} plugin list`: {e}", program(h)),
+        ),
+        _ => {}
     }
 }
 
@@ -979,21 +1089,18 @@ fn extras_checks(c: &Inputs, h: Harness, o: &mut Out) {
         }
         return;
     }
-    let mut cmd = Command::new(program(h));
-    cmd.args(["plugin", "list"]);
-    env_for(c.paths, h, &mut cmd);
-    match run(&mut cmd, limit(LIST_TIMEOUT)) {
-        Ok(ran) if ran.ok => {
+    match c.observations.get(&h) {
+        Some(Observation::Listed(listing)) => {
             for id in want {
                 let plugin = format!("{id}@{}", marketplace::MARKETPLACE);
-                if ran.text.contains(&plugin) {
+                if marketplace::lists_user(h, listing, &plugin) {
                     o.note("plugin-installed", h, format!("{plugin} is installed"));
                 } else {
                     o.warn(
                         "plugin-missing",
                         h,
                         format!(
-                            "`{} plugin list` does not show {plugin} \u{2014} run `vibe install --{}`",
+                            "`{} plugin list` does not show {plugin} — run `vibe install --{}`",
                             program(h),
                             h.id()
                         ),
@@ -1001,16 +1108,12 @@ fn extras_checks(c: &Inputs, h: Harness, o: &mut Out) {
                 }
             }
         }
-        Ok(ran) => o.warn(
-            "plugin-list-failed",
-            h,
-            format!("`{} plugin list` {}", program(h), failed_line(&ran)),
-        ),
-        Err(e) => o.warn(
+        Some(Observation::Unavailable(e)) if !reported(o, "plugin-list-failed", h) => o.warn(
             "plugin-list-failed",
             h,
             format!("`{} plugin list`: {e}", program(h)),
         ),
+        _ => {}
     }
 }
 
@@ -1325,23 +1428,18 @@ fn host_checks(c: &Inputs, h: Harness, o: &mut Out) {
             "the Droid tool matchers (Edit|Create|ApplyPatch|Execute) come from its docs and were not verified against a live run".into(),
         ),
         Harness::Omp => {
-            // Both copies must be visible: the plugin's own skills, and a hub link vibe made.
-            let own = c
-                .state
-                .owned
-                .plugin_actions
-                .get(&plugin_key(h, c.repo))
-                .is_some_and(|a| a.installed && Path::new(&a.marketplace_dir).join("omp/skills").is_dir());
-            let hub = c.state.owned.links.iter().any(|(p, _)| {
-                Path::new(p).parent() == Some(c.paths.agents_skills.as_path())
-                    && fs::symlink_metadata(p).is_ok()
-            });
-            if own && hub {
-                o.warn(
-                    "omp-duplicate-skills",
-                    h,
-                    "OMP sees vibe's skills twice: from the plugin and from the shared ~/.agents/skills hub".into(),
-                );
+            if let Some(action) = c.state.owned.plugin_actions.get(&plugin_key(h, c.repo))
+                && action.installed
+            {
+                let plugin = Path::new(&action.marketplace_dir).join("omp/skills");
+                for name in ["vibe", "flow", "spec", "review", "task", "config"] {
+                    let a = plugin.join(name).join("SKILL.md");
+                    let b = c.paths.agents_skills.join(name).join("SKILL.md");
+                    if a.is_file() && b.is_file() {
+                        o.warn("omp-duplicate-skills", h,
+                            format!("OMP sees {name} twice: {} and {}", a.display(), b.display()));
+                    }
+                }
             }
         }
         _ => {}
@@ -1419,4 +1517,62 @@ pub fn check(c: &Inputs, hosts: &[Harness]) -> Vec<Finding> {
     instruction_reach_checks(c, &mut o);
     cloud_hint(c, hosts, &mut o);
     o.list
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod marketplace_registration_tests {
+    use super::{parse_droid_marketplace, parse_omp_marketplace};
+
+    #[test]
+    fn droid_native_table_distinguishes_name_and_source_with_spaces() {
+        let listing = "MARKETPLACE              SOURCE                                     PLUGINS  DISPLAY NAME\na space                  local:/tmp/vibe-droid-native/a space             0  space\nclaude-plugins-official  github:anthropics/claude-plugins-official      316  —\n";
+        assert_eq!(
+            parse_droid_marketplace(listing, "claude-plugins-official")
+                .unwrap()
+                .as_deref(),
+            Some("github:anthropics/claude-plugins-official")
+        );
+        assert_eq!(
+            parse_droid_marketplace(listing, "a space")
+                .unwrap()
+                .as_deref(),
+            Some("local:/tmp/vibe-droid-native/a space")
+        );
+        assert_eq!(
+            parse_droid_marketplace("No marketplaces registered.\n", "x").unwrap(),
+            None
+        );
+        assert!(parse_droid_marketplace("unrecognized", "x").is_err());
+        assert!(
+            parse_droid_marketplace("MARKETPLACE  SOURCE  PLUGINS  DISPLAY NAME\nbroken", "x")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn droid_wrapped_unrelated_source_does_not_hide_official_marketplace() {
+        let listing = "MARKETPLACE              SOURCE                                                PLUGINS  DISPLAY NAME\n0.5.0                    local:/tmp/vibe-droid-native/clean-home/.local/share        1  vibe\n                         /vibe/plugins/0.5.0\nclaude-plugins-official  github:anthropics/claude-plugins-official                 316  —\n";
+        assert_eq!(
+            parse_droid_marketplace(listing, "claude-plugins-official")
+                .unwrap()
+                .as_deref(),
+            Some("github:anthropics/claude-plugins-official")
+        );
+        assert!(parse_droid_marketplace(listing, "0.5.0").is_err());
+    }
+
+    #[test]
+    fn omp_native_table_preserves_spaces_in_source() {
+        assert_eq!(
+            parse_omp_marketplace("Configured Marketplaces:\n  name  /tmp/a space\n", "name")
+                .unwrap()
+                .as_deref(),
+            Some("/tmp/a space")
+        );
+        assert_eq!(
+            parse_omp_marketplace("No marketplaces configured\n", "name").unwrap(),
+            None
+        );
+    }
 }

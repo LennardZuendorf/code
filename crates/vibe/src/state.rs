@@ -25,8 +25,11 @@ pub struct Owned {
     /// The plugin installs vibe ran through a host's own plugin CLI, by [`plugin_key`].
     pub plugin_actions: BTreeMap<String, PluginAction>,
     /// Plugins vibe installed from the official marketplace, by harness id, as
-    /// `<id>@<marketplace>` sorted.
+    /// `<id>@<marketplace>` sorted. An empty list records a successful marketplace registration
+    /// without claiming any plugin or ownership of the marketplace.
     pub extra_plugins: BTreeMap<String, Vec<String>>,
+    /// A successful OMP official marketplace registration made by vibe.
+    pub omp_official_marketplace: bool,
     /// The settings keys vibe wrote into a host's own settings file, by `<host>:<name>`
     /// (`claude:instructionFiles`). Uninstall removes one only while its value is unchanged.
     pub settings: BTreeMap<String, SettingRecord>,
@@ -99,6 +102,7 @@ impl std::fmt::Debug for Owned {
             .field("created", &self.created)
             .field("plugin_actions", &self.plugin_actions)
             .field("extra_plugins", &self.extra_plugins)
+            .field("omp_official_marketplace", &self.omp_official_marketplace)
             .field("settings", &self.settings)
             .field("blocks", &self.blocks)
             .finish()
@@ -323,6 +327,11 @@ fn parse(root: &Value) -> Result<State, String> {
                 .insert(host.to_string(), strings(list, "owned.extra_plugins")?);
         }
     }
+    if let Some(v) = owned.get("omp_official_marketplace") {
+        state.owned.omp_official_marketplace = v
+            .as_bool()
+            .ok_or("\"owned.omp_official_marketplace\" must be a boolean")?;
+    }
     if let Some(v) = owned.get("settings") {
         state.owned.settings = settings(v)?;
     }
@@ -422,6 +431,9 @@ pub fn to_value(state: &State) -> Value {
             .map(|(h, ids)| (h.as_str(), string_array(ids)))
             .collect());
         owned_fields.push(("extra_plugins", extras));
+    }
+    if state.owned.omp_official_marketplace {
+        owned_fields.push(("omp_official_marketplace", Value::Bool(true)));
     }
     if !state.owned.settings.is_empty() {
         let entries = obj(state
@@ -535,13 +547,20 @@ impl State {
                 }
             },
             OwnedEdit::ExtraPlugins { host, plugins } => {
-                if plugins.is_empty() {
-                    self.owned.extra_plugins.remove(host.id());
-                } else {
+                if !plugins.is_empty() || self.owned.extra_plugins.contains_key(host.id()) {
                     self.owned
                         .extra_plugins
                         .insert(host.id().to_string(), plugins);
                 }
+            }
+            OwnedEdit::ExtraMarketplaceRegistered { host } => {
+                self.owned
+                    .extra_plugins
+                    .entry(host.id().to_string())
+                    .or_default();
+            }
+            OwnedEdit::OmpOfficialMarketplace { owned } => {
+                self.owned.omp_official_marketplace = owned;
             }
             OwnedEdit::Setting { key, record } => match record {
                 Some(r) => {
@@ -598,6 +617,7 @@ impl State {
             || (h == Harness::Claude && !o.mcp_claude.is_empty())
             || o.mcp_names.get(id).is_some_and(|n| !n.is_empty())
             || o.extra_plugins.get(id).is_some_and(|l| !l.is_empty())
+            || (h == Harness::Omp && o.omp_official_marketplace)
             || self
                 .targets
                 .keys()
@@ -615,6 +635,7 @@ impl State {
             + o.created.len()
             + o.plugin_actions.len()
             + o.extra_plugins.values().map(Vec::len).sum::<usize>()
+            + usize::from(o.omp_official_marketplace)
             + o.settings.len()
             + o.blocks.len()
             + self.targets.len()

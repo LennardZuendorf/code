@@ -58,7 +58,19 @@ pub fn read_cursor(paths: &FlowPaths) -> Result<Cursor, String> {
         crate::runtime::read(paths)?;
     }
     let new_path = paths.cursor_path();
-    for path in [&new_path, &paths.legacy_cursor_path()] {
+    let flow_cursor = paths.root().join(".agents/flow/state.json");
+    for path in [&new_path, &paths.legacy_cursor_path(), &flow_cursor] {
+        // A task workspace can retain its flow link after its worktree was removed.
+        // This optional fallback cannot contain a cursor when that target is gone.
+        if path == &flow_cursor {
+            let parent = paths.root().join(".agents/flow");
+            if std::fs::symlink_metadata(&parent).is_ok_and(|m| m.file_type().is_symlink())
+                && std::fs::metadata(&parent)
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            {
+                continue;
+            }
+        }
         if regular_file_absent(path).map_err(|reason| malformed(path, &reason))? {
             continue;
         }

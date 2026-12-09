@@ -235,3 +235,79 @@ fn readme_lists_the_github_hosts() {
         assert!(section.contains(h), "recipe section lacks {h:?}");
     }
 }
+
+// tooling-skill-reliability/4: custom target directories are builds; copied binaries are installs.
+#[test]
+fn build_detection_uses_actual_profile_location() {
+    let exe = std::path::Path::new(env!("CARGO_BIN_EXE_vibe"));
+    assert!(vibe::cmd::common::in_build_dir(exe), "{}", exe.display());
+    assert!(vibe::cmd::common::in_build_dir(
+        &exe.canonicalize().unwrap()
+    ));
+    assert!(!vibe::cmd::common::in_build_dir(std::path::Path::new(
+        "/tmp/target/installed/vibe"
+    )));
+}
+
+// tooling-skill-reliability/4: the extended version identifies a source build.
+#[test]
+fn long_version_reports_revision_when_available() {
+    let output = Command::new(env!("CARGO_BIN_EXE_vibe"))
+        .arg("--version")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("revision"), "{text}");
+}
+
+// tooling-skill-reliability/4: the pinned bootstrap script also pins the release it installs.
+#[test]
+fn release_recipe_pins_installed_version() {
+    let text = readme();
+    assert!(text.contains("v0.5.0/install.sh | sh -s -- --version 0.5.0"));
+}
+
+#[path = "../build_path.rs"]
+mod build_path;
+
+// tooling-skill-reliability/4: both Cargo layouts and split roots map to artifacts.
+#[test]
+fn cargo_build_layout_maps_to_artifact_profile() {
+    use std::path::Path;
+    assert_eq!(
+        build_path::profile_dir(Path::new("/cargo/target/debug/build/vibe-hash/out")).as_deref(),
+        Some(Path::new("/cargo/target/debug"))
+    );
+    assert_eq!(
+        build_path::profile_dir(Path::new("/cargo/intermediates/debug/build/vibe/hash/out"))
+            .as_deref(),
+        Some(Path::new("/cargo/intermediates/debug"))
+    );
+    assert_eq!(
+        build_path::profile_dir(Path::new(
+            "/cargo/intermediates/aarch64-linux/release/build/vibe/hash/out"
+        ))
+        .as_deref(),
+        Some(Path::new("/cargo/intermediates/aarch64-linux/release"))
+    );
+    assert!(build_path::profile_dir(Path::new("/wrong/out")).is_none());
+}
+
+// tooling-skill-reliability/4: only Cargo's profile marker, not a directory name, proves a split build.
+#[test]
+fn cargo_artifact_marker_is_scoped_to_its_profile() {
+    let root = scratch("artifact-profile");
+    let target = root.join("target");
+    let profile = target.join("debug");
+    let deps = profile.join("deps");
+    let relocated = root.join("installed");
+    fs::create_dir_all(&deps).unwrap();
+    fs::create_dir_all(&relocated).unwrap();
+    assert!(!vibe::cmd::common::in_build_dir(&target.join("vibe")));
+    assert!(!vibe::cmd::common::in_build_dir(&relocated.join("vibe")));
+    fs::write(profile.join(".cargo-artifact-lock"), "").unwrap();
+    assert!(vibe::cmd::common::in_build_dir(&profile.join("vibe")));
+    assert!(vibe::cmd::common::in_build_dir(&deps.join("vibe")));
+    assert!(!vibe::cmd::common::in_build_dir(&target.join("vibe")));
+    assert!(!vibe::cmd::common::in_build_dir(&relocated.join("vibe")));
+}

@@ -24,9 +24,9 @@ _find_repo_root() {
   return 1
 }
 REPO_ROOT="$(_find_repo_root)" || { echo "cannot locate repo root (.spec/.git)" >&2; exit 1; }
-MERGE="$REPO_ROOT/.agents/skills/vibe/scripts/merge-agents.sh"
-TEMPLATE="$REPO_ROOT/.agents/skills/vibe/reference/templates/AGENTS.md"
-ADAPTERS_JSON="$REPO_ROOT/.agents/skills/vibe/reference/adapters.json"
+MERGE="$REPO_ROOT/.agents/flow/scripts/merge-agents.sh"
+TEMPLATE="$REPO_ROOT/.agents/flow/reference/templates/AGENTS.md"
+ADAPTERS_JSON="$REPO_ROOT/.agents/flow/reference/adapters.json"
 
 # F7: set-state.sh hands the write to `vibe-flow` whenever that binary is on
 # PATH — the binary is the one gate (D27). These fixtures drive the FALLBACK
