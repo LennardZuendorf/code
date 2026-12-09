@@ -5,7 +5,7 @@
   <img src="docs/img/banner.gif" alt="Vibe Kit: vibe coding with structure." width="100%">
 </picture>
 
-[![status](https://img.shields.io/badge/status-v0.5.0-D4FF00?style=flat&labelColor=0A0A0C&color=D4FF00)](CHANGELOG.md)
+[![status](https://img.shields.io/badge/status-v0.6.0-D4FF00?style=flat&labelColor=0A0A0C&color=D4FF00)](CHANGELOG.md)
 [![license](https://img.shields.io/badge/license-MIT-D4FF00?style=flat&labelColor=0A0A0C&color=D4FF00)](LICENSE)
 [![built with](https://img.shields.io/badge/built%20with-rust-D4FF00?style=flat&labelColor=0A0A0C&color=D4FF00)](#install)
 
@@ -42,7 +42,7 @@ The script is the automatic path for machines with no checkout (and what the clo
 script runs). This pinned command installs release 0.5.0, whose installer predates the dialog described above. It installs the binary only; `vibe install` does the wiring:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/LennardZuendorf/vibe/v0.5.0/install.sh | sh -s -- --version 0.5.0
+curl -fsSL https://raw.githubusercontent.com/LennardZuendorf/vibe/v0.6.0/install.sh | sh -s -- --version 0.5.0
 vibe install
 ```
 

@@ -8,6 +8,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-09 — install and skill discovery, made reliable (vibe#192–#211)
+
+The release where the install path stops lying. Every change here makes something that
+reported success stop reporting success when it isn't — including two gates that were
+deciding correctly and exiting the wrong way.
+
+### Added
+
+- **`vibe install` shows you what it will do, then asks.** It detects supported agents,
+  preselects the eligible ones, and shows the scope and every destination before writing.
+  Unattended runs and explicit host selections still work without a prompt. (#210)
+- **`vibe install` installs the tooling its skills assume.** One manifest declares the
+  shipped `vibe-spec`/`vibe-flow` links, the `superpowers` and `feature-dev` marketplace
+  plugins, and `bash`/`jq`/`git` on `PATH`; install writes the union for the **detected**
+  harnesses and reports every item, and `doctor` reads the same manifest, so the two
+  cannot disagree. Closes #195. (#199)
+- **Releases publish themselves.** The release workflow renders the Homebrew formula from
+  the assets it just built and opens the tap PR, refusing to move the tap backwards. (#208)
+- **Every release now proves it installs.** `clean-install.yml` fires on
+  `release: published`, running the published tarball through `install.sh`, `doctor`,
+  re-install and uninstall on both `ubuntu-latest` and `macos-latest`. Before this it had
+  run zero times in its existence. (#200)
+
+### Changed
+
+- **Missing, user-owned and Vibe-owned plugins are three different things now.** Install
+  and doctor read native plugin listings instead of inferring, and a filtered install
+  preserves every tool you did not select. (#210)
+- **Host lifecycle follows each host's own rules.** Droid reuses an existing official
+  marketplace registration after checking its source; OMP records when Vibe created the
+  registration and uninstalls through OMP's own command after checking its dependencies. (#210)
+- **The six packaged skill directories match their public names**, and OMP discovers one
+  copy of each. Existing installs keep their cursor and evidence. (#210)
+- **Runtime state moved under `.vibe/run/`**, so the repo ignore is one line instead of
+  four files that each went stale as the runtime grew. Existing installs migrate, and a
+  `.vibe/install-state.json` from the old layout still uninstalls. (#203)
+- `vibe review`'s "engine missing" message names the real remedy — install from a vibe
+  release — instead of pointing at `PATH`, where `npm i -g vibe-flow` is a stranger's
+  package. (#205)
+
+### Fixed
+
+- **The hook failed open on every real guard block when the Rust `vibe-flow` was on
+  `PATH`.** `flow/bin/hook.sh` proves a block by its exact bytes, and its guard proof was
+  pinned to the engine's hint line while the port deliberately prints its own — so the shim
+  rejected a block it had just printed and exited 0. The guard *decided* correctly and the
+  proof allowed the write: the worst shape a gate can take. Both exact hints are accepted
+  now, still one line, still no third. (#209)
+- **`vibe review` refused a foreign `vibe-flow` and then stopped running candidates at
+  all.** Identity comes from the file — same device and inode as the running executable, or
+  a byte-identical copy — with a 2-second bounded probe reserved for a sibling in the
+  install directory. A `PATH` candidate is refused **without being executed**, which
+  matters because the obvious fix for our own error message was an npm package belonging to
+  someone else. (#204, #207)
+- **Two `serde_json` advisories** (`RUSTSEC-2026-0649`, `-0650`) made `cargo deny` fail
+  every PR; bumped to 1.0.157. (#202)
+- **The repo ignore can no longer hide committed config.** `.vibe/spec.json` is tracked and
+  written by `vibe install --local`; a pin asserts the runtime paths are ignored and the
+  committed ones are not. (#198)
+
+### CI
+
+- Suites sharded into six parallel jobs; the monolith was 20.5 minutes and set the critical
+  path. (#192)
+- An acceptance check that silently did not run in CI now says `SKIP … did NOT run (NOT a
+  pass)` instead of vanishing from the log. (#210)
+
 ## [0.5.0] - 2026-12-06 — six capabilities, one config store (vibe#163–#191)
 
 The release where the toolkit stops being four skills and a binary and becomes a
