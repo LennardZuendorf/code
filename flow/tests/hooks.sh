@@ -335,6 +335,36 @@ assert_contains "f6/fail-safe" "CONTROL: the same corrupt policy still allows an
 assert_not_contains "f6/fail-safe" "CONTROL: the corrupt policy did not become a block-everything guard" "$out" "BLOCKED"
 
 echo ""
+echo "=== f6/port-shape — the shim proves the port's own guard block, and only that ==="
+# hook.rs re-points the block hint at `vibe flow state set` on purpose (design 7,
+# pinned in tests/parity/flow.json) while the engine and the bash fallback still
+# print `set-state.sh`. The shim proves a block by its exact bytes, so its gate
+# must carry BOTH wordings: with only the old one, a real port block was relayed
+# as text and the hook exited 0 — a guarded write went through.
+mk_guard_block() { # <hint> [third-line]
+  { echo '#!/bin/sh'
+    echo 'echo "vibe-guard: BLOCKED — docs/spec/lessons.md is writable only during feature.compound (current: idle)"'
+    echo "echo \"$1\""
+    [ -n "${2:-}" ] && echo "echo \"$2\""
+  } > "$WORK/bin6/vibe-flow"
+  chmod +x "$WORK/bin6/vibe-flow"
+}
+mk_guard_block "vibe-guard: transition with set-state.sh, or edit within the current state's write rules."
+out="$(run_shim "$P6" "$WORK/bin6:$HOSTPATH" pre-tool-use-guard "$WORK/guard.json")"
+assert_contains "f6/port-shape" "the engine/fallback wording exits 2" "$out" "rc=2"
+assert_contains "f6/port-shape" "the engine/fallback block is relayed" "$out" "vibe-guard: BLOCKED —"
+mk_guard_block "vibe-guard: transition with vibe flow state set, or edit within the current state's write rules."
+out="$(run_shim "$P6" "$WORK/bin6:$HOSTPATH" pre-tool-use-guard "$WORK/guard.json")"
+assert_contains "f6/port-shape" "the port's own wording exits 2 (it used to exit 0, fail-open)" "$out" "rc=2"
+assert_contains "f6/port-shape" "the port's block is relayed" "$out" "vibe-guard: BLOCKED —"
+mk_guard_block "vibe-guard: transition with vibe flow state set, or edit within the current state's write rules." "vibe-guard: an unproved third line"
+out="$(run_shim "$P6" "$WORK/bin6:$HOSTPATH" pre-tool-use-guard "$WORK/guard.json")"
+assert_contains "f6/port-shape" "CONTROL: a third line after a known hint is not a proved block" "$out" "rc=0"
+mk_guard_block "vibe-guard: transition with some other writer"
+out="$(run_shim "$P6" "$WORK/bin6:$HOSTPATH" pre-tool-use-guard "$WORK/guard.json")"
+assert_contains "f6/port-shape" "CONTROL: an unknown hint wording is not a proved block" "$out" "rc=0"
+
+echo ""
 echo "=== f6/shim — nameless and unknown events read no stdin ==="
 mkfifo "$WORK/fifo"
 sleep 15 > "$WORK/fifo" &

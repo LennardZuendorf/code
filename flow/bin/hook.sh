@@ -34,7 +34,7 @@ if { [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ]; } && printf '%s\n' "$out" | {
   IFS= read -r first || exit 1
   case $first in
     block:?*) ! IFS= read -r rest ;;
-    "vibe-guard: BLOCKED — "?*) if IFS= read -r rest; then [ "$rest" = "vibe-guard: transition with set-state.sh, or edit within the current state's write rules." ] && ! IFS= read -r rest; fi ;;
+    "vibe-guard: BLOCKED — "?*) if IFS= read -r rest; then { [ "$rest" = "vibe-guard: transition with set-state.sh, or edit within the current state's write rules." ] || [ "$rest" = "vibe-guard: transition with vibe flow state set, or edit within the current state's write rules." ]; } && ! IFS= read -r rest; fi ;;
     "vibe-gate: BLOCKED — "?*) while IFS= read -r rest; do case $rest in "  "?*) ;; *) exit 1 ;; esac; done ;;
     *) exit 1 ;;
   esac

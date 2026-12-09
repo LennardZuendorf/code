@@ -143,7 +143,7 @@
         ]
       },
       {
-        "package": "serde@1.0.229",
+        "package": "serde@1.0.230",
         "name": "serde",
         "kinds": [
           {
@@ -1130,7 +1130,7 @@
         ]
       },
       {
-        "package": "serde@1.0.229",
+        "package": "serde@1.0.230",
         "name": "serde",
         "kinds": [
           {
@@ -1140,7 +1140,7 @@
         ]
       },
       {
-        "package": "serde_core@1.0.229",
+        "package": "serde_core@1.0.230",
         "name": "serde_core",
         "kinds": [
           {
@@ -1517,7 +1517,7 @@
         ]
       },
       {
-        "package": "serde@1.0.229",
+        "package": "serde@1.0.230",
         "name": "serde",
         "kinds": [
           {
@@ -1716,7 +1716,7 @@
         ]
       },
       {
-        "package": "serde@1.0.229",
+        "package": "serde@1.0.230",
         "name": "serde",
         "kinds": [
           {
@@ -1787,7 +1787,7 @@
   },
   {
     "name": "serde",
-    "version": "1.0.229",
+    "version": "1.0.230",
     "source": "registry+https://github.com/rust-lang/crates.io-index",
     "features": [
       "alloc",
@@ -1799,7 +1799,7 @@
     ],
     "dependencies": [
       {
-        "package": "serde_core@1.0.229",
+        "package": "serde_core@1.0.230",
         "name": "serde_core",
         "kinds": [
           {
@@ -1809,7 +1809,7 @@
         ]
       },
       {
-        "package": "serde_derive@1.0.229",
+        "package": "serde_derive@1.0.230",
         "name": "serde_derive",
         "kinds": [
           {
@@ -1822,7 +1822,7 @@
   },
   {
     "name": "serde_core",
-    "version": "1.0.229",
+    "version": "1.0.230",
     "source": "registry+https://github.com/rust-lang/crates.io-index",
     "features": [
       "alloc",
@@ -1832,7 +1832,7 @@
     ],
     "dependencies": [
       {
-        "package": "serde_derive@1.0.229",
+        "package": "serde_derive@1.0.230",
         "name": "serde_derive",
         "kinds": [
           {
@@ -1845,7 +1845,7 @@
   },
   {
     "name": "serde_derive",
-    "version": "1.0.229",
+    "version": "1.0.230",
     "source": "registry+https://github.com/rust-lang/crates.io-index",
     "features": [
       "default"
@@ -1952,7 +1952,7 @@
         ]
       },
       {
-        "package": "serde@1.0.229",
+        "package": "serde@1.0.230",
         "name": "serde",
         "kinds": [
           {
@@ -1962,7 +1962,7 @@
         ]
       },
       {
-        "package": "serde_core@1.0.229",
+        "package": "serde_core@1.0.230",
         "name": "serde_core",
         "kinds": [
           {
@@ -2677,7 +2677,7 @@
     "features": [],
     "dependencies": [
       {
-        "package": "serde@1.0.229",
+        "package": "serde@1.0.230",
         "name": "serde",
         "kinds": [
           {
@@ -2743,7 +2743,7 @@
     "features": [],
     "dependencies": [
       {
-        "package": "serde@1.0.229",
+        "package": "serde@1.0.230",
         "name": "serde",
         "kinds": [
           {
