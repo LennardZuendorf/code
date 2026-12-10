@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Every release now proves `brew install`.** `brew-install.yml` fires on `release: published`
+  for stable tags and runs `scripts/check-brew-install.sh`: tap the shared tap from cold on
+  ubuntu and macos, wait for it to carry the tag's version, install `<tap>/vibe-kit`, assert
+  `vibe --version` is the tag-derived version and that `vibe-spec`/`vibe-flow`/`vibekit` are
+  symlinks to it, `brew test`, then uninstall and assert no alias survives. The Homebrew path
+  was the first install line in the README and no machine had ever run it: a sibling cask that
+  broke the tap *load* on Linux (homebrew-tap#5) could not have been reported by any gate here.
+
 ## [0.6.0] - 2026-12-09 — install and skill discovery, made reliable (vibe#192–#211)
 
 The release where the install path stops lying. Every change here makes something that

@@ -29,12 +29,15 @@ not the GitHub API.
 `tests/release-package.sh` tests the same code.
 
 `.github/workflows/release.yml`: `plan` validates the tag against `Cargo.toml`; a matrix
-builds and packages; a merge job writes `SHA256SUMS`; publish runs only for a tag push or
-`workflow_dispatch` with `dry_run=false` and an existing tag. Default dispatch is a dry run.
+builds and packages; a merge job writes `SHA256SUMS`; publish runs only for a tag push or a
+`workflow_dispatch` that sets `dry_run=false` for an existing tag.
 
-`.github/workflows/clean-install.yml` (manual, `tag` input): on ubuntu and macos runners
-without Rust, install through the curl one-liner, then `vibe install --all --dry-run`
-and `vibe doctor`.
+`.github/workflows/clean-install.yml` and `.github/workflows/brew-install.yml` both fire on
+`release: published`. The first proves the curl path on ubuntu and macos without Rust:
+one-liner, `vibe install --all --dry-run`, `doctor`, a second install and `uninstall`. The
+second runs `scripts/check-brew-install.sh`: cold tap on ubuntu and macos, `<tap>/vibe-kit`,
+the tag-derived version and aliases, `brew test`, then a clean uninstall
+([homebrew tap](rust-homebrew-tap.md)).
 
 `install.sh` never registers agents; `vibe install` does, and records every action so
 `vibe uninstall` reverses only what it recorded ([installer](../../areas/installer.md)).

@@ -142,7 +142,7 @@ jobs:
           - shard: engine
             only: 'engine'
           - shard: rest
-            only: 'spec oracles contracts literals skills bootstrap release homebrew'
+            only: 'spec oracles contracts literals skills bootstrap release homebrew brew-install'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
