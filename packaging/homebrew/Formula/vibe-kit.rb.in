@@ -51,7 +51,9 @@ class VibeKit < Formula
   end
 
   test do
-    assert_match(/^vibe #{Regexp.escape(version.to_s)}$/, shell_output("#{bin}/vibe --version").strip)
+    # `--version` may carry a build revision suffix ("vibe 0.6.0 (revision abc)"); the version
+    # is what this asserts, so match it as a prefix rather than the whole line.
+    assert_match(/^vibe #{Regexp.escape(version.to_s)}( \(revision [^)]+\))?$/, shell_output("#{bin}/vibe --version").strip)
 
     %w[vibe-spec vibe-flow vibekit].each do |name|
       link = bin/name

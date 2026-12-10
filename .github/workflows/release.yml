@@ -137,7 +137,9 @@ jobs:
           fi
           out=$($run ./smoke/vibe --version)
           echo "$out"
-          case $out in "vibe ${VERSION%%-*}") ;; *) echo "unexpected version output: $out" >&2; exit 1 ;; esac
+          # `--version` carries a build revision since #210 ("vibe 0.6.0 (revision abc)"); this
+          # gate only runs at publish time, so it must keep accepting the suffix.
+          case $out in "vibe ${VERSION%%-*}"|"vibe ${VERSION%%-*} (revision "*) ;; *) echo "unexpected version output: $out" >&2; exit 1 ;; esac
           file smoke/vibe || true
 
       - name: Upload

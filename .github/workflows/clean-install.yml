@@ -90,7 +90,7 @@ jobs:
           echo '::endgroup::'
 
           vibe --version
-          case $(vibe --version) in "vibe ${VERSION%%-*}") ;; *) echo "unexpected version: $(vibe --version)" >&2; exit 1 ;; esac
+          case $(vibe --version) in "vibe ${VERSION%%-*}"|"vibe ${VERSION%%-*} (revision "*) ;; *) echo "unexpected version: $(vibe --version)" >&2; exit 1 ;; esac
           # the bootstrapper links vibe-spec and vibe-flow to vibe
           [ -L "$HOME/.local/bin/vibe-spec" ] || { echo "vibe-spec link missing" >&2; exit 1; }
           [ -L "$HOME/.local/bin/vibe-flow" ] || { echo "vibe-flow link missing" >&2; exit 1; }
