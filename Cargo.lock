@@ -782,7 +782,7 @@ dependencies = [
 
 [[package]]
 name = "vibe"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "clap",
  "serde_json",
@@ -793,7 +793,7 @@ dependencies = [
 
 [[package]]
 name = "vibe-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -801,7 +801,7 @@ dependencies = [
 
 [[package]]
 name = "vibe-flow"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "clap",
  "serde_json",
@@ -810,7 +810,7 @@ dependencies = [
 
 [[package]]
 name = "vibe-parity"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -819,7 +819,7 @@ dependencies = [
 
 [[package]]
 name = "vibe-spec"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "clap",
  "rmcp",

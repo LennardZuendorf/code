@@ -261,10 +261,14 @@ fn long_version_reports_revision_when_available() {
 }
 
 // tooling-skill-reliability/4: the pinned bootstrap script also pins the release it installs.
+// Derive it: a literal here turns every version bump into several unrelated red targets, and
+// the reds read as regressions rather than as a copy that was not updated.
 #[test]
 fn release_recipe_pins_installed_version() {
+    let version = env!("CARGO_PKG_VERSION");
+    let want = format!("v{version}/install.sh | sh -s -- --version {version}");
     let text = readme();
-    assert!(text.contains("v0.5.0/install.sh | sh -s -- --version 0.5.0"));
+    assert!(text.contains(&want), "README lacks {want:?}");
 }
 
 #[path = "../build_path.rs"]
