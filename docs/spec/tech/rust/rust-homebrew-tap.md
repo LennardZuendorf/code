@@ -64,8 +64,11 @@ TAG=v0.6.0 bash scripts/check-brew-install.sh --plan   # print the derived versi
 
 In order: validate the tag and derive the version from it (never a literal — a literal turns
 the next bump into a red leg that reads like a regression); untap and delete the clone, then
-`brew tap` from nothing, because a sibling cask that does not parse on Linux fails the *load*
-before any install and a warm cache hides exactly that (homebrew-tap#5); wait up to
+`brew tap` from nothing, because a warm cache hides the load; `brew readall --os all --arch all`
+over the tap — the same pass the tap's own verify workflow runs, because Homebrew loads taps
+lazily and a sibling file that only fails on another OS/arch (a macOS-only constant, a formula
+with no arm64-linux URL) surfaces for the first time in a user's install otherwise
+(homebrew-tap#5, #6); wait up to
 `WAIT_SECONDS` for the tap to carry the tag's version, since publish pushes the formula seconds
 after the release goes public; `brew install <tap>/vibe-kit` and assert the installed version
 and `vibe --version`; assert `vibe-spec`, `vibe-flow` and `vibekit` are symlinks to that binary;

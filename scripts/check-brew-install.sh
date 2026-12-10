@@ -115,11 +115,14 @@ tap_dir=$(brew --repo "$TAP") || die "brew --repo $TAP failed after a successful
 # `brew tap` alone stopped being that assertion when Homebrew went lazy — a sibling file that
 # cannot be read (a cask reaching for a macOS-only constant on Linux; a formula with no URL for
 # arm64 Linux; both were real, homebrew-tap#5 and #6) now surfaces only when something asks for
-# it, and the first thing that asks is a user's install. `brew readall` is what asks.
+# it, and the first thing that asks is a user's install. `brew readall` is what asks — the same
+# pass the tap's own verify workflow runs.
 load_log=$(mktemp)
 # Homebrew's tap trust (5.x+): an untrusted tap is *skipped*, not read, and skipping exits 0 —
 # which would turn this assertion into one that cannot fail. Older Homebrew has no `trust`.
-brew trust --tap "$TAP" >/dev/null 2>&1 || true
+if brew commands --quiet 2>/dev/null | grep -qx trust; then
+  brew trust --tap "$TAP" >/dev/null 2>&1 || true
+fi
 note "brew readall --os all --arch all $TAP"
 if ! brew readall --os all --arch all "$TAP" >"$load_log" 2>&1; then
   cat "$load_log" >&2
