@@ -29,19 +29,14 @@ not the GitHub API.
 `tests/release-package.sh` tests the same code.
 
 `.github/workflows/release.yml`: `plan` validates the tag against `Cargo.toml`; a matrix
-builds and packages; a merge job writes `SHA256SUMS`; publish runs only for a tag push or
-`workflow_dispatch` with `dry_run=false` and an existing tag. Default dispatch is a dry run.
+builds and packages; a merge job writes `SHA256SUMS`; publish runs only for a tag push or a
+`workflow_dispatch` that sets `dry_run=false` for an existing tag.
 
-`.github/workflows/clean-install.yml` fires on `release: published` (a manual run takes the
-`tag`): on ubuntu and macos runners without Rust, install through the curl one-liner, then
-`vibe install --all --dry-run`, `doctor`, a second install and `uninstall`.
-
-`.github/workflows/brew-install.yml` fires on `release: published` for stable tags (a manual
-run takes the `tag`) and runs `scripts/check-brew-install.sh`: tap the shared tap from cold on
-ubuntu and macos, wait for it to carry the tag's version, install `<tap>/vibe-kit`, assert
-`vibe --version` is that version and the aliases resolve to the binary, `brew test`, then
-uninstall and assert no alias survives. The asserted version is derived from the tag, never a
-literal, and a prerelease is skipped because the tap only follows stable releases
+`.github/workflows/clean-install.yml` and `.github/workflows/brew-install.yml` both fire on
+`release: published`. The first proves the curl path on ubuntu and macos without Rust:
+one-liner, `vibe install --all --dry-run`, `doctor`, a second install and `uninstall`. The
+second runs `scripts/check-brew-install.sh`: cold tap on ubuntu and macos, `<tap>/vibe-kit`,
+the tag-derived version and aliases, `brew test`, then a clean uninstall
 ([homebrew tap](rust-homebrew-tap.md)).
 
 `install.sh` never registers agents; `vibe install` does, and records every action so
