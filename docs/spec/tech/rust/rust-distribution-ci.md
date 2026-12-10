@@ -32,9 +32,17 @@ not the GitHub API.
 builds and packages; a merge job writes `SHA256SUMS`; publish runs only for a tag push or
 `workflow_dispatch` with `dry_run=false` and an existing tag. Default dispatch is a dry run.
 
-`.github/workflows/clean-install.yml` (manual, `tag` input): on ubuntu and macos runners
-without Rust, install through the curl one-liner, then `vibe install --all --dry-run`
-and `vibe doctor`.
+`.github/workflows/clean-install.yml` fires on `release: published` (a manual run takes the
+`tag`): on ubuntu and macos runners without Rust, install through the curl one-liner, then
+`vibe install --all --dry-run`, `doctor`, a second install and `uninstall`.
+
+`.github/workflows/brew-install.yml` fires on `release: published` for stable tags (a manual
+run takes the `tag`) and runs `scripts/check-brew-install.sh`: tap the shared tap from cold on
+ubuntu and macos, wait for it to carry the tag's version, install `<tap>/vibe-kit`, assert
+`vibe --version` is that version and the aliases resolve to the binary, `brew test`, then
+uninstall and assert no alias survives. The asserted version is derived from the tag, never a
+literal, and a prerelease is skipped because the tap only follows stable releases
+([homebrew tap](rust-homebrew-tap.md)).
 
 `install.sh` never registers agents; `vibe install` does, and records every action so
 `vibe uninstall` reverses only what it recorded ([installer](../../areas/installer.md)).

@@ -3,8 +3,11 @@ type: tech
 applies:
   - "packaging/homebrew/**"
   - "scripts/release/homebrew.sh"
+  - "scripts/check-brew-install.sh"
   - "tests/release-homebrew.sh"
-updated: 2026-12-06
+  - "tests/check-brew-install.sh"
+  - ".github/workflows/brew-install.yml"
+updated: 2026-12-10
 ---
 
 # Homebrew Tap
@@ -47,12 +50,40 @@ project. Vibe writes exactly one file there:
 `tests/release-homebrew.sh` asserts that a render leaves every other tap file byte-identical
 and creates no other file.
 
+## Prove the install
+
+The tap's own workflow proves the tap parses and each package installs. It cannot prove *this
+repository's release*: that the tap carries the version a tag names, that the aliases a user
+gets are the ones we describe, and that the whole thing came from a cold tap on a machine with
+nothing of this repo. `check-brew-install` does, on `release: published` for stable tags:
+
+```sh
+TAG=v0.6.0 bash scripts/check-brew-install.sh          # what brew-install.yml runs
+TAG=v0.6.0 bash scripts/check-brew-install.sh --plan   # print the derived version, touch nothing
+```
+
+In order: validate the tag and derive the version from it (never a literal — a literal turns
+the next bump into a red leg that reads like a regression); untap and delete the clone, then
+`brew tap` from nothing, because a sibling cask that does not parse on Linux fails the *load*
+before any install and a warm cache hides exactly that (homebrew-tap#5); wait up to
+`WAIT_SECONDS` for the tap to carry the tag's version, since publish pushes the formula seconds
+after the release goes public; `brew install <tap>/vibe-kit` and assert the installed version
+and `vibe --version`; assert `vibe-spec`, `vibe-flow` and `vibekit` are symlinks to that binary;
+`brew test`; `brew uninstall` and assert no alias or keg survives. The formula is always named
+fully qualified, and no sibling package is installed: `shards-cli` refusing an arch is not a
+vibe failure.
+
+`TAP_URL` points the gate at a different git URL and exists so the gate can be proven to fail:
+a scratch tap carrying a broken cask (or a version the tag does not name) must go red.
+`tests/check-brew-install.sh` pins the gate's shape hermetically — trigger, hosts, cold tap,
+fully-qualified names, tag-derived version.
+
 ## Formula
 
 Four `url`/`sha256` pairs: macOS arm64/Intel, and Linux arm64/Intel from the static musl
-tarballs. `bin.install "vibe"` plus `bin.install_symlink` for `vibe-spec` and `vibe-flow`,
-matching `install.sh`. `test do` asserts `vibe --version` equals `vibe <version>` and that
-both symlinks resolve to `bin/vibe`.
+tarballs. `bin.install "vibe"` plus `bin.install_symlink` for `vibe-spec`, `vibe-flow` and
+`vibekit`, matching `install.sh`. `test do` asserts `vibe --version` equals `vibe <version>`
+(a build revision suffix is allowed) and that the three aliases resolve to `bin/vibe`.
 
 The tap's own workflow, in the tap repository, checks every package: `ruby -c`, then
 `brew style`, `brew audit --strict` (`--online` for formulae), and an install and `brew test`

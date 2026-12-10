@@ -1,0 +1,79 @@
+name: brew-install
+
+# The Homebrew path is the first install line in the README, and until this workflow existed no
+# machine had ever run it from this repository: `scripts/release/homebrew.sh` rendered the
+# formula from verified SHAs, pushed it to the tap, and users ran it untested. The tap's own
+# workflow (LennardZuendorf/homebrew-tap) proves the tap parses and that each package installs;
+# this proves the *release*: a cold tap on a machine with nothing of this repo, the version the
+# tag names, the aliases, `brew test`, and a clean uninstall.
+#
+# It is its own workflow, not a leg of clean-install, because the two gates fail for unrelated
+# reasons (curl/tarball vs. tap/formula) and a release train should not wait for a brew tap
+# clone to name the one that broke. Both fire on `release: published`.
+#
+#   release published   -> runs automatically; the tag comes from the event payload
+#   workflow_dispatch   -> re-check an old stable tag: gh workflow run brew-install.yml -f tag=v0.5.0
+#
+# Prereleases are skipped: the release workflow only bumps the tap for stable tags, so there is
+# no formula to prove (and asserting one would be red on every prerelease by design).
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published stable release tag to verify (e.g. v0.5.0)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+# One run at a time: two release-triggered runs would fight over the same tap and Homebrew.
+concurrency:
+  group: brew-install
+  cancel-in-progress: false
+
+jobs:
+  brew-install:
+    name: brew install (${{ matrix.os }})
+    # A prerelease has no formula in the tap by design (release.yml publishes stable only).
+    if: github.event_name != 'release' || github.event.release.prerelease == false
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # Both hosted hosts, because a cask that only parses on macOS breaks the tap load on
+        # Linux and nothing else reports it (homebrew-tap#5). ubuntu-latest is x86_64 and
+        # macos-latest is arm64; the tap's own workflow covers the other two triples.
+        os: [ubuntu-latest, macos-latest]
+    env:
+      # Homebrew on a runner must not phone home or auto-update mid-gate; the tap clone below is
+      # the update. `HOMEBREW_NO_AUTO_UPDATE` keeps `brew install` from touching other taps.
+      HOMEBREW_NO_ANALYTICS: '1'
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_ENV_HINTS: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      # Checkout only for the gate script itself; nothing is built. The gate still installs from
+      # the published release, so the machine carries no Rust toolchain and no repo artifacts.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Homebrew is present
+        run: brew --version
+
+      # Cold tap, then a full load pass, then install, version from the tag, aliases, brew test,
+      # uninstall. Every assertion lives in scripts/check-brew-install.sh so the same code runs
+      # locally and in the mutation check that proves this gate can fail.
+      - name: Prove the tap installs this release
+        env:
+          # A release event carries the tag in its payload; a manual run passes it as an input.
+          # Never a literal: the version asserted is derived from this, so a bump cannot turn
+          # this leg red on its own.
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: bash scripts/check-brew-install.sh
