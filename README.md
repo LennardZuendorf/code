@@ -39,10 +39,10 @@ plugin and the tooling the skills use, and prints one line per item — `install
 `present`, `missing` or `not-needed`, with the reason. `Enter` accepts the detected set and this machine's store. Confirm with `y` before installation; `--yes` accepts the defaults without a prompt.
 
 The script is the automatic path for machines with no checkout (and what the cloud setup
-script runs). This pinned command installs release 0.5.0, whose installer predates the dialog described above. It installs the binary only; `vibe install` does the wiring:
+script runs). This pinned command installs release 0.6.0, whose installer predates the dialog described above. It installs the binary only; `vibe install` does the wiring:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/LennardZuendorf/vibe/v0.6.0/install.sh | sh -s -- --version 0.5.0
+curl -fsSL https://raw.githubusercontent.com/LennardZuendorf/vibe/v0.6.0/install.sh | sh -s -- --version 0.6.0
 vibe install
 ```
 
