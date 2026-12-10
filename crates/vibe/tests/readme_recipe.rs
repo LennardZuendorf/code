@@ -281,17 +281,18 @@ fn release_recipe_pins_one_consistent_release() {
             panic!("README's pinned install command has no sentence naming the release it installs")
         });
 
-    // The dotted version right after `needle`, up to the first byte that cannot
-    // be part of one.
+    // The version token right after `needle`: digits, dots and any `-`/`+`
+    // suffix (a prerelease pin must be compared whole, not truncated to its
+    // numeric part), with the sentence's own trailing punctuation trimmed.
     fn after<'a>(line: &'a str, needle: &str, what: &str) -> &'a str {
         let at = line
             .find(needle)
             .unwrap_or_else(|| panic!("{what} is missing from: {line}"));
         let rest = &line[at + needle.len()..];
         let end = rest
-            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+')))
             .unwrap_or(rest.len());
-        &rest[..end]
+        rest[..end].trim_end_matches(['.', '-', '+'])
     }
 
     // The URL's last path segment before `/install.sh` is the tag, `v<version>`.
@@ -307,6 +308,13 @@ fn release_recipe_pins_one_consistent_release() {
         });
     let installed = after(command, "--version ", "the command's --version");
     let named = after(prose, "installs release ", "the release the sentence names");
+
+    // A parse that found nothing is not agreement.
+    assert!(
+        tag.contains('.') && installed.contains('.') && named.contains('.'),
+        "the pinned command's release could not be read: tag={tag:?} --version={installed:?} \
+         prose={named:?}"
+    );
 
     assert_eq!(
         tag, installed,
