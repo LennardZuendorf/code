@@ -264,12 +264,47 @@ jobs:
         with:
           repository: LennardZuendorf/homebrew-tap
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          # Read only. The write credential is handed to the one push below, from the
+          # environment, so it never lands in tap/.git/config for a later step to read.
+          persist-credentials: false
           path: tap
 
-      - name: Render and push the Homebrew formula
+      # The read-only checkout is the whole fix, so prove it ran: a token in the remote
+      # URL or in tap/.git/config fails the release instead of leaking quietly.
+      - name: Assert the tap checkout holds no write credential
         if: env.PRERELEASE != 'true'
         run: |
           set -eu
+          url=$(git -C tap config --get remote.origin.url)
+          case "$url" in
+            *://*@*)
+              echo "::error::the tap checkout carries a credential in its remote URL ($url)" >&2
+              exit 1
+              ;;
+          esac
+          if grep -Eqi 'x-access-token|HOMEBREW_TAP_TOKEN|password=' tap/.git/config; then
+            echo "::error::tap/.git/config holds a credential; persist-credentials must stay off" >&2
+            exit 1
+          fi
+          echo "tap checkout is credential-free: $url"
+
+      - name: Render and push the Homebrew formula
+        if: env.PRERELEASE != 'true'
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          # A prompt would hang the job; the helper below always answers.
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -eu
+          # The push authenticates from the environment. A credential helper answers git
+          # with the token, so it reaches neither argv nor tap/.git/config and nothing
+          # later in the job can reuse it.
+          tap_git() {
+            GIT_CONFIG_COUNT=1 \
+              GIT_CONFIG_KEY_0=credential.helper \
+              GIT_CONFIG_VALUE_0='!f() { printf "username=x-access-token\npassword=%s\n" "$HOMEBREW_TAP_TOKEN"; }; f' \
+              git -C tap "$@"
+          }
           # Never move the tap backwards: refuse a formula older than the one already published.
           current=$(sed -n 's|.*/releases/download/v\([^/]*\)/.*|\1|p' tap/Formula/vibe-kit.rb | head -n 1)
           if [ -n "$current" ] && [ "$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -n 1)" != "$VERSION" ]; then
@@ -286,8 +321,15 @@ jobs:
           git -C tap config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git -C tap commit -m "chore: release vibe $VERSION"
           for attempt in 1 2 3; do
-            if git -C tap push origin HEAD:main; then exit 0; fi
+            if tap_git push origin HEAD:main; then
+              # The push must not have written the token down on its way out.
+              if grep -Eqi 'x-access-token|HOMEBREW_TAP_TOKEN|password=' tap/.git/config; then
+                echo "::error::the tap push left a credential in tap/.git/config" >&2
+                exit 1
+              fi
+              exit 0
+            fi
             echo "tap push rejected (attempt $attempt of 3); rebasing onto the tap" >&2
-            git -C tap pull --rebase origin main
+            tap_git pull --rebase origin main
           done
           exit 1
