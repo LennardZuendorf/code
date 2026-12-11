@@ -21,10 +21,12 @@ The `release` workflow's publish job runs `sh scripts/release/homebrew.sh dist t
 GitHub release is public, for stable tags only, stages `Formula/vibe-kit.rb` — the only path
 it touches — then commits `chore: release vibe <ver>` and pushes to the tap's `main`, retrying
 after a rebase at most 3 times. The renderer re-verifies every tarball against `SHA256SUMS`,
-takes the version from the asset names (the tag minus `v`), refuses a prerelease unless
-`--allow-prerelease`, and treats an unknown `{{VAR}}` as a hard error. Publish fails when
-`HOMEBREW_TAP_TOKEN` is unset and refuses a formula older than the tap's; a failed tap update
-leaves the GitHub release intact, so re-running the job retries it.
+takes the version from the tag, refuses a prerelease unless `--allow-prerelease`, and rejects
+an unknown `{{VAR}}`. Publish fails when `HOMEBREW_TAP_TOKEN` is unset and refuses a formula
+older than the tap's. The checkout is read-only (`persist-credentials: false`) and the push
+authenticates from the environment through a git credential helper, so the token reaches
+neither `argv` nor `tap/.git/config`; a post-checkout step fails the job if either reappears,
+and `tests/release-homebrew.sh` runs both steps, with a control.
 
 ## Tap ownership
 
@@ -41,14 +43,13 @@ leaves every other tap file byte-identical and creates no other file:
 
 ## Prove the install
 
-The tap's own workflow proves the tap parses and each package installs; it cannot prove *this
-repository's release*. `scripts/check-brew-install.sh` does, on `release: published` for
-stable tags and on `workflow_dispatch` for an old one, on ubuntu and macos: tap from nothing,
-confirm the tap carries the tag's version and loads on every OS and arch (`brew readall` — the
-failure homebrew-tap#5/#6 hid), install `<tap>/vibe-kit`, assert `vibe --version` and the three
-aliases, `brew test`, then uninstall and assert no alias survives. The version comes from the
-tag, never a literal, and `TAP_URL` points the gate at a scratch tap to prove it can fail;
-`tests/check-brew-install.sh` pins that shape hermetically.
+The tap's own workflow proves the tap parses and packages install; it cannot prove *this
+repository's release*. `scripts/check-brew-install.sh` does, on `release: published` for stable
+tags and on `workflow_dispatch`: tap from nothing, confirm the tap carries the tag's version
+and loads on every OS and arch (`brew readall` — the failure homebrew-tap#5/#6 hid), install
+`<tap>/vibe-kit`, assert `vibe --version` and the three aliases, `brew test`, then uninstall and
+assert no alias survives. The version comes from the tag, never a literal, and `TAP_URL` points
+the gate at a scratch tap to prove it can fail; `tests/check-brew-install.sh` pins that shape.
 
 ## Formula
 

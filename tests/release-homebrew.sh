@@ -65,6 +65,32 @@ make_tap() { # <dir>
 }
 run_hb() { OUT="$(sh "$HB" "$@" 2>&1)"; RC=$?; }
 
+# The release workflow's steps, for the checks below. Both helpers are their own
+# functions on purpose: a multi-line awk program written inside `"$( … '…' … )"`
+# is inside double quotes, where its single quotes are literal and `$0` expands
+# in the wrong shell — the program is mangled and prints nothing, which reads as
+# a pass. Keep every awk program in a function body.
+yaml_step_block() { # <regex a step's own lines must contain> — that step's block
+  printf '%s\n' "$W" | awk -v want="$1" '
+    /^      - / { if (buf ~ want) { printf "%s", buf; exit } buf = "" }
+    { buf = buf $0 "\n" }
+    END { if (buf ~ want) printf "%s", buf }
+  '
+}
+
+checkout_audit() { # <workflow files> — one line per checkout without persist-credentials
+  awk '
+    function flush() {
+      if (buf ~ /uses: actions\/checkout@/ && buf !~ /persist-credentials: false/)
+        printf "  %s:%d checkout without persist-credentials\n", FILENAME, first
+      buf = ""
+    }
+    /^[[:space:]]*- / { flush(); first = FNR }
+    { buf = buf $0 "\n" }
+    END { flush() }
+  ' "$@"
+}
+
 D1="$SCRATCH/dist"
 make_dist "$D1" "$VER"
 
@@ -151,6 +177,105 @@ fi
 has "$W" "if: env.PRERELEASE != 'true'" && pass "wf-stable-only" "the tap is updated for stable releases only" || fail "wf-stable-only" "tap step not gated on stable"
 has "$W" "refusing to move the tap backwards" && pass "wf-no-rollback" "the tap cannot move to an older version" || fail "wf-no-rollback" "no rollback guard"
 has "$W" "HOMEBREW_TAP_TOKEN" && pass "wf-token" "the tap step reads HOMEBREW_TAP_TOKEN" || fail "wf-token" "no tap token"
+
+# ---- 1d. the tap write token never outlives its push (#211) ----------------------
+# `token:` on a checkout without persist-credentials:false leaves the write credential
+# in tap/.git/config for every later step of the job. Pin the declaration, the
+# workflow's own assertion, and then run the shipped push step against a real remote.
+tap_block="$(yaml_step_block 'path: tap')"
+has "$tap_block" 'persist-credentials: false' &&
+  pass "wf-tap-scoped" "the tap checkout is read-only (persist-credentials: false)" ||
+  fail "wf-tap-scoped" "the tap checkout persists its write credential in tap/.git/config"
+
+unscoped="$(checkout_audit "$ROOT"/.github/workflows/*.yml)"
+[[ -z "$unscoped" ]] && pass "wf-checkout-scope" "every checkout in .github/workflows is credential-free" ||
+  fail "wf-checkout-scope" "$unscoped"
+printf '%s\n' '      - uses: actions/checkout@v4' '        with:' '          path: unscoped' >"$SCRATCH/unscoped.yml"
+control="$(checkout_audit "$SCRATCH/unscoped.yml")"
+[[ -n "$control" ]] && pass "wf-checkout-scope-control" "CONTROL: an unscoped checkout is reported" ||
+  fail "wf-checkout-scope-control" "the audit misses a checkout without persist-credentials"
+
+token_line="$(printf '%s\n' "$W" | grep -n 'name: Check the tap token' | cut -d: -f1 | head -n 1)"
+checkout_line="$(printf '%s\n' "$W" | grep -n 'name: Check out the tap' | cut -d: -f1 | head -n 1)"
+if [[ -n "$token_line" && -n "$checkout_line" && "$token_line" -lt "$checkout_line" ]]; then
+  pass "wf-tap-token-first" "a missing HOMEBREW_TAP_TOKEN fails the job before any tap write"
+else
+  fail "wf-tap-token-first" "the token check does not precede the tap checkout"
+fi
+
+step_run() { # <step name> — the shell under that step's `run: |`
+  printf '%s\n' "$W" | awk -v want="$1" '
+    !found && index($0, "name: " want) { found = 1; next }
+    found && /^        run: \|/ { body = 1; next }
+    body && /^          / { sub(/^          /, ""); print; next }
+    body { exit }
+  '
+}
+
+assert_body="$(step_run "Assert the tap checkout holds no write credential")"
+push_body="$(step_run "Render and push the Homebrew formula")"
+[[ -n "$assert_body" ]] && pass "wf-tap-assert" "the workflow asserts the tap checkout holds no credential" ||
+  fail "wf-tap-assert" "no tap credential assertion step"
+[[ -n "$push_body" ]] && pass "wf-tap-step" "the push step's shell was extracted" ||
+  fail "wf-tap-step" "could not extract the push step's shell"
+has "$push_body" 'HOMEBREW_TAP_TOKEN' && pass "wf-tap-env-auth" "the push takes the token from the environment" ||
+  fail "wf-tap-env-auth" "the push has no ambient token"
+if printf '%s\n' "$push_body" | grep -Eq '://[^/[:space:]]*@'; then
+  fail "wf-tap-no-url-token" "the push step carries a credential in a URL"
+else
+  pass "wf-tap-no-url-token" "no credential sits in a tap URL"
+fi
+
+# The shipped shell, executed: a real bare remote stands in for the tap and a
+# distinctive fake token for the secret. Nothing may write that token to disk.
+SIM="$SCRATCH/sim"
+mkdir -p "$SIM"
+git init -q --bare "$SIM/remote.git"
+git -C "$SIM/remote.git" symbolic-ref HEAD refs/heads/main
+SEED="$SCRATCH/sim-seed"
+make_tap "$SEED"
+make_dist "$SCRATCH/dist-old" "0.0.1"
+run_hb "$SCRATCH/dist-old" "$SEED"
+git -C "$SEED" add -A
+git -C "$SEED" -c user.name=seed -c user.email=seed@example.com commit -qm 'seed the tap'
+git -C "$SEED" remote add origin "$SIM/remote.git"
+git -C "$SEED" push -q origin HEAD:main
+git clone -q "$SIM/remote.git" "$SIM/tap" 2>/dev/null
+cp -R "$ROOT/scripts" "$SIM/scripts"
+cp -R "$ROOT/packaging" "$SIM/packaging"
+mkdir -p "$SIM/dist"
+cp -R "$D1"/. "$SIM/dist/"
+SIM_TOKEN="vibe-test-2f9c1d-tap-token"
+SIM_OUT="$(cd "$SIM" && env HOMEBREW_TAP_TOKEN="$SIM_TOKEN" VERSION="$VER" GIT_TERMINAL_PROMPT=0 \
+  sh -eu -c "$push_body" 2>&1)"
+SIM_RC=$?
+[[ $SIM_RC -eq 0 ]] && pass "wf-tap-exec" "the shipped push step runs (exit 0)" ||
+  fail "wf-tap-exec" "exit $SIM_RC: $SIM_OUT"
+if git -C "$SIM/remote.git" show main:Formula/vibe-kit.rb 2>/dev/null | grep -q "v$VER"; then
+  pass "wf-tap-exec-push" "the formula reached the remote at $VER"
+else
+  fail "wf-tap-exec-push" "the remote did not receive the formula"
+fi
+leaked="$(grep -rlF "$SIM_TOKEN" "$SIM/tap" 2>/dev/null | head -n 3)"
+[[ -z "$leaked" ]] && pass "wf-tap-no-leak" "the push left the token nowhere on disk" ||
+  fail "wf-tap-no-leak" "the token is on disk: $leaked"
+
+# CONTROL: the assertion must fail on the old shape (#211's persisted token), or it
+# proves nothing about the clean checkout it just passed.
+DIRTY="$SCRATCH/dirty"
+mkdir -p "$DIRTY"
+git clone -q "$SIM/remote.git" "$DIRTY/tap" 2>/dev/null
+git -C "$DIRTY/tap" remote set-url origin "https://x-access-token:$SIM_TOKEN@github.com/LennardZuendorf/homebrew-tap"
+DIRTY_OUT="$(cd "$DIRTY" && sh -eu -c "$assert_body" 2>&1)"
+DIRTY_RC=$?
+[[ $DIRTY_RC -ne 0 && "$DIRTY_OUT" == *"carries a credential"* ]] &&
+  pass "wf-tap-assert-control" "CONTROL: a persisted token fails the assertion" ||
+  fail "wf-tap-assert-control" "rc=$DIRTY_RC $DIRTY_OUT"
+if (cd "$SIM" && sh -eu -c "$assert_body" >"$SCRATCH/clean.out" 2>&1); then
+  pass "wf-tap-assert-clean" "the real checkout passes the assertion"
+else
+  fail "wf-tap-assert-clean" "$(cat "$SCRATCH/clean.out")"
+fi
 
 # ---- 2. dry run -----------------------------------------------------------------
 T2="$SCRATCH/tap-dry"
