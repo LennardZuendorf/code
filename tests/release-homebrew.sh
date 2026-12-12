@@ -376,6 +376,8 @@ OUT="$(sh -n "$HB" 2>&1)"; RC=$?
 if command -v shellcheck >/dev/null 2>&1; then
   OUT="$(shellcheck "$HB" 2>&1)"; RC=$?
   [[ $RC -eq 0 ]] && pass "shellcheck" "the renderer is shellcheck-clean" || fail "shellcheck" "$OUT"
+  OUT="$(shellcheck -s sh "$TPL/render" 2>&1)"; RC=$?
+  [[ $RC -eq 0 ]] && pass "shellcheck-render" "the render entry point is shellcheck-clean" || fail "shellcheck-render" "$OUT"
 else echo "  SKIP [shellcheck] shellcheck not installed"; fi
 
 echo "=== results: $PASS passed, $FAIL failed ==="
