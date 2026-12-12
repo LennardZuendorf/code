@@ -1,3 +1,4 @@
+// vibe-spec: literal-file
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 //! `vibe task archive`, end to end through the real binary: residue is moved into the main
 //! checkout's `docs/spec/archive/<id>/` before the workspace is removed.
@@ -99,6 +100,104 @@ fn residue_golden() {
     assert!(!ws.exists());
     assert!(!fx.has_entry(ID));
     assert_eq!(worktrees(&main), vec![main.display().to_string()]);
+}
+
+/// An idle workspace on one repository whose spec root is the legacy `.spec/` layout — the
+/// layout `vibe-spec` still discovers — so the task spec lives at `.spec/features/<id>/`.
+fn idle_dot_spec_workspace(name: &str) -> (Fx, PathBuf) {
+    let fx = Fx::new(name);
+    let main = fx.registered("api", "api", false);
+    fs::rename(main.join("docs/spec"), main.join(".spec")).unwrap();
+    let _ = fs::remove_dir(main.join("docs"));
+    put(
+        &main.join(".spec/features").join(ID).join("spec.md"),
+        "# feature\n",
+    );
+    commit_all(&main, "legacy spec layout");
+    fx.start(ID, &["--repo", "api"]);
+    (fx, main)
+}
+
+/// Issue #167: residue checked two hard-coded areas, so a repo on the legacy `.spec/` root had
+/// its uncommitted task spec discarded with the worktree ("archived 0 files", exit 0).
+#[test]
+fn uncommitted_dot_spec_task_edits_are_rescued_not_discarded() {
+    let (fx, main) = idle_dot_spec_workspace("ta-dot-spec");
+    let api = fx.ws(ID).join("api");
+    let edited = api.join(".spec/features").join(ID).join("spec.md");
+    put(&edited, "# the edit that must survive\n");
+
+    let out = fx.vibe(&fx.plain_dir(), &["task", "archive", ID]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.text().starts_with("archived 1 files\n"),
+        "the task spec is residue whatever the spec root is: {}",
+        out.text()
+    );
+    let dest = archive_dir(&main)
+        .join(".spec/features")
+        .join(ID)
+        .join("spec.md");
+    assert_eq!(
+        fs::read_to_string(&dest).unwrap(),
+        "# the edit that must survive\n"
+    );
+    assert!(!fx.ws(ID).exists());
+    assert!(!fx.has_entry(ID));
+}
+
+/// The same hole on the ignored path: `git ls-files` was asked about `docs/spec` only, so an
+/// ignored `.spec/` file was never even listed.
+#[test]
+fn ignored_dot_spec_task_files_are_rescued() {
+    let (fx, main) = idle_dot_spec_workspace("ta-dot-spec-ignored");
+    let api = fx.ws(ID).join("api");
+    put(
+        &api.join(".gitignore"),
+        ".spec/features/login-fix/\nsecrets.env\n",
+    );
+    put(
+        &api.join(".spec/features").join(ID).join("notes.md"),
+        "# notes\n",
+    );
+    put(&api.join("secrets.env"), "TOKEN=1\n");
+
+    let out = fx.vibe(&fx.plain_dir(), &["task", "archive", ID]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.text().starts_with("archived 1 files\n"),
+        "{}",
+        out.text()
+    );
+    let dest = archive_dir(&main)
+        .join(".spec/features")
+        .join(ID)
+        .join("notes.md");
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "# notes\n");
+    assert!(
+        out.stderr.contains("warn: api has 1 ignored paths:") && out.stderr.contains("secrets.env"),
+        "the unrelated ignored file is still named: {}",
+        out.stderr
+    );
+    assert!(!fx.ws(ID).exists());
+}
+
+/// A `.vibe/spec.json` that cannot be read used to be swallowed (`if let Ok`), so the archive
+/// guessed "no spec root" and removed the worktree. It now refuses before anything moves.
+#[test]
+fn a_broken_spec_config_refuses_before_the_worktree_is_removed() {
+    let (fx, _main) = idle_dot_spec_workspace("ta-dot-spec-broken");
+    let api = fx.ws(ID).join("api");
+    put(&api.join(".vibe/spec.json"), "{\"root\":\n");
+    let before = snapshot(&api);
+
+    let out = fx.vibe(&fx.plain_dir(), &["task", "archive", ID]);
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert!(out.stderr.contains(".vibe/spec.json"), "{}", out.stderr);
+    assert!(out.stderr.contains("not JSON"), "{}", out.stderr);
+    assert_eq!(snapshot(&api), before, "nothing moved");
+    assert!(fx.ws(ID).exists());
+    assert!(fx.has_entry(ID));
 }
 
 #[test]
