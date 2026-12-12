@@ -165,27 +165,42 @@ after_shared="$(shared_digests)"
 added="$(LC_ALL=C comm -13 <(printf '%s\n' "$files_before") <(printf '%s\n' "$files_after"))"
 [[ "$added" == "./Formula/vibe-kit.rb" ]] && pass "shared-no-extra" "the only new file is Formula/vibe-kit.rb" || fail "shared-no-extra" "new files: $added"
 
-# ---- 1c. the release publishes exactly one file to the tap ----------------------
+# ---- 1c. the release notifies the tap; the tap's reconciler renders and merges ---
+# vibe no longer pushes to the tap. The publish job sends one repository_dispatch after the
+# release is public; a missing token or a failed dispatch fails the job loudly.
 W="$(cat "$WF")"
-has "$W" "sh scripts/release/homebrew.sh dist tap" && pass "wf-render" "release renders the formula into the tap" || fail "wf-render" "no homebrew.sh step"
-has "$W" "git -C tap add -- Formula/vibe-kit.rb" && pass "wf-add-one" "release stages only Formula/vibe-kit.rb" || fail "wf-add-one" "no single-file add"
-if printf '%s\n' "$W" | grep -Eq 'tap add( -A| \.| -- \.| --all)'; then
-  fail "wf-add-broad" "release stages more than the formula"
-else
-  pass "wf-add-broad" "release never stages the whole tap"
-fi
-has "$W" "if: env.PRERELEASE != 'true'" && pass "wf-stable-only" "the tap is updated for stable releases only" || fail "wf-stable-only" "tap step not gated on stable"
-has "$W" "refusing to move the tap backwards" && pass "wf-no-rollback" "the tap cannot move to an older version" || fail "wf-no-rollback" "no rollback guard"
-has "$W" "HOMEBREW_TAP_TOKEN" && pass "wf-token" "the tap step reads HOMEBREW_TAP_TOKEN" || fail "wf-token" "no tap token"
+step_block() { # <step name> — that step's own lines
+  printf '%s\n' "$W" | awk -v want="name: $1" '
+    /^      - / { if (on) exit; on = index($0, want) > 0 }
+    on { print }
+  '
+}
+step_run() { # <step name> — the shell under that step's `run: |`
+  step_block "$1" | awk '
+    /^        run: \|/ { body = 1; next }
+    body && /^          / { sub(/^          /, ""); print; next }
+    body { exit }
+  '
+}
 
-# ---- 1d. the tap write token never outlives its push (#211) ----------------------
-# `token:` on a checkout without persist-credentials:false leaves the write credential
-# in tap/.git/config for every later step of the job. Pin the declaration, the
-# workflow's own assertion, and then run the shipped push step against a real remote.
-tap_block="$(yaml_step_block 'path: tap')"
-has "$tap_block" 'persist-credentials: false' &&
-  pass "wf-tap-scoped" "the tap checkout is read-only (persist-credentials: false)" ||
-  fail "wf-tap-scoped" "the tap checkout persists its write credential in tap/.git/config"
+NOTIFY="Notify the Homebrew tap"
+notify_block="$(step_block "$NOTIFY")"
+[[ -n "$notify_block" ]] && pass "wf-notify-step" "the publish job has a '$NOTIFY' step" ||
+  fail "wf-notify-step" "no '$NOTIFY' step"
+has "$notify_block" "if: env.PRERELEASE != 'true'" && pass "wf-stable-only" "the tap is notified for stable releases only" ||
+  fail "wf-stable-only" "notify step not gated on stable"
+# shellcheck disable=SC2016 # the ${{ }} is workflow syntax, matched literally
+has "$notify_block" 'GH_TOKEN: "${{ secrets.HOMEBREW_TAP_TOKEN }}"' && pass "wf-notify-token" "GH_TOKEN comes from secrets.HOMEBREW_TAP_TOKEN" ||
+  fail "wf-notify-token" "notify step does not read the tap token into GH_TOKEN"
+has "$notify_block" 'repos/LennardZuendorf/homebrew-tap/dispatches' && has "$notify_block" 'event_type=release' &&
+  has "$notify_block" 'client_payload[project]=LennardZuendorf/vibe' &&
+  pass "wf-notify-dispatch" "dispatches event_type=release for LennardZuendorf/vibe to the tap" ||
+  fail "wf-notify-dispatch" "notify step does not dispatch to the tap as expected"
+if has "$W" "homebrew.sh dist tap" || printf '%s\n' "$W" | grep -Eq 'git -C tap|tap_git|repository: LennardZuendorf/homebrew-tap'; then
+  fail "wf-no-tap-push" "the workflow still renders into or pushes to the tap"
+else
+  pass "wf-no-tap-push" "the workflow no longer renders into or pushes to the tap"
+fi
 
 unscoped="$(checkout_audit "$ROOT"/.github/workflows/*.yml)"
 [[ -z "$unscoped" ]] && pass "wf-checkout-scope" "every checkout in .github/workflows is credential-free" ||
@@ -195,87 +210,29 @@ control="$(checkout_audit "$SCRATCH/unscoped.yml")"
 [[ -n "$control" ]] && pass "wf-checkout-scope-control" "CONTROL: an unscoped checkout is reported" ||
   fail "wf-checkout-scope-control" "the audit misses a checkout without persist-credentials"
 
-token_line="$(printf '%s\n' "$W" | grep -n 'name: Check the tap token' | cut -d: -f1 | head -n 1)"
-checkout_line="$(printf '%s\n' "$W" | grep -n 'name: Check out the tap' | cut -d: -f1 | head -n 1)"
-if [[ -n "$token_line" && -n "$checkout_line" && "$token_line" -lt "$checkout_line" ]]; then
-  pass "wf-tap-token-first" "a missing HOMEBREW_TAP_TOKEN fails the job before any tap write"
-else
-  fail "wf-tap-token-first" "the token check does not precede the tap checkout"
-fi
+# The shipped shell, executed with a stub `gh` on PATH.
+notify_body="$(step_run "$NOTIFY")"
+[[ -n "$notify_body" ]] && pass "wf-notify-extract" "the notify step's shell was extracted" ||
+  fail "wf-notify-extract" "could not extract the notify step's shell"
+STUB="$SCRATCH/stub"
+mkdir -p "$STUB/fail" "$STUB/ok"
+printf '#!/bin/sh\nexit 1\n' >"$STUB/fail/gh"
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"%s/gh.args"\nexit 0\n' "$STUB" >"$STUB/ok/gh"
+chmod +x "$STUB/fail/gh" "$STUB/ok/gh"
 
-step_run() { # <step name> — the shell under that step's `run: |`
-  printf '%s\n' "$W" | awk -v want="$1" '
-    !found && index($0, "name: " want) { found = 1; next }
-    found && /^        run: \|/ { body = 1; next }
-    body && /^          / { sub(/^          /, ""); print; next }
-    body { exit }
-  '
-}
-
-assert_body="$(step_run "Assert the tap checkout holds no write credential")"
-push_body="$(step_run "Render and push the Homebrew formula")"
-[[ -n "$assert_body" ]] && pass "wf-tap-assert" "the workflow asserts the tap checkout holds no credential" ||
-  fail "wf-tap-assert" "no tap credential assertion step"
-[[ -n "$push_body" ]] && pass "wf-tap-step" "the push step's shell was extracted" ||
-  fail "wf-tap-step" "could not extract the push step's shell"
-has "$push_body" 'HOMEBREW_TAP_TOKEN' && pass "wf-tap-env-auth" "the push takes the token from the environment" ||
-  fail "wf-tap-env-auth" "the push has no ambient token"
-if printf '%s\n' "$push_body" | grep -Eq '://[^/[:space:]]*@'; then
-  fail "wf-tap-no-url-token" "the push step carries a credential in a URL"
-else
-  pass "wf-tap-no-url-token" "no credential sits in a tap URL"
-fi
-
-# The shipped shell, executed: a real bare remote stands in for the tap and a
-# distinctive fake token for the secret. Nothing may write that token to disk.
-SIM="$SCRATCH/sim"
-mkdir -p "$SIM"
-git init -q --bare "$SIM/remote.git"
-git -C "$SIM/remote.git" symbolic-ref HEAD refs/heads/main
-SEED="$SCRATCH/sim-seed"
-make_tap "$SEED"
-make_dist "$SCRATCH/dist-old" "0.0.1"
-run_hb "$SCRATCH/dist-old" "$SEED"
-git -C "$SEED" add -A
-git -C "$SEED" -c user.name=seed -c user.email=seed@example.com commit -qm 'seed the tap'
-git -C "$SEED" remote add origin "$SIM/remote.git"
-git -C "$SEED" push -q origin HEAD:main
-git clone -q "$SIM/remote.git" "$SIM/tap" 2>/dev/null
-cp -R "$ROOT/scripts" "$SIM/scripts"
-cp -R "$ROOT/packaging" "$SIM/packaging"
-mkdir -p "$SIM/dist"
-cp -R "$D1"/. "$SIM/dist/"
-SIM_TOKEN="vibe-test-2f9c1d-tap-token"
-SIM_OUT="$(cd "$SIM" && env HOMEBREW_TAP_TOKEN="$SIM_TOKEN" VERSION="$VER" GIT_TERMINAL_PROMPT=0 \
-  sh -eu -c "$push_body" 2>&1)"
-SIM_RC=$?
-[[ $SIM_RC -eq 0 ]] && pass "wf-tap-exec" "the shipped push step runs (exit 0)" ||
-  fail "wf-tap-exec" "exit $SIM_RC: $SIM_OUT"
-if git -C "$SIM/remote.git" show main:Formula/vibe-kit.rb 2>/dev/null | grep -q "v$VER"; then
-  pass "wf-tap-exec-push" "the formula reached the remote at $VER"
-else
-  fail "wf-tap-exec-push" "the remote did not receive the formula"
-fi
-leaked="$(grep -rlF "$SIM_TOKEN" "$SIM/tap" 2>/dev/null | head -n 3)"
-[[ -z "$leaked" ]] && pass "wf-tap-no-leak" "the push left the token nowhere on disk" ||
-  fail "wf-tap-no-leak" "the token is on disk: $leaked"
-
-# CONTROL: the assertion must fail on the old shape (#211's persisted token), or it
-# proves nothing about the clean checkout it just passed.
-DIRTY="$SCRATCH/dirty"
-mkdir -p "$DIRTY"
-git clone -q "$SIM/remote.git" "$DIRTY/tap" 2>/dev/null
-git -C "$DIRTY/tap" remote set-url origin "https://x-access-token:$SIM_TOKEN@github.com/LennardZuendorf/homebrew-tap"
-DIRTY_OUT="$(cd "$DIRTY" && sh -eu -c "$assert_body" 2>&1)"
-DIRTY_RC=$?
-[[ $DIRTY_RC -ne 0 && "$DIRTY_OUT" == *"carries a credential"* ]] &&
-  pass "wf-tap-assert-control" "CONTROL: a persisted token fails the assertion" ||
-  fail "wf-tap-assert-control" "rc=$DIRTY_RC $DIRTY_OUT"
-if (cd "$SIM" && sh -eu -c "$assert_body" >"$SCRATCH/clean.out" 2>&1); then
-  pass "wf-tap-assert-clean" "the real checkout passes the assertion"
-else
-  fail "wf-tap-assert-clean" "$(cat "$SCRATCH/clean.out")"
-fi
+N_OUT="$(env GH_TOKEN= PATH="$STUB/ok:$PATH" sh -eu -c "$notify_body" 2>&1)"; N_RC=$?
+[[ $N_RC -eq 1 && "$N_OUT" == *"::error::HOMEBREW_TAP_TOKEN is not set"* ]] &&
+  pass "wf-notify-no-token" "an empty token exits 1 with the not-set error" ||
+  fail "wf-notify-no-token" "rc=$N_RC $N_OUT"
+N_OUT="$(env GH_TOKEN=tok PATH="$STUB/fail:$PATH" sh -eu -c "$notify_body" 2>&1)"; N_RC=$?
+[[ $N_RC -eq 1 && "$N_OUT" == *"::error::tap dispatch failed"* ]] &&
+  pass "wf-notify-fail" "a failed dispatch exits 1 with the dispatch error" ||
+  fail "wf-notify-fail" "rc=$N_RC $N_OUT"
+N_OUT="$(env GH_TOKEN=tok PATH="$STUB/ok:$PATH" sh -eu -c "$notify_body" 2>&1)"; N_RC=$?
+N_ARGS="$(tr '\n' ' ' <"$STUB/gh.args" 2>/dev/null)"
+[[ $N_RC -eq 0 && "$N_ARGS" == "api repos/LennardZuendorf/homebrew-tap/dispatches -f event_type=release -f client_payload[project]=LennardZuendorf/vibe " ]] &&
+  pass "wf-notify-ok" "a successful dispatch exits 0 with the expected gh args" ||
+  fail "wf-notify-ok" "rc=$N_RC args=$N_ARGS out=$N_OUT"
 
 # ---- 2. dry run -----------------------------------------------------------------
 T2="$SCRATCH/tap-dry"
@@ -353,11 +310,31 @@ if command -v ruby >/dev/null 2>&1; then
 else
   echo "  SKIP [ruby-syntax] ruby not installed"
 fi
+# ---- render entry point: run from a different cwd with relative args ------------
+RENDER="$TPL/render"
+RX="$SCRATCH/render-cwd"
+mkdir -p "$RX"
+cp -R "$D1" "$RX/rel"
+OUT="$(cd "$RX" && sh "$RENDER" rel out 2>&1)"; RC=$?
+[[ $RC -eq 0 ]] && pass "entry-ok" "render entry point exits 0 from another cwd" || fail "entry-ok" "exit $RC: $OUT"
+ENTRY_FILES="$(cd "$RX/out" 2>/dev/null && find . -type f | LC_ALL=C sort | tr '\n' ' ')"
+[[ "$ENTRY_FILES" == "./Formula/vibe-kit.rb " ]] && pass "entry-files" "writes exactly Formula/vibe-kit.rb" || fail "entry-files" "wrote: $ENTRY_FILES"
+ENTRY_OK=1
+while read -r sum name; do
+  grep -q "/$name\"" "$RX/out/Formula/vibe-kit.rb" 2>/dev/null && grep -q "sha256 \"$sum\"" "$RX/out/Formula/vibe-kit.rb" 2>/dev/null || ENTRY_OK=0
+done <"$D1/SHA256SUMS"
+[[ $ENTRY_OK -eq 1 ]] && pass "entry-sums" "url and sha256 lines match SHA256SUMS" || fail "entry-sums" "formula does not match the fixture SHA256SUMS"
+OUT="$(cd "$RX" && sh "$RENDER" nope out2 2>&1)"; RC=$?
+if [[ $RC -ne 0 && ! -e "$RX/out2/Formula/vibe-kit.rb" ]]; then pass "entry-fail" "bad release dir fails and leaves no partial file"; else fail "entry-fail" "exit $RC, partial file present"; fi
+[[ -x "$RENDER" ]] && pass "entry-exec" "render is executable" || fail "entry-exec" "render is not executable"
+
 OUT="$(sh -n "$HB" 2>&1)"; RC=$?
 [[ $RC -eq 0 ]] && pass "posix-sh" "the renderer parses as POSIX sh" || fail "posix-sh" "$OUT"
 if command -v shellcheck >/dev/null 2>&1; then
   OUT="$(shellcheck "$HB" 2>&1)"; RC=$?
   [[ $RC -eq 0 ]] && pass "shellcheck" "the renderer is shellcheck-clean" || fail "shellcheck" "$OUT"
+  OUT="$(shellcheck -s sh "$TPL/render" 2>&1)"; RC=$?
+  [[ $RC -eq 0 ]] && pass "shellcheck-render" "the render entry point is shellcheck-clean" || fail "shellcheck-render" "$OUT"
 else echo "  SKIP [shellcheck] shellcheck not installed"; fi
 
 echo "=== results: $PASS passed, $FAIL failed ==="

@@ -1,0 +1,16 @@
+#!/bin/sh
+# Render the vibe Homebrew formula for the tap: render <release-dir> <out-dir>
+# Writes only <out-dir>/Formula/vibe-kit.rb. No network, no token.
+set -eu
+unset CDPATH
+
+[ $# -eq 2 ] || { echo 'usage: render <release-dir> <out-dir>' >&2; exit 2; }
+root=$(cd -- "$(dirname -- "$0")/../.." && pwd)
+rel=$(cd -- "$1" && pwd)
+mkdir -p "$2/Formula"
+out=$(cd -- "$2" && pwd)
+
+if ! sh "$root/scripts/release/homebrew.sh" "$rel" "$out" --dry-run >"$out/Formula/vibe-kit.rb"; then
+  rm -f "$out/Formula/vibe-kit.rb"
+  exit 1
+fi

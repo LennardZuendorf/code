@@ -6,7 +6,7 @@ applies:
   - "scripts/release/homebrew.sh"
   - "packaging/homebrew/**"
   - ".github/**"
-updated: 2026-11-30
+updated: 2026-12-12
 ---
 
 # Distribution
@@ -32,10 +32,10 @@ not the GitHub API.
 builds and packages; a merge job writes `SHA256SUMS`; publish runs only for a tag push or a
 `workflow_dispatch` that sets `dry_run=false` for an existing tag.
 
-`.github/workflows/clean-install.yml` and `.github/workflows/brew-install.yml` both fire on
-`release: published`. The first proves the curl path on ubuntu and macos without Rust:
-one-liner, `vibe install --all --dry-run`, `doctor`, a second install and `uninstall`. The
-second runs `scripts/check-brew-install.sh`: cold tap on ubuntu and macos, `<tap>/vibe-kit`,
+`clean-install.yml` fires on `release: published`; `brew-install.yml` is `workflow_dispatch`
+only, because the tap renders after the release. The first proves the curl
+path on ubuntu and macos without Rust: one-liner, `vibe install --all --dry-run`, `doctor`, a
+second install and `uninstall`. The second runs `scripts/check-brew-install.sh`: cold tap on ubuntu and macos, `<tap>/vibe-kit`,
 the tag-derived version and aliases, `brew test`, then a clean uninstall
 ([homebrew tap](rust-homebrew-tap.md)).
 
@@ -43,9 +43,9 @@ the tag-derived version and aliases, `brew test`, then a clean uninstall
 `vibe uninstall` reverses only what it recorded ([installer](../../areas/installer.md)).
 
 ## Homebrew tap
-
-`scripts/release/homebrew.sh` renders the formula from verified release assets; the tap is
-shared with `shards-cli`, so vibe writes sibling files ([homebrew tap](rust-homebrew-tap.md)).
+The publish job notifies the tap (`repository_dispatch`) instead of pushing; the tap renders
+`packaging/homebrew/render` at the tag and auto-merges. A missing `HOMEBREW_TAP_TOKEN` or failed
+dispatch fails the step ([homebrew tap](rust-homebrew-tap.md)).
 
 ## CI matrix
 
