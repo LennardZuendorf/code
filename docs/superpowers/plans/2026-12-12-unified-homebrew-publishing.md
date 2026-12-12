@@ -2,123 +2,177 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Any stable release of vibe, shards or proxy lands in `LennardZuendorf/homebrew-tap` automatically through one tap-owned reconciler.
+**Goal:** Every stable release of vibe, shards or proxy lands in `LennardZuendorf/homebrew-tap` automatically, through one tap-owned reconciler that runs each product's tag-pinned renderer.
 
-**Architecture:** Products publish a GitHub release (`SHA256SUMS` + `<prefix>-<version>-<target>.<ext>`) and notify the tap with a `repository_dispatch`. A tap workflow renders each file from a tap-owned template, opens one PR per project with squash auto-merge, and dispatches `verify.yml`. An aggregate `verify` check gates the merge.
+**Architecture:** A product publishes its GitHub release, then sends a required `repository_dispatch` to the tap. The tap's `publish.yml` reconciles every project:
+- A token-free `render` job checks out `<project>@v<version>`, downloads the release assets and runs `packaging/homebrew/render <release-dir> <out-dir>`, then validates the output.
+- A `pr` job, holding the PAT, pushes `publish/<repo>`, opens the PR and enables squash auto-merge.
+- The aggregate `verify` check gates the merge.
 
-**Tech Stack:** GitHub Actions, Node ≥ 20 ESM scripts with no dependencies (`node --test`), Homebrew Ruby DSL, `gh api` (REST).
+**Tech Stack:** GitHub Actions; Node ≥ 20 ESM scripts with no dependencies (`node --test`) in the tap. Each product keeps its own renderer: bash/awk for vibe, Node for shards, Python for proxy.
 
-**Spec:** `docs/superpowers/specs/2026-12-12-unified-homebrew-publishing-design.md` (vibe repo)
+**Spec:** `docs/superpowers/specs/2026-12-12-unified-homebrew-publishing-design.md` (vibe repo, rev 3)
 
 ## Global Constraints
 
 - Branch in every repo: `claude/clever-gauss-h43wu9`. Never push to `main`. Open no PRs unless asked.
-- Tap scripts: Node ESM `.mjs`, no npm dependencies, tests via `node --test scripts/*.test.mjs`.
-- Tap workflows use `GITHUB_TOKEN` only, with permissions `contents: write`, `pull-requests: write`, `actions: write` (the reconciler only).
-- A missing `HOMEBREW_TAP_TOKEN` or a failed dispatch fails the product's notify step (`::error::`, exit 1). The step runs after the release is public, so a rerun of that step recovers. The tap does no polling.
-- Stable only: the source is `releases/latest`. The tap never moves to an older version.
-- Same-project packages share one PR (`shards-cli` + cask `shards`).
-- Commit format per repo: `type(scope): subject`, ≤ 50 chars, lowercase.
-- Repo rules apply: shards spec changes go through its `spec` skill and `actionlint` runs after workflow edits; proxy and vibe keep their suites green.
+- Entry point contract: `packaging/homebrew/render <release-dir> <out-dir>`.
+  - It is executable, uses no network and reads no token.
+  - It writes only `Formula/<token>.rb` / `Casks/<token>.rb` under `<out-dir>`.
+  - It exits non-zero on any error.
+- Tap secret: `HOMEBREW_TAP_TOKEN`, a fine-grained PAT on the tap only, with `Contents: read and write` and `Pull requests: read and write`. The same secret name is used in all four repos.
+  - Only the tap's `pr` job and each product's notify step read it.
+  - The `render` job has no secrets: `permissions: contents: read`, `persist-credentials: false`.
+- Notify step:
+  - It runs after the release is public.
+  - A missing token or a failed call means `::error::` and exit 1.
+  - The payload is `event_type=release`, `client_payload[project]=<owner/repo>`.
+- Every reconciler run covers **all** projects. The payload is only a log label.
+- Formula version is read from its URL (`/releases/download/v<ver>/`), never from a `version` stanza, because `brew audit --strict` rejects a redundant stanza. Cask version is read from `version "<ver>"`.
+- Stable only (`releases/latest`), and the tap never moves to an older version.
+- shards-cli and the shards cask share one PR, `publish/shards`.
+- Commits: `type(scope): subject`, ≤ 50 chars, lowercase. Run `actionlint` after every workflow edit. Use step names, not line numbers, when editing workflows.
 
 ## Review Focus
 
-- A release exists but `SHA256SUMS` is missing or lacks a target → the reconciler opens no PR and its run fails, naming the project and the missing file. With no polling, a quiet skip would leave the tap stale unseen (tests in Task 3 and Task 4 Step 1).
-- Two projects release within one run → two independent PRs, and the second rebuilds on `main` after the first merges (Task 4: `push` trigger plus force-rebuild).
-- The tap file is already newer than `releases/latest` (a yanked release) → no PR, no downgrade (Task 3).
-- `{{…}}` is left in rendered output or a template key is unknown → render throws (Task 2).
-- A human edits a tap file by hand at the same version with different shas → `check-release-order` fails (Task 5).
+- Two projects merge close together. Each merge's `push` run (PAT-merged, so it triggers) rebuilds the other branch on the new `main`. Covered by Task 1 (proves it) and Task 4 (`push` trigger).
+- Three dispatches arrive while a run is in progress, so pending runs get replaced. The surviving run still reconciles all three. Covered by Task 4 (`planAll` ignores the payload).
+- The release tag has no `packaging/homebrew/render`, or the renderer fails. The run fails, naming the project and stderr. Covered by Task 4.
+- The renderer emits a URL for another repo or version, or a sha not in `SHA256SUMS`. Validation fails the run. Covered by Task 3.
+- A rerun with nothing new pushes nothing and re-triggers no checks. Covered by Task 4 (`treeEquals` skip).
 
 ---
 
-### Task 1: Spike — prove the token model on the real tap
+### Task 1: Spike — prove PAT → PR → checks → auto-merge → push on the real tap
 
-**Files:** none committed; throwaway branch `spike/publish-token` on the tap, deleted afterwards.
+**Files:** none kept. Throwaway branch `spike/publish` on the tap.
 
-- [ ] **Step 1:** Ask the owner to apply settings 1–2 from the design (auto-merge, Actions may create PRs).
-- [ ] **Step 2:** Push a temporary `.github/workflows/spike.yml` on the spike branch (`workflow_dispatch`) that commits a whitespace-only README change to `spike/pr`, opens a PR with `GITHUB_TOKEN`, runs `gh pr merge --auto --squash`, and runs `gh workflow run verify.yml --ref spike/pr`. `verify.yml` needs `workflow_dispatch` on that branch first.
-- [ ] **Step 3:** Confirm the `registry, layout and syntax` check from the dispatched run shows on the PR as satisfied, and that auto-merge merges it.
-  Expected: merged. If the ruleset's `require_extra_approval_for_unattributed_changes` blocks the merge, stop and ask the owner for a GitHub App (`APP_ID`/`APP_PRIVATE_KEY` secrets). Task 4 then uses `actions/create-github-app-token@v2` in place of `GITHUB_TOKEN`.
-- [ ] **Step 4:** Revert the README change with a normal PR and delete the spike branches. Record the outcome in the design doc's Risks section.
+- [ ] **Step 1:** Owner prerequisites: tap "Allow auto-merge" on, and `HOMEBREW_TAP_TOKEN` stored in the tap.
+- [ ] **Step 2:** Push `spike/publish` carrying `.github/workflows/spike.yml` (`on: push: branches [spike/publish]`). The workflow uses the PAT to:
+  - commit a README whitespace change on branch `spike/pr`;
+  - open a PR to `main`;
+  - run `gh pr merge --auto --squash`.
+- [ ] **Step 3:** Expected:
+  - `Verify tap` runs on the PR (a `pull_request` event);
+  - the required check passes;
+  - the PR auto-merges;
+  - `Verify tap` then runs on `push` to `main`.
 
-### Task 2: Registry v2 + templates + renderer (tap)
+  If the ruleset flag `require_extra_approval_for_unattributed_changes` blocks the merge, stop and report it to the owner. The fix is to remove the flag or use a GitHub App token.
+- [ ] **Step 4:** Revert the README change in a second spike PR, delete the spike branches and record the result in the design's Risk section.
+
+### Task 2: Render entry point in each product
+
+Each product adds `packaging/homebrew/render`, a POSIX `sh` script with `set -eu`, and its test. No product deletes anything in this task.
+
+**Files and behaviour:**
+- **vibe:** `packaging/homebrew/render` runs `mkdir -p "$2/Formula"` and then `sh scripts/release/homebrew.sh "$1" "$2" --dry-run > "$2/Formula/vibe-kit.rb"`. Dry-run mode prints the formula on stdout and skips the tap-checkout checks (`homebrew.sh` exits before its `.git`/`Formula` checks). Remove a partial file on failure. Test: add a case to `tests/release-homebrew.sh` that runs `render` on the existing fixture dist and asserts that exactly `Formula/vibe-kit.rb` exists and that its url+sha lines match the fixture `SHA256SUMS`.
+- **shards:** `packaging/homebrew/render` runs `node scripts/release/homebrew.mjs "$1" "$2" stable`. Test in `homebrew.test.mjs`: running `render` on the existing test manifest fixture writes `Formula/shards-cli.rb` and `Casks/shards.rb`, including the daemon install line.
+- **proxy:** add a `render VERSION SHA256SUMS OUT_DIR` mode to `scripts/update-homebrew.py` that writes only `OUT_DIR/Formula/rproxy.rb` from `formula()`, without reading any registry. `packaging/homebrew/render` reads the version from the `rproxy-<v>-` names in `$1/SHA256SUMS` and calls that mode. Test in `scripts/test_update_homebrew.py`: `render` writes exactly the formula `formula(version, sums)` returns.
+
+- [ ] **Step 1:** Write each failing test. **Step 2:** Run it and see it fail (`bash tests/release-homebrew.sh`; `node --test scripts/release/homebrew.test.mjs`; `python3 -m unittest scripts/test_update_homebrew.py`).
+- [ ] **Step 3:** Add the scripts with `chmod +x`. **Step 4:** Tests pass. **Step 5:** Commit in each repo: `feat(release): add homebrew render entry point`.
+
+### Task 3: Tap validation library
+
+**Files:** Create `scripts/release-files.mjs` and `scripts/release-files.test.mjs`. Rename `scripts/check-rproxy-version{,.test}.mjs` to `scripts/check-release-order{,.test}.mjs`. Modify `scripts/check-tap.mjs` and `scripts/check-tap.test.mjs`.
+
+**Interfaces (produced):**
+- `parseSums(text): Map<filename, sha256>`.
+- `fileVersion(type: 'formula'|'cask', text): string` throws when it cannot read a version.
+  - For a formula, every `url` must carry the same `/releases/download/v<ver>/`.
+  - For a cask, it reads `version "<ver>"`.
+- `urlShaPairs(type, text): Array<{url, sha256}>`.
+  - For a cask, it expands `#{version}` and `#{arch}` using the `arch arm:/intel:` values, and the matching `sha256 arm:/intel:`.
+- `validateRendered({project, version, files: [{path, text}], sums, packages}): void`. It throws when:
+  - a path is not registered to `project`, or a registered package of `project` is missing;
+  - `fileVersion` ≠ `version`;
+  - a url does not start with `https://github.com/<project>/releases/download/v<version>/`;
+  - a sha does not equal `sums.get(basename(url))`.
+- `checkRelease(pkg, baseText|null, candidateText|null)` throws on removal, on an older version, or on same-version url/sha drift. It reuses `fileVersion` and `urlShaPairs`.
+- `check-tap.mjs check` runs `checkRelease` for **every** registered package. The base is the PR base SHA on `pull_request`, else `git merge-base HEAD origin/main` (fetch `main` with `--depth=50` if needed).
+
+- [ ] **Step 1: Failing tests.**
+  - Copy the real `SHA256SUMS` of shards v0.5.1, vibe v0.5.0 and v0.6.1, and proxy v0.1.0 to `scripts/fixtures/sums/<project>-<version>.txt`.
+  - `validateRendered` accepts today's `Formula/rproxy.rb`, `Formula/shards-cli.rb` with `Casks/shards.rb`, and `Formula/vibe-kit.rb` at their own versions.
+  - It rejects a changed sha (`/sha256 mismatch/`), a url to `LennardZuendorf/vibe` under project proxy (`/foreign url/`), a missing cask in a shards set (`/missing Casks\/shards.rb/`), and a version ≠ tag (`/version/`).
+  - `checkRelease` rejects removal, an older version and same-version drift for vibe-kit and the shards cask, and the existing rproxy cases pass unchanged.
+  - `fileVersion('formula', …)` throws when two urls disagree.
+- [ ] **Step 2:** Run `node --test scripts/*.test.mjs` and see the new tests fail. **Step 3:** Implement. **Step 4:** Tests pass. **Step 5:** Commit `feat(tap): validate release files for every package`.
+
+### Task 4: Reconciler
+
+**Files:** Create `scripts/publish.mjs`, `scripts/publish.test.mjs` and `.github/workflows/publish.yml`.
+
+**Interfaces:**
+- Consumes `validateRendered`, `fileVersion` and `parseSums` (Task 3).
+- Produces the pure function `planAll({packages, latest: Map<project, release|null>, current: Map<token, version>}): Array<{project, action: 'render'|'close'|'none'|'error', version?, reason?}>`. It groups packages by `project`; a project's current version is its packages' versions, which must all agree, otherwise `error`.
+  - `latest` missing or not `v<MAJOR.MINOR.PATCH>` → `error`.
+  - newer → `render`; equal → `close`; older → `none`, with reason `tap is newer`.
+- Produces `branchFor(project) = 'publish/' + repoName`.
+- Produces `exitCodeFor(results)`, which is 1 if any result is `error`.
+- Produces `treeEquals(dir, ref)`, a byte comparison of the rendered files against the existing branch's files.
+- CLI subcommands:
+  - `node scripts/publish.mjs plan`: reads `releases/latest` per project with anonymous `curl` to the REST API, reads current versions from the checkout, and prints the JSON plan to `$GITHUB_OUTPUT` as `matrix` (the `render` entries) and as `close`.
+  - `node scripts/publish.mjs validate <project> <version> <out-dir> <release-dir>`.
+  - `node scripts/publish.mjs pr <project> <version> <out-dir>`. It runs `git checkout -B <branch> origin/main` and copies the files. If `treeEquals` matches the remote branch it makes no push, otherwise it commits `chore: release <repo> <version>` and runs `git push --force`. It then opens the PR if missing (`gh api POST /pulls`), then `gh pr merge --auto --squash`.
+  - `node scripts/publish.mjs close <project>`: closes an open `publish/<repo>` PR with a comment.
+
+**`publish.yml` jobs:**
+- **Triggers:** `repository_dispatch: types [release]`, `workflow_dispatch` and `push: branches [main]`. `concurrency: {group: publish, cancel-in-progress: false}`. Top-level `permissions: contents: read`.
+- `plan`: runs on ubuntu-latest. Checks out the tap and runs `plan`. Outputs `matrix` and `close`.
+- `render`: matrix over `plan.matrix`, no secrets, `fail-fast: false`.
+  - checks out `${{ matrix.project }}` at ref `v${{ matrix.version }}` into `src/` with `persist-credentials: false`;
+  - runs `gh release download v<version> -R <project> -D rel/` with an empty `GH_TOKEN`, so the download is anonymous through the public API (fall back to `curl` on `browser_download_url`);
+  - checks that `src/packaging/homebrew/render` exists, and runs `::error::<project> v<version> has no packaging/homebrew/render` with a failure if it does not;
+  - runs `src/packaging/homebrew/render rel out`;
+  - checks out the tap and runs `publish.mjs validate`;
+  - uploads `out/` as artifact `rendered-<repo>`.
+- `pr`: `needs: render`, matrix, `if: success()`, `HOMEBREW_TAP_TOKEN` as `GH_TOKEN` and as the checkout token. Downloads the artifact and runs `publish.mjs pr`.
+- `close`: runs `publish.mjs close` for each project in `plan.close` (PAT).
+
+- [ ] **Step 1: Failing tests for `planAll`:**
+  - vibe 0.6.1 vs 0.5.0 → `render`;
+  - shards equal → `close`;
+  - shards with cli 0.5.1 and cask 0.5.0 → `error` with `/disagree/`;
+  - a missing release → `error`;
+  - a `v1.0.0-rc.1` latest → `error`;
+  - an older release → `none`;
+  - the same inputs plus a dispatch label give the same plan.
+
+  Also test `exitCodeFor`, `branchFor('LennardZuendorf/shards') === 'publish/shards'`, and `treeEquals` on two temp git repos.
+- [ ] **Step 2:** Tests fail. **Step 3:** Implement. **Step 4:** Tests pass. Run `actionlint .github/workflows/publish.yml` and see it clean.
+- [ ] **Step 5:** Run `node scripts/publish.mjs plan` locally. Expected: vibe `render 0.6.1` if PR #10 is unmerged, otherwise `close` or `none` for all.
+- [ ] **Step 6:** Commit `feat(tap): reconcile releases into auto-merge prs`.
+
+### Task 5: Gate, post-merge proof, docs (tap)
+
+**Files:** Modify `.github/workflows/verify.yml` and `README.md`.
+
+- [ ] **Step 1: `verify.yml` changes.**
+  - Add job `fetch`, runs on macos-15. For each package, run `brew fetch --force --os=all --arch=all LennardZuendorf/tap/<token>` (add `--cask` for casks).
+  - Add job `verify`: `needs: [registry, load, audit, install, fetch]`, `if: always()`. It fails unless every `needs.*.result == 'success'`.
+  - Add job `public-install`, `if: github.event_name == 'push'`, with checkout `fetch-depth: 2`. It lists the changed `Formula/*.rb` and `Casks/*.rb` in `HEAD^..HEAD`, then for each runs `brew tap LennardZuendorf/tap` (from GitHub), `brew trust` where available, `brew install` and `brew test`. Formulae run on ubuntu-24.04 and macos-15; the cask runs on macos-15 and is installed and then uninstalled.
+- [ ] **Step 2:** `actionlint` clean. Then `node scripts/check-tap.mjs check` and `node --test scripts/*.test.mjs` both pass.
+- [ ] **Step 3: README.**
+  - Replace "Release ordering protection" with "How releases arrive". It covers the render contract, the notification, the `publish.yml` jobs, manual recovery with `gh workflow run publish.yml`, and owner settings: auto-merge, the PAT in four repos, and the required check `verify`.
+  - Fix the shards-cli note: Linux x86_64 and arm64.
+  - Add rproxy package notes.
+- [ ] **Step 4:** Commit `ci(tap): gate merges on full verification`.
+
+### Task 6: vibe — notify instead of push
 
 **Files:**
-- Modify: `packages.json`, `scripts/check-tap.mjs`, `scripts/check-tap.test.mjs`
-- Create: `templates/{rproxy,shards-cli,vibe-kit,shards}.rb.in`, `scripts/render.mjs`, `scripts/render.test.mjs`
-- Modify: `Formula/*.rb`, `Casks/shards.rb` (re-rendered: `version` stanza, `#{version}` URLs, `livecheck`)
+- `.github/workflows/release.yml`, publish job: replace every step from "Check the tap token" through the tap push loop with one step, "Notify the Homebrew tap" (snippet below).
+- `.github/workflows/brew-install.yml`: remove the `release:` trigger and keep `workflow_dispatch`.
+- `scripts/release/homebrew.sh` stays, because `render` uses it.
+- `tests/release-homebrew.sh`: replace the assertions on the `homebrew.sh dist tap` workflow step (case `wf-render` and its siblings) with assertions that the notify step exists and fails without the token.
+- `.gitignore`: add `.vibe/last-inject`.
+- `docs/spec/tech/rust/rust-homebrew-tap.md` and `rust-distribution-ci.md`, edited through the spec skill.
+- `CHANGELOG.md`.
 
-**Interfaces:**
-- Produces: `parseSums(text: string): Map<filename, sha256>`; `render(template: string, pkg: Package, version: string, sums: Map, opts?: {assetBase?: string}): string`; CLI `node scripts/render.mjs <token> <version> <SHA256SUMS path> [--asset-base file:///dir] > out.rb`.
-- `Package` = `{token, type, project, platforms, asset, ext, targets, app?}`; `schema_version: 2`.
+Do **not** change `SUITE_NAMES`, `ci.yml` or the `homebrew`/`brew-install` suites. They still run.
 
-Registry values (exact):
-`rproxy`: asset `rproxy`, ext `tar.gz`, targets `aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu`.
-`shards-cli`: asset `shards-cli`, ext `tar.gz`, same four gnu/darwin targets.
-`shards`: asset `Shards`, ext `dmg`, targets `aarch64-apple-darwin x86_64-apple-darwin`.
-`vibe-kit`: asset `vibe`, ext `tar.gz`, targets darwin ×2 + `aarch64-unknown-linux-musl x86_64-unknown-linux-musl`.
-
-- [ ] **Step 1: Failing tests** in `render.test.mjs`:
-  - `render` of each template with the v0.5.1/v0.6.1/v0.1.0 `SHA256SUMS` fixtures (copy the real files into `scripts/fixtures/sums/`) produces files whose url+sha pairs equal today's committed `Formula/*.rb`/`Casks/shards.rb` values for those versions;
-  - an unknown placeholder → throws `/unfilled placeholder/`;
-  - a target missing from the sums → throws `/missing SHA256SUMS entry for vibe-0.6.1-x86_64-apple-darwin.tar.gz/`;
-  - `assetBase: 'file:///tmp/d'` → every url starts with `file:///tmp/d/`.
-  - `check-tap.test.mjs`: schema v2 rejects a package without `asset`/`ext`/`targets`, and rejects a missing template for a registered token.
-- [ ] **Step 2:** `node --test scripts/*.test.mjs` → the new tests FAIL.
-- [ ] **Step 3:** Write the templates from the current files. Keep each file's install/test/caveats/`conflicts_with`/`depends_on` byte-for-byte, add `version "{{VERSION}}"`, write URLs as `.../download/v#{version}/<asset>-#{version}-<target>.<ext>`, use `sha256 "{{SHA256_<target>}}"`, and add `livecheck do url :stable; strategy :github_latest end`. The cask template keeps its existing `arch`/`#{arch}` form with `{{SHA256_aarch64-apple-darwin}}`/`{{SHA256_x86_64-apple-darwin}}`. Implement `render.mjs` and the v2 checks.
-- [ ] **Step 4:** Re-render the four committed files at their current versions and commit them. Tests pass. Run `ruby -c` on each file.
-- [ ] **Step 5:** Commit `feat(tap): add templates and shared renderer`.
-
-### Task 3: Release resolution (tap, pure logic)
-
-**Files:** Create `scripts/resolve.mjs`, `scripts/resolve.test.mjs`
-
-**Interfaces:**
-- Consumes: Task 2 `render`, `parseSums`.
-- Produces: `planProject({project, packages, latest, sumsText, current}): {action: 'publish'|'close'|'none'|'skip', version?, files?: [{path, content}], reason?}`, where `latest` = the release JSON (`tag_name`, `draft`, `prerelease`), `current` = `Map<token, version>` read from `main`; `currentVersion(fileText): string`.
-
-- [ ] **Step 1: Failing tests:**
-  - latest `v0.6.1` vs current `0.5.0` → `publish` with one file `Formula/vibe-kit.rb`;
-  - shards: one plan with both `Formula/shards-cli.rb` and `Casks/shards.rb`;
-  - equal → `close`;
-  - latest older than current → `none` with reason `/tap is newer/`;
-  - `prerelease: true` or a tag that is not `v<semver>` → `skip`;
-  - `sumsText` null → `skip` with reason `/no SHA256SUMS/`;
-  - sums missing one target → `skip` (renderer error surfaced as reason);
-  - `currentVersion` reads `version "0.5.1"`.
-- [ ] **Step 2:** Run → FAIL. **Step 3:** Implement with a numeric semver comparison (reuse the BigInt compare from `check-rproxy-version.mjs`). **Step 4:** PASS. **Step 5:** Commit `feat(tap): plan releases per project`.
-
-### Task 4: Reconciler workflow + IO (tap)
-
-**Files:** Create `scripts/publish.mjs` (IO shell around `planProject`), `.github/workflows/publish.yml`; Modify `scripts/check-tap.mjs` (`TAP_OWNED` allowlist: `templates`).
-
-**Interfaces:**
-- Consumes: Task 3 `planProject`, `currentVersion`.
-- `node scripts/publish.mjs [--project owner/repo] [--dry-run]`. For each project: `gh api repos/<p>/releases/latest`, then fetch `SHA256SUMS` from the release `assets[].browser_download_url`, then plan. On `publish`: `git checkout -B publish/<repo-name> origin/main`, write files, commit `chore: release <repo-name> <version>` as `github-actions[bot]`, `git push --force origin publish/<repo-name>`, open the PR (`gh api repos/:tap/pulls` POST) if none is open, then `gh pr merge --auto --squash`, then `gh workflow run verify.yml --ref publish/<repo-name>`. On `close`: close the open `publish/<repo-name>` PR with a comment. A failure or a `skip` on one project prints `::error::` with the project and reason; the loop continues, and the exit is non-zero at the end.
-- Workflow triggers: `repository_dispatch: types [release]` (payload `project` → `--project`), `workflow_dispatch` (input `project`, optional; manual recovery), `push: branches [main]` (rebuilds open `publish/*` branches that fell behind). No `schedule`. `concurrency: {group: publish, cancel-in-progress: false}`.
-
-- [ ] **Step 1:** Add tests to `resolve.test.mjs`: `branchFor('LennardZuendorf/shards') === 'publish/shards'`; `exitCodeFor([{action:'none'},{action:'skip'}]) === 1`; `exitCodeFor([{action:'publish'},{action:'close'}]) === 0`. Run → FAIL, then implement → PASS.
-- [ ] **Step 2:** `node scripts/publish.mjs --dry-run` locally with `GH_TOKEN` → prints `vibe: publish 0.6.1` if PR #10 is still unmerged, otherwise `none` for all three.
-- [ ] **Step 3:** `actionlint .github/workflows/publish.yml` → clean.
-- [ ] **Step 4:** Commit `feat(tap): reconcile releases into auto-merge PRs`.
-
-### Task 5: Generic release-order guard + aggregate gate (tap)
-
-**Files:** Rename `scripts/check-rproxy-version{,.test}.mjs` → `scripts/check-release-order{,.test}.mjs`; Modify `scripts/check-tap.mjs`, `.github/workflows/verify.yml`, `README.md`.
-
-**Interfaces:** `checkRelease(pkg: Package, base: string|null, candidate: string|null)`; `checkTap(root, env)` iterates over all registry packages. Base = the PR base SHA on `pull_request`, else `git merge-base HEAD origin/main` (fetch `main` if absent).
-
-- [ ] **Step 1: Failing tests:** for `vibe-kit` and the `shards` cask: removal → throws; older version → throws; same version with a changed sha → throws `/same-version .* drift/`; newer version → ok; a new package with base null → ok. Port the existing rproxy cases unchanged.
-- [ ] **Step 2:** FAIL → implement (derive the url+sha set by rendering the URL pattern from `Package`, not a hardcoded rproxy regex) → PASS.
-- [ ] **Step 3:** `verify.yml`: add `workflow_dispatch:`; add job `verify` (`needs: [registry, load, audit, install]`, `if: always()`, which fails unless every need is `success`); add job `public-install` on `push` to `main` that taps `LennardZuendorf/tap` from GitHub, not the workspace, and runs install + test for the files changed in `HEAD^..HEAD` (formulae on ubuntu-24.04 + macos-15; the cask on macos-15). `actionlint` clean.
-- [ ] **Step 4:** README: replace "Release ordering protection" with "How releases arrive" (contract, dispatch, manual `workflow_dispatch` recovery, owner settings 1–3 including the required check `verify`); fix the stale shards-cli Linux note; add rproxy notes.
-- [ ] **Step 5:** Commit `feat(tap): guard release order for every package`.
-
-### Task 6: vibe — stop writing the tap
-
-**Files:** Modify `.github/workflows/release.yml` (replace the publish-job steps "Check the tap token" through the push loop, lines ~248-335, with one dispatch step), `.github/workflows/brew-install.yml` (drop the `release:` trigger and keep `workflow_dispatch`), `scripts/release/homebrew.sh` (remove `tap` mode and keep `render` only if `tests/release-homebrew.sh` still needs it, otherwise delete both and drop `homebrew` from `tests/run.sh` `SUITE_NAMES`), `packaging/homebrew/` (delete; the template now lives in the tap), `docs/spec/tech/rust/rust-homebrew-tap.md` and `rust-distribution-ci.md` (through the spec skill, Strategy row), `CHANGELOG.md`.
-
-Dispatch step (exact behaviour):
 ```yaml
 - name: Notify the Homebrew tap
   if: env.PRERELEASE != 'true'
@@ -128,23 +182,37 @@ Dispatch step (exact behaviour):
     gh api repos/LennardZuendorf/homebrew-tap/dispatches -f event_type=release -f 'client_payload[project]=LennardZuendorf/vibe' \
       || { echo "::error::tap dispatch failed; the release is public but the tap was not notified. Re-run this job."; exit 1; }
 ```
-- [ ] **Step 1:** Make the edits. **Step 2:** `bash tests/run.sh` → green; `actionlint` clean; `vibe-spec validate --strict` → 0. **Step 3:** Commit `ci(release): hand homebrew publishing to the tap`.
+- [ ] **Step 1:** Edits. **Step 2:** `bash tests/run.sh`, the ci.yml shard `VIBE_SUITES='spec oracles contracts literals skills bootstrap release homebrew brew-install' bash tests/run.sh`, `actionlint` and `vibe-spec validate --strict` all green. **Step 3:** Commit `ci(release): notify the tap instead of pushing`.
 
-### Task 7: shards — stop writing the tap
+### Task 7: shards — notify instead of push
 
-**Files:** Modify `scripts/release/publish.mjs` (delete `registeredFor`, `publishTap`, `protectedDefaultBranch`, `tapReleaseBranch`, `tapPullRequestBody`, `handOffTapPullRequest`, `pushTapCommit`, `publishTapAttempt`, `tapVersion` and the `tap` subcommand; add a `notify` subcommand with the Task 6 dispatch semantics), `scripts/release/publish.test.mjs`, `.github/workflows/publish.yml:92-97` (step → `node scripts/release/publish.mjs notify`), `scripts/release/homebrew.mjs` + `homebrew.test.mjs` + `brew-smoke.mjs` (render through a checkout of the tap at `main`: `node <tap>/scripts/render.mjs <token> <version> <sums> --asset-base file://<dist>`; delete `packaging/homebrew/`), `.github/workflows/release.yml` brew job (add a tap checkout), `docs/releases.md`, and the spec via shards' `spec` skill (release-pipeline feature notes plus a lesson about the PR-only tap).
+**Files:**
+- `scripts/release/publish.mjs`:
+  - delete `registeredFor`, `publishTap`, `protectedDefaultBranch`, `tapReleaseBranch`, `tapPullRequestBody`, `handOffTapPullRequest`, `pushTapCommit`, `publishTapAttempt` and the `tap` subcommand;
+  - keep `tapVersion` and `stableMayAdvance` only if non-tap code still calls them, otherwise delete them and their tests in `publish.test.mjs:69-77` and `homebrew.test.mjs:26-32`;
+  - add the subcommand `notify` with the Task 6 semantics and project `LennardZuendorf/shards`.
+- `scripts/release/publish.test.mjs`: test `notify` without a token (exit 1, `/HOMEBREW_TAP_TOKEN/`), a failed dispatch (exit 1) and a success (the `gh api` args contain `event_type=release` and `client_payload[project]=LennardZuendorf/shards`). Inject a runner stub, as the existing tests do.
+- `.github/workflows/publish.yml`: rename step "Update stable Homebrew tap" to "Notify the Homebrew tap" and make it run `node scripts/release/publish.mjs notify`. The `tap-token` input stays (still `HOMEBREW_TAP_TOKEN`).
+- `docs/releases.md`: rewrite the tap sections (token scope, the PR-only model, the re-run instructions) for notify-only, with token scopes as in Global Constraints.
+- Spec, through shards' `spec` skill: the release-pipeline feature notes, plus a lesson that the protected tap merges through the tap's own reconciler and products only notify.
+- `brew-smoke.mjs`, `homebrew.mjs` and `packaging/homebrew/` are unchanged.
 
-- [ ] **Step 1:** Tests first: `publish.test.mjs` — `notify` with no token exits 1 naming `HOMEBREW_TAP_TOKEN`; a dispatch failure exits 1; a successful dispatch sends `event_type=release` and `client_payload[project]=LennardZuendorf/shards`; delete the tests for the removed functions. `homebrew.test.mjs` — the smoke render calls the tap renderer with `--asset-base`.
-- [ ] **Step 2:** Implement. **Step 3:** `node --test scripts/release/*.test.mjs` green; `actionlint` clean; `vibe-spec validate` → 0. **Step 4:** Commit `ci(release): hand homebrew publishing to the tap`.
+- [ ] **Step 1:** Tests first. **Step 2:** Implement. **Step 3:** `node --test scripts/release/*.test.mjs`, `actionlint` and `vibe-spec validate` all green. **Step 4:** Commit `ci(release): notify the tap instead of pushing`.
 
-### Task 8: proxy — stop writing the tap
+### Task 8: proxy — notify instead of PR
 
-**Files:** Modify `.github/workflows/release.yml` (job `tap` lines ~233-265 → a dispatch step at the end of `publish`, Task 6 semantics with project `LennardZuendorf/proxy`; job `brew-linux-arm` replaces `update-homebrew.py` with `node tap/scripts/render.mjs rproxy "$VERSION" dist/SHA256SUMS --asset-base file://$PWD/dist > tap/Formula/rproxy.rb`), delete `scripts/open-homebrew-pr.sh`, `scripts/update-homebrew.py` and `scripts/test_update_homebrew.py` (and their CI invocations), `README.md:173-181` (token scope: Contents only, dispatch-only).
+**Files:**
+- `.github/workflows/release.yml`:
+  - delete job `tap`;
+  - add a final job `notify` (`needs: [publish, brew-linux-arm]`, push events only) running the Task 6 step with project `LennardZuendorf/proxy`. It notifies after the smoke test, as the old `tap` job did;
+  - keep job `brew-linux-arm` unchanged (it still uses `update-homebrew.py update` against a tap checkout).
+- Delete `scripts/open-homebrew-pr.sh`.
+- `README.md`, the "Release for Homebrew" section: notify-only, with token scopes as in Global Constraints.
 
-- [ ] **Step 1:** Edits. **Step 2:** the repo's test command (from `ci.yml`) green; `actionlint` clean; `vibe-spec validate` → 0. **Step 3:** Commit `ci(release): hand homebrew publishing to the tap`.
+- [ ] **Step 1:** Edits. **Step 2:** `python3 -m unittest scripts/test_update_homebrew.py` (as invoked in `release.yml`'s build job), the `ci.yml` test commands and `actionlint` all green; `vibe-spec validate` → 0. **Step 3:** Commit `ci(release): notify the tap instead of a pr`.
 
-### Task 9: End-to-end acceptance (after the owner applies settings 1–4)
+### Task 9: End-to-end acceptance (after the owner settings)
 
-- [ ] **Step 1:** Merge tap PR #10 by hand, or let the reconciler supersede it: close #10 and run `gh workflow run publish.yml` on the tap. Expected: PR `publish/vibe` opens, `verify` goes green, the PR auto-merges, and `brew install LennardZuendorf/tap/vibe-kit` gives `vibe 0.6.1`.
-- [ ] **Step 2:** Run `publish.yml` again → no PR, logs show `none` for all three (idempotent).
-- [ ] **Step 3:** At the next real product release, confirm that dispatch → PR → merge → `public-install` happens with no human step. Record the evidence in the PR body of each product's change.
+- [ ] **Step 1:** With PR #10 merged, run `gh workflow run publish.yml -R LennardZuendorf/homebrew-tap`. Expected: all projects `close`/`none`, no PR, green (idempotent).
+- [ ] **Step 2:** Dry-render each product at its branch head from a local tap checkout (`packaging/homebrew/render <downloaded latest release assets> out`), then run `publish.mjs validate`. Expected: valid for the current versions.
+- [ ] **Step 3:** At the next real release of any product, the chain is notify → `publish/<repo>` PR → `verify` → auto-merge → `public-install`, with no human step. Record the run links in that product's release notes or PR.
