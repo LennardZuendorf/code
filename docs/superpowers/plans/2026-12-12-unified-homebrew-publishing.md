@@ -4,7 +4,7 @@
 
 **Goal:** Any stable release of vibe, shards or proxy lands in `LennardZuendorf/homebrew-tap` automatically through one tap-owned reconciler.
 
-**Architecture:** Products publish a GitHub release (`SHA256SUMS` + `<prefix>-<version>-<target>.<ext>`) and optionally ping the tap. A tap workflow renders each file from a tap-owned template, opens one PR per project with squash auto-merge, and dispatches `verify.yml`. An aggregate `verify` check gates the merge.
+**Architecture:** Products publish a GitHub release (`SHA256SUMS` + `<prefix>-<version>-<target>.<ext>`) and notify the tap with a `repository_dispatch`. A tap workflow renders each file from a tap-owned template, opens one PR per project with squash auto-merge, and dispatches `verify.yml`. An aggregate `verify` check gates the merge.
 
 **Tech Stack:** GitHub Actions, Node ≥ 20 ESM scripts with no dependencies (`node --test`), Homebrew Ruby DSL, `gh api` (REST).
 
@@ -15,7 +15,7 @@
 - Branch in every repo: `claude/clever-gauss-h43wu9`. Never push to `main`. Open no PRs unless asked.
 - Tap scripts: Node ESM `.mjs`, no npm dependencies, tests via `node --test scripts/*.test.mjs`.
 - Tap workflows use `GITHUB_TOKEN` only, with permissions `contents: write`, `pull-requests: write`, `actions: write` (the reconciler only).
-- Product releases must never fail because of the tap. The dispatch step is `continue-on-error`-equivalent and prints `::warning::`.
+- A missing `HOMEBREW_TAP_TOKEN` or a failed dispatch fails the product's notify step (`::error::`, exit 1). The step runs after the release is public, so a rerun of that step recovers. The tap does no polling.
 - Stable only: the source is `releases/latest`. The tap never moves to an older version.
 - Same-project packages share one PR (`shards-cli` + cask `shards`).
 - Commit format per repo: `type(scope): subject`, ≤ 50 chars, lowercase.
@@ -23,7 +23,7 @@
 
 ## Review Focus
 
-- A release exists but `SHA256SUMS` is missing or lacks a target → the reconciler skips that project with a warning and opens no PR (test in Task 3).
+- A release exists but `SHA256SUMS` is missing or lacks a target → the reconciler opens no PR and its run fails, naming the project and the missing file. With no polling, a quiet skip would leave the tap stale unseen (tests in Task 3 and Task 4 Step 1).
 - Two projects release within one run → two independent PRs, and the second rebuilds on `main` after the first merges (Task 4: `push` trigger plus force-rebuild).
 - The tap file is already newer than `releases/latest` (a yanked release) → no PR, no downgrade (Task 3).
 - `{{…}}` is left in rendered output or a template key is unknown → render throws (Task 2).
@@ -94,10 +94,10 @@ Registry values (exact):
 
 **Interfaces:**
 - Consumes: Task 3 `planProject`, `currentVersion`.
-- `node scripts/publish.mjs [--project owner/repo] [--dry-run]`. For each project: `gh api repos/<p>/releases/latest`, then fetch `SHA256SUMS` from the release `assets[].browser_download_url`, then plan. On `publish`: `git checkout -B publish/<repo-name> origin/main`, write files, commit `chore: release <repo-name> <version>` as `github-actions[bot]`, `git push --force origin publish/<repo-name>`, open the PR (`gh api repos/:tap/pulls` POST) if none is open, then `gh pr merge --auto --squash`, then `gh workflow run verify.yml --ref publish/<repo-name>`. On `close`: close the open `publish/<repo-name>` PR with a comment. A failure on one project is printed as an error, the loop continues, and the exit is non-zero at the end.
-- Workflow triggers: `repository_dispatch: types [release]` (payload `project` → `--project`), `schedule: '*/30 * * * *'`, `workflow_dispatch` (input `project`, optional), `push: branches [main]`. `concurrency: {group: publish, cancel-in-progress: false}`.
+- `node scripts/publish.mjs [--project owner/repo] [--dry-run]`. For each project: `gh api repos/<p>/releases/latest`, then fetch `SHA256SUMS` from the release `assets[].browser_download_url`, then plan. On `publish`: `git checkout -B publish/<repo-name> origin/main`, write files, commit `chore: release <repo-name> <version>` as `github-actions[bot]`, `git push --force origin publish/<repo-name>`, open the PR (`gh api repos/:tap/pulls` POST) if none is open, then `gh pr merge --auto --squash`, then `gh workflow run verify.yml --ref publish/<repo-name>`. On `close`: close the open `publish/<repo-name>` PR with a comment. A failure or a `skip` on one project prints `::error::` with the project and reason; the loop continues, and the exit is non-zero at the end.
+- Workflow triggers: `repository_dispatch: types [release]` (payload `project` → `--project`), `workflow_dispatch` (input `project`, optional; manual recovery), `push: branches [main]` (rebuilds open `publish/*` branches that fell behind). No `schedule`. `concurrency: {group: publish, cancel-in-progress: false}`.
 
-- [ ] **Step 1:** Add a test to `resolve.test.mjs` for the branch-name and commit-message helpers (`branchFor('LennardZuendorf/shards') === 'publish/shards'`). Run → FAIL, then implement → PASS.
+- [ ] **Step 1:** Add tests to `resolve.test.mjs`: `branchFor('LennardZuendorf/shards') === 'publish/shards'`; `exitCodeFor([{action:'none'},{action:'skip'}]) === 1`; `exitCodeFor([{action:'publish'},{action:'close'}]) === 0`. Run → FAIL, then implement → PASS.
 - [ ] **Step 2:** `node scripts/publish.mjs --dry-run` locally with `GH_TOKEN` → prints `vibe: publish 0.6.1` if PR #10 is still unmerged, otherwise `none` for all three.
 - [ ] **Step 3:** `actionlint .github/workflows/publish.yml` → clean.
 - [ ] **Step 4:** Commit `feat(tap): reconcile releases into auto-merge PRs`.
@@ -111,7 +111,7 @@ Registry values (exact):
 - [ ] **Step 1: Failing tests:** for `vibe-kit` and the `shards` cask: removal → throws; older version → throws; same version with a changed sha → throws `/same-version .* drift/`; newer version → ok; a new package with base null → ok. Port the existing rproxy cases unchanged.
 - [ ] **Step 2:** FAIL → implement (derive the url+sha set by rendering the URL pattern from `Package`, not a hardcoded rproxy regex) → PASS.
 - [ ] **Step 3:** `verify.yml`: add `workflow_dispatch:`; add job `verify` (`needs: [registry, load, audit, install]`, `if: always()`, which fails unless every need is `success`); add job `public-install` on `push` to `main` that taps `LennardZuendorf/tap` from GitHub, not the workspace, and runs install + test for the files changed in `HEAD^..HEAD` (formulae on ubuntu-24.04 + macos-15; the cask on macos-15). `actionlint` clean.
-- [ ] **Step 4:** README: replace "Release ordering protection" with "How releases arrive" (contract, dispatch, schedule, owner settings 1–3 including the required check `verify`); fix the stale shards-cli Linux note; add rproxy notes.
+- [ ] **Step 4:** README: replace "Release ordering protection" with "How releases arrive" (contract, dispatch, manual `workflow_dispatch` recovery, owner settings 1–3 including the required check `verify`); fix the stale shards-cli Linux note; add rproxy notes.
 - [ ] **Step 5:** Commit `feat(tap): guard release order for every package`.
 
 ### Task 6: vibe — stop writing the tap
@@ -124,9 +124,9 @@ Dispatch step (exact behaviour):
   if: env.PRERELEASE != 'true'
   env: { GH_TOKEN: "${{ secrets.HOMEBREW_TAP_TOKEN }}" }
   run: |
-    if [ -z "$GH_TOKEN" ]; then echo "::warning::HOMEBREW_TAP_TOKEN unset; the tap picks this release up on its schedule"; exit 0; fi
+    if [ -z "$GH_TOKEN" ]; then echo "::error::HOMEBREW_TAP_TOKEN is not set; the release is public but the tap was not notified. Add the secret and re-run this job."; exit 1; fi
     gh api repos/LennardZuendorf/homebrew-tap/dispatches -f event_type=release -f 'client_payload[project]=LennardZuendorf/vibe' \
-      || echo "::warning::tap dispatch failed; the tap picks this release up on its schedule"
+      || { echo "::error::tap dispatch failed; the release is public but the tap was not notified. Re-run this job."; exit 1; }
 ```
 - [ ] **Step 1:** Make the edits. **Step 2:** `bash tests/run.sh` → green; `actionlint` clean; `vibe-spec validate --strict` → 0. **Step 3:** Commit `ci(release): hand homebrew publishing to the tap`.
 
@@ -134,7 +134,7 @@ Dispatch step (exact behaviour):
 
 **Files:** Modify `scripts/release/publish.mjs` (delete `registeredFor`, `publishTap`, `protectedDefaultBranch`, `tapReleaseBranch`, `tapPullRequestBody`, `handOffTapPullRequest`, `pushTapCommit`, `publishTapAttempt`, `tapVersion` and the `tap` subcommand; add a `notify` subcommand with the Task 6 dispatch semantics), `scripts/release/publish.test.mjs`, `.github/workflows/publish.yml:92-97` (step → `node scripts/release/publish.mjs notify`), `scripts/release/homebrew.mjs` + `homebrew.test.mjs` + `brew-smoke.mjs` (render through a checkout of the tap at `main`: `node <tap>/scripts/render.mjs <token> <version> <sums> --asset-base file://<dist>`; delete `packaging/homebrew/`), `.github/workflows/release.yml` brew job (add a tap checkout), `docs/releases.md`, and the spec via shards' `spec` skill (release-pipeline feature notes plus a lesson about the PR-only tap).
 
-- [ ] **Step 1:** Tests first: `publish.test.mjs` — `notify` with no token exits 0 and warns; a dispatch failure exits 0 and warns; delete the tests for the removed functions. `homebrew.test.mjs` — the smoke render calls the tap renderer with `--asset-base`.
+- [ ] **Step 1:** Tests first: `publish.test.mjs` — `notify` with no token exits 1 naming `HOMEBREW_TAP_TOKEN`; a dispatch failure exits 1; a successful dispatch sends `event_type=release` and `client_payload[project]=LennardZuendorf/shards`; delete the tests for the removed functions. `homebrew.test.mjs` — the smoke render calls the tap renderer with `--asset-base`.
 - [ ] **Step 2:** Implement. **Step 3:** `node --test scripts/release/*.test.mjs` green; `actionlint` clean; `vibe-spec validate` → 0. **Step 4:** Commit `ci(release): hand homebrew publishing to the tap`.
 
 ### Task 8: proxy — stop writing the tap

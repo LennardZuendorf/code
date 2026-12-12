@@ -28,13 +28,13 @@ from the tap automatically, with no manual step.
    `SHA256SUMS` and assets named `<prefix>-<version>-<target>.<ext>`. All three products
    already satisfy this, so it needs no product build change. Products keep their own build
    and pre-publish tests. Products **never write the tap**.
-2. **Notification (products, optional).** After the release is public, a product sends a
-   `repository_dispatch` (`event_type: release`, `client_payload: {project}`) to the tap.
-   It uses the existing `HOMEBREW_TAP_TOKEN`, narrowed to this one use. If the token is
-   missing or the dispatch fails, the product prints a warning and **never fails the
-   release**; the tap's schedule catches up.
-3. **Reconciler (tap, `publish.yml`).** Triggers: `repository_dispatch`, `schedule`
-   (every 30 min), `workflow_dispatch`, and `push` to `main` (to rebuild branches that
+2. **Notification (products, required).** After the release is public, a product sends a
+   `repository_dispatch` (`event_type: release`, `client_payload: {project}`) to the tap,
+   using `HOMEBREW_TAP_TOKEN`. A missing token or a failed dispatch **fails that step** of
+   the release workflow (owner, 2026-12-12). The release itself stays public, and
+   re-running the failed step is the recovery. The tap has no polling.
+3. **Reconciler (tap, `publish.yml`).** Triggers: `repository_dispatch` (the
+   normal path), `workflow_dispatch` (manual recovery), and `push` to `main` (to rebuild branches that
    fell behind). For each package in `packages.json`:
    - desired = `GET /repos/<project>/releases/latest` (excludes drafts and prereleases);
    - current = the version in the tap file on `main`;
@@ -74,8 +74,9 @@ from the tap automatically, with no manual step.
   need a write token in every repo. Rejected.
 - cargo-dist: it pushes directly (refused by the ruleset), it covers neither the cask, and
   vibe rejected its archive format. Rejected.
-- Schedule only: zero secrets, but up to 30 min of lag. Kept as the safety net, with
-  dispatch as the fast path.
+- Scheduled polling: it removes the product secret, but it lags and hides a broken
+  notification. Rejected (owner): the notification is the trigger, and a failed
+  notification fails loudly in the product.
 
 ### Token model
 - The tap uses only `GITHUB_TOKEN` (`contents: write`, `pull-requests: write`,
@@ -83,7 +84,7 @@ from the tap automatically, with no manual step.
   workflows, which is why the reconciler starts `verify.yml` explicitly. `workflow_dispatch`
   is exempt from that rule, and its check runs land on the branch head SHA under the same
   check names.
-- Products: optional `HOMEBREW_TAP_TOKEN`, a fine-grained PAT on the tap only with
+- Products: required `HOMEBREW_TAP_TOKEN`, a fine-grained PAT on the tap only with
   `Contents: read and write`, which the dispatch API requires. It no longer needs
   `Pull requests`.
 
@@ -91,7 +92,7 @@ from the tap automatically, with no manual step.
 1. Tap: enable "Allow auto-merge".
 2. Tap: Actions → "Allow GitHub Actions to create and approve pull requests".
 3. Tap ruleset: change the required check from `registry, layout and syntax` to `verify`.
-4. vibe: add `HOMEBREW_TAP_TOKEN` (optional; without it vibe relies on the schedule).
+4. vibe: add `HOMEBREW_TAP_TOKEN` (required; the vibe release step fails without it). Shards and proxy reuse theirs, narrowed to `Contents: read and write` on the tap.
 
 ### Risks to retire first (plan task 1 spike)
 - Ruleset flag `require_extra_approval_for_unattributed_changes: true` may block merging
