@@ -1254,3 +1254,9 @@ Tags make entries retrievable — scan for tags matching the work in hand.
 **Rule:** Read per-step timings out of the job's own log before splitting it, and cut where the time actually is. The shard selector must reject an unknown suite name with a non-zero exit, and a shard must print that it is a subset: a green shard is a claim about its own suites, never about the whole gate.
 **Tags:** ci, wall-clock, testing, github-actions
 **Date:** 2026-12-06
+
+### Publish across repos with a receiver-side reconciler, not sender pushes
+**Pattern:** vibe, shards and proxy each rendered and pushed Homebrew files into one protected tap in their own way. A direct push always failed the ruleset, a pushed PR waited for a manual merge, and three plan reviews each found that a sender-side or one-project design breaks: merges made with `GITHUB_TOKEN` trigger no workflows, a concurrency group keeps only one pending run and silently drops notifications, and `brew audit --strict` rejects a redundant formula `version`.
+**Rule:** Let senders only notify, and fail their release step when the notification fails. The receiver reconciles every project on every run from the latest releases. It renders untrusted input in a token-free job and validates paths and checksums before a trusted job opens auto-merging PRs with a PAT. Check platform event and concurrency semantics before you design a cross-repo trigger.
+**Tags:** release, homebrew, github-actions, cross-repo, ci
+**Date:** 2026-12-12
