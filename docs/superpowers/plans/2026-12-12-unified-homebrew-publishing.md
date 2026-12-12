@@ -126,7 +126,7 @@ Every entry point resolves its own checkout, `root=$(CDPATH= cd -- "$(dirname --
 **`publish.yml` jobs:**
 - **Triggers:** `repository_dispatch: types [release]`, `workflow_dispatch` and `push: branches [main]`. `concurrency: {group: publish, cancel-in-progress: false}`. Top-level `permissions: contents: read`.
 - `plan`: runs on ubuntu-latest with `GH_TOKEN: ${{ github.token }}` (read-only; public repos). Checks out the tap and runs `plan`. Outputs `matrix` and `close`.
-- `render`: matrix over `plan.matrix`, `fail-fast: false`, `permissions: contents: read`. It never sees the PAT.
+- `render`: `if: needs.plan.outputs.matrix != '[]'`, matrix over `plan.matrix`, `fail-fast: false`, `permissions: contents: read`. It never sees the PAT.
   - checks out `${{ matrix.project }}` at ref `v${{ matrix.version }}` into `src/` with `persist-credentials: false`;
   - a download step (`GH_TOKEN: ${{ github.token }}`, read-only, set on this step only) fetches every asset of the release into `$PWD/rel` through `browser_download_url`;
   - checks that `src/packaging/homebrew/render` exists. If it does not, `::error::<project> v<version> has no packaging/homebrew/render` and the leg fails;
@@ -139,8 +139,8 @@ Every entry point resolves its own checkout, `root=$(CDPATH= cd -- "$(dirname --
   - download `SHA256SUMS` itself (`browser_download_url`);
   - run `publish.mjs validate`, which allows only the paths registered to that project, rejects any other file in the artifact, and runs `validateRendered`;
   - run `publish.mjs pr`.
-- `result`: `needs: [render, pr, close]`, `if: always()`. It fails when any needed job failed, so the run is red for a broken project while the others still merge.
-- `close`: runs `publish.mjs close` for each project in `plan.close` (PAT).
+- `result`: `needs: [render, pr, close]`, `if: always()`. It fails only when a needed job's result is `failure` or `cancelled`, never on `skipped`. So the run is red for a broken project while the others still merge, and a run with nothing to do is green.
+- `close`: a single job, not a matrix, `if: needs.plan.outputs.close != '[]'`. One step loops over `plan.close` and runs `publish.mjs close` per project (PAT).
 
 - [ ] **Step 1: Failing tests for `planAll`:**
   - vibe 0.6.1 vs 0.5.0 → `render`;
@@ -226,6 +226,6 @@ Land this immediately after the tap changes (Tasks 3–5). Until then, shards' o
 
 ### Task 9: End-to-end acceptance (after the owner settings)
 
-- [ ] **Step 1:** With PR #10 merged, run `gh workflow run publish.yml -R LennardZuendorf/homebrew-tap`. Expected: all projects `close`/`none`, no PR, green (idempotent).
+- [ ] **Step 1:** With PR #10 merged, run `gh workflow run publish.yml -R LennardZuendorf/homebrew-tap`. Expected: all projects `close`/`none`; `render`, `pr` and `close` are skipped; `result` is green; no PR (idempotent no-op).
 - [ ] **Step 2:** Dry-render each product at its branch head from a local tap checkout (`packaging/homebrew/render <downloaded latest release assets> out`), then run `publish.mjs validate`. Expected: valid for the current versions.
 - [ ] **Step 3:** At the next real release of any product, the chain is notify → `publish/<repo>` PR → `verify` → auto-merge → `public-install`, with no human step. Record the run links in that product's release notes or PR.
