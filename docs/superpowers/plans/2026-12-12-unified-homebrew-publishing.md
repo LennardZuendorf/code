@@ -39,7 +39,7 @@
 - Three dispatches arrive while a run is in progress, so pending runs get replaced. The surviving run still reconciles all three. Covered by Task 4 (`planAll` ignores the payload).
 - The release tag has no `packaging/homebrew/render`, or the renderer fails. The run fails, naming the project and stderr. Covered by Task 4.
 - The renderer emits a URL for another repo or version, or a sha not in `SHA256SUMS`. Validation fails the run. Covered by Task 3.
-- A rerun with nothing new pushes nothing and re-triggers no checks. Covered by Task 4 (`treeEquals` skip).
+- A rerun with nothing new pushes nothing and re-triggers no checks, but a branch left behind by another merge is rebuilt. Covered by Task 4 (`upToDate`).
 
 ---
 
@@ -59,15 +59,18 @@
   - `Verify tap` then runs on `push` to `main`.
 
   If the ruleset flag `require_extra_approval_for_unattributed_changes` blocks the merge, stop and report it to the owner. The fix is to remove the flag or use a GitHub App token.
+- [ ] **Step 3b:** In the spike workflow, also run `brew fetch --force --cask --os=all --arch=all LennardZuendorf/tap/shards` and `--os=macos`, and record which form works for Task 5.
 - [ ] **Step 4:** Revert the README change in a second spike PR, delete the spike branches and record the result in the design's Risk section.
 
 ### Task 2: Render entry point in each product
 
 Each product adds `packaging/homebrew/render`, a POSIX `sh` script with `set -eu`, and its test. No product deletes anything in this task.
 
+Every entry point resolves its own checkout, `root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)`, and calls its renderer as `"$root/scripts/…"`. It also makes `$1`/`$2` absolute before use. Every test runs the entry point **from a different directory** (`cd "$tmp"`) with relative arguments.
+
 **Files and behaviour:**
-- **vibe:** `packaging/homebrew/render` runs `mkdir -p "$2/Formula"` and then `sh scripts/release/homebrew.sh "$1" "$2" --dry-run > "$2/Formula/vibe-kit.rb"`. Dry-run mode prints the formula on stdout and skips the tap-checkout checks (`homebrew.sh` exits before its `.git`/`Formula` checks). Remove a partial file on failure. Test: add a case to `tests/release-homebrew.sh` that runs `render` on the existing fixture dist and asserts that exactly `Formula/vibe-kit.rb` exists and that its url+sha lines match the fixture `SHA256SUMS`.
-- **shards:** `packaging/homebrew/render` runs `node scripts/release/homebrew.mjs "$1" "$2" stable`. Test in `homebrew.test.mjs`: running `render` on the existing test manifest fixture writes `Formula/shards-cli.rb` and `Casks/shards.rb`, including the daemon install line.
+- **vibe:** `packaging/homebrew/render` runs `mkdir -p "$2/Formula"` and then `sh "$root/scripts/release/homebrew.sh" "$1" "$2" --dry-run > "$2/Formula/vibe-kit.rb"`. Dry-run mode prints the formula on stdout and skips the tap-checkout checks (`homebrew.sh` exits before its `.git`/`Formula` checks). Remove a partial file on failure. Test: add a case to `tests/release-homebrew.sh` that runs `render` on the existing fixture dist and asserts that exactly `Formula/vibe-kit.rb` exists and that its url+sha lines match the fixture `SHA256SUMS`.
+- **shards:** `packaging/homebrew/render` runs `node "$root/scripts/release/homebrew.mjs" "$1" "$2" stable`. Test in `homebrew.test.mjs`: running `render` on the existing test manifest fixture writes `Formula/shards-cli.rb` and `Casks/shards.rb`, including the daemon install line.
 - **proxy:** add a `render VERSION SHA256SUMS OUT_DIR` mode to `scripts/update-homebrew.py` that writes only `OUT_DIR/Formula/rproxy.rb` from `formula()`, without reading any registry. `packaging/homebrew/render` reads the version from the `rproxy-<v>-` names in `$1/SHA256SUMS` and calls that mode. Test in `scripts/test_update_homebrew.py`: `render` writes exactly the formula `formula(version, sums)` returns.
 
 - [ ] **Step 1:** Write each failing test. **Step 2:** Run it and see it fail (`bash tests/release-homebrew.sh`; `node --test scripts/release/homebrew.test.mjs`; `python3 -m unittest scripts/test_update_homebrew.py`).
@@ -98,6 +101,8 @@ Each product adds `packaging/homebrew/render`, a POSIX `sh` script with `set -eu
   - It rejects a changed sha (`/sha256 mismatch/`), a url to `LennardZuendorf/vibe` under project proxy (`/foreign url/`), a missing cask in a shards set (`/missing Casks\/shards.rb/`), and a version ≠ tag (`/version/`).
   - `checkRelease` rejects removal, an older version and same-version drift for vibe-kit and the shards cask, and the existing rproxy cases pass unchanged.
   - `fileVersion('formula', …)` throws when two urls disagree.
+  - `urlShaPairs('cask', <the unmodified committed Casks/shards.rb>)` returns exactly the two `Shards-0.5.1-<triple>.dmg` urls with the shas from the shards v0.5.1 sums. This covers the two-line `sha256 arm:/intel:` layout and `#{version}`/`#{arch}` expansion.
+  - A cask whose `sha256` keys differ from its `arch` keys → throws `/arch keys/`.
 - [ ] **Step 2:** Run `node --test scripts/*.test.mjs` and see the new tests fail. **Step 3:** Implement. **Step 4:** Tests pass. **Step 5:** Commit `feat(tap): validate release files for every package`.
 
 ### Task 4: Reconciler
@@ -111,24 +116,30 @@ Each product adds `packaging/homebrew/render`, a POSIX `sh` script with `set -eu
   - newer → `render`; equal → `close`; older → `none`, with reason `tap is newer`.
 - Produces `branchFor(project) = 'publish/' + repoName`.
 - Produces `exitCodeFor(results)`, which is 1 if any result is `error`.
-- Produces `treeEquals(dir, ref)`, a byte comparison of the rendered files against the existing branch's files.
+- Produces `upToDate(branchRef, mainRef, candidateTree): boolean`. It is true only when the remote branch exists, its tree equals `candidateTree` (the tree of `origin/main` plus the rendered files, via `git write-tree`), **and** its parent commit is `mainRef`. A branch that is byte-identical in the files but based on an older `main` is not up to date.
 - CLI subcommands:
-  - `node scripts/publish.mjs plan`: reads `releases/latest` per project with anonymous `curl` to the REST API, reads current versions from the checkout, and prints the JSON plan to `$GITHUB_OUTPUT` as `matrix` (the `render` entries) and as `close`.
-  - `node scripts/publish.mjs validate <project> <version> <out-dir> <release-dir>`.
-  - `node scripts/publish.mjs pr <project> <version> <out-dir>`. It runs `git checkout -B <branch> origin/main` and copies the files. If `treeEquals` matches the remote branch it makes no push, otherwise it commits `chore: release <repo> <version>` and runs `git push --force`. It then opens the PR if missing (`gh api POST /pulls`), then `gh pr merge --auto --squash`.
-  - `node scripts/publish.mjs close <project>`: closes an open `publish/<repo>` PR with a comment.
+  - `node scripts/publish.mjs plan`: reads `releases/latest` per project through `gh api` using the job's read-only `GITHUB_TOKEN`, reads current versions from the checkout, and prints the JSON plan to `$GITHUB_OUTPUT` as `matrix` (the `render` entries) and as `close`.
+  - `node scripts/publish.mjs validate <project> <version> <out-dir> <SHA256SUMS>`. It throws on any file in `<out-dir>` that is not a path registered to `<project>`, then calls `validateRendered`.
+  - `node scripts/publish.mjs pr <project> <version> <out-dir>`. It runs `git checkout -B <branch> origin/main` and copies the files. If `upToDate` it makes no push, otherwise it commits `chore: release <repo> <version>` and runs `git push --force`. It then opens the PR if missing (`gh api POST /pulls`), then `gh pr merge --auto --squash`.
+  - `node scripts/publish.mjs close <project>`: closes an open `publish/<repo>` PR with a comment. It also closes open PRs from the legacy product writers, whose heads match `release/<repo>-*`.
 
 **`publish.yml` jobs:**
 - **Triggers:** `repository_dispatch: types [release]`, `workflow_dispatch` and `push: branches [main]`. `concurrency: {group: publish, cancel-in-progress: false}`. Top-level `permissions: contents: read`.
-- `plan`: runs on ubuntu-latest. Checks out the tap and runs `plan`. Outputs `matrix` and `close`.
-- `render`: matrix over `plan.matrix`, no secrets, `fail-fast: false`.
+- `plan`: runs on ubuntu-latest with `GH_TOKEN: ${{ github.token }}` (read-only; public repos). Checks out the tap and runs `plan`. Outputs `matrix` and `close`.
+- `render`: matrix over `plan.matrix`, `fail-fast: false`, `permissions: contents: read`. It never sees the PAT.
   - checks out `${{ matrix.project }}` at ref `v${{ matrix.version }}` into `src/` with `persist-credentials: false`;
-  - runs `gh release download v<version> -R <project> -D rel/` with an empty `GH_TOKEN`, so the download is anonymous through the public API (fall back to `curl` on `browser_download_url`);
-  - checks that `src/packaging/homebrew/render` exists, and runs `::error::<project> v<version> has no packaging/homebrew/render` with a failure if it does not;
-  - runs `src/packaging/homebrew/render rel out`;
-  - checks out the tap and runs `publish.mjs validate`;
+  - a download step (`GH_TOKEN: ${{ github.token }}`, read-only, set on this step only) fetches every asset of the release into `$PWD/rel` through `browser_download_url`;
+  - checks that `src/packaging/homebrew/render` exists. If it does not, `::error::<project> v<version> has no packaging/homebrew/render` and the leg fails;
+  - runs `src/packaging/homebrew/render "$PWD/rel" "$PWD/out"` with no token in the environment;
   - uploads `out/` as artifact `rendered-<repo>`.
-- `pr`: `needs: render`, matrix, `if: success()`, `HOMEBREW_TAP_TOKEN` as `GH_TOKEN` and as the checkout token. Downloads the artifact and runs `publish.mjs pr`.
+
+  Product code runs only in this job, so nothing produced here is trusted.
+- `pr`: `needs: [plan, render]`, `if: always() && needs.plan.outputs.matrix != '[]'`, matrix over `plan.matrix`, `fail-fast: false`. `HOMEBREW_TAP_TOKEN` is used as `GH_TOKEN` and as the checkout token. It runs no product code. Steps:
+  - download `rendered-<repo>`, with `continue-on-error`. If it is missing, the leg prints a notice and stops: that project's render leg already failed and reported it. Other projects proceed, because `needs` on a matrix reports the legs together;
+  - download `SHA256SUMS` itself (`browser_download_url`);
+  - run `publish.mjs validate`, which allows only the paths registered to that project, rejects any other file in the artifact, and runs `validateRendered`;
+  - run `publish.mjs pr`.
+- `result`: `needs: [render, pr, close]`, `if: always()`. It fails when any needed job failed, so the run is red for a broken project while the others still merge.
 - `close`: runs `publish.mjs close` for each project in `plan.close` (PAT).
 
 - [ ] **Step 1: Failing tests for `planAll`:**
@@ -140,7 +151,7 @@ Each product adds `packaging/homebrew/render`, a POSIX `sh` script with `set -eu
   - an older release → `none`;
   - the same inputs plus a dispatch label give the same plan.
 
-  Also test `exitCodeFor`, `branchFor('LennardZuendorf/shards') === 'publish/shards'`, and `treeEquals` on two temp git repos.
+  Also test `exitCodeFor`, `branchFor('LennardZuendorf/shards') === 'publish/shards'`, and `upToDate` on temp git repos. Cover three cases: same files with the same parent → true; same files with an older parent → false, the stale-branch case; different files → false.
 - [ ] **Step 2:** Tests fail. **Step 3:** Implement. **Step 4:** Tests pass. Run `actionlint .github/workflows/publish.yml` and see it clean.
 - [ ] **Step 5:** Run `node scripts/publish.mjs plan` locally. Expected: vibe `render 0.6.1` if PR #10 is unmerged, otherwise `close` or `none` for all.
 - [ ] **Step 6:** Commit `feat(tap): reconcile releases into auto-merge prs`.
@@ -150,7 +161,7 @@ Each product adds `packaging/homebrew/render`, a POSIX `sh` script with `set -eu
 **Files:** Modify `.github/workflows/verify.yml` and `README.md`.
 
 - [ ] **Step 1: `verify.yml` changes.**
-  - Add job `fetch`, runs on macos-15. For each package, run `brew fetch --force --os=all --arch=all LennardZuendorf/tap/<token>` (add `--cask` for casks).
+  - Add job `fetch`, runs on macos-15, `HOMEBREW_NO_AUTO_UPDATE=1`. It uses the same local-tap step as the other jobs (`brew tap --custom-remote LennardZuendorf/tap "$GITHUB_WORKSPACE"`, then `brew trust` when available). For each formula it runs `brew fetch --force --os=all --arch=all LennardZuendorf/tap/<token>`. For each cask it runs `brew fetch --force --cask --os=macos --arch=all …`, or `--os=all` if Task 1 shows Linux is accepted for a macOS-only cask.
   - Add job `verify`: `needs: [registry, load, audit, install, fetch]`, `if: always()`. It fails unless every `needs.*.result == 'success'`.
   - Add job `public-install`, `if: github.event_name == 'push'`, with checkout `fetch-depth: 2`. It lists the changed `Formula/*.rb` and `Casks/*.rb` in `HEAD^..HEAD`, then for each runs `brew tap LennardZuendorf/tap` (from GitHub), `brew trust` where available, `brew install` and `brew test`. Formulae run on ubuntu-24.04 and macos-15; the cask runs on macos-15 and is installed and then uninstalled.
 - [ ] **Step 2:** `actionlint` clean. Then `node scripts/check-tap.mjs check` and `node --test scripts/*.test.mjs` both pass.
@@ -185,6 +196,8 @@ Do **not** change `SUITE_NAMES`, `ci.yml` or the `homebrew`/`brew-install` suite
 - [ ] **Step 1:** Edits. **Step 2:** `bash tests/run.sh`, the ci.yml shard `VIBE_SUITES='spec oracles contracts literals skills bootstrap release homebrew brew-install' bash tests/run.sh`, `actionlint` and `vibe-spec validate --strict` all green. **Step 3:** Commit `ci(release): notify the tap instead of pushing`.
 
 ### Task 7: shards — notify instead of push
+
+Land this immediately after the tap changes (Tasks 3–5). Until then, shards' old writer opens `release/shards-*` PRs, and the reconciler closes them (Task 4 `close`).
 
 **Files:**
 - `scripts/release/publish.mjs`:

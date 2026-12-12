@@ -1,6 +1,6 @@
 # Unified Homebrew publishing — design
 
-Status: rev 3, after adversarial review (5 must_fix accepted; rendering runs the product's tag-pinned renderer). Cross-repo:
+Status: rev 4, after adversarial review (5 must_fix accepted; rendering runs the product's tag-pinned renderer). Cross-repo:
 `LennardZuendorf/homebrew-tap` (spec-less; owns the publishing path), `vibe`, `shards`,
 `proxy`. Recorded here because the tap has no spec root. Each product's own spec is updated
 during implementation.
@@ -57,9 +57,12 @@ failed notification fails a step in the product's release workflow.
      - current = the version in the tap files on `main`;
      - if desired > current: a `render` job with **no secret** checks out
        `<project>@v<version>` (`persist-credentials: false`), downloads the release's assets
-       anonymously, runs `packaging/homebrew/render`, validates the output (below) and
-       uploads it as an artifact. A separate job holding the token takes the artifact. Recreate `publish/<repo>` from `main` with those files, and push only
-       if the tree differs from the existing branch. Open the PR if missing, then
+       with the read-only `GITHUB_TOKEN`, runs `packaging/homebrew/render`, and uploads
+       the output as an artifact. A separate `pr` job holds the PAT and runs no product
+       code. It accepts only that project's registered paths and validates them against a
+       `SHA256SUMS` it downloads itself. A failed project does not block the others. Recreate `publish/<repo>` from `main` with those files. Push unless the
+       remote branch already has that exact tree **on the current `main`**, because a
+       stale base blocks the strict ruleset. Open the PR if missing, then
        enable squash auto-merge;
      - if desired ≤ current: close any open `publish/<repo>` PR.
    - **Failures:** a missing `render` entry point, a renderer error or a failed validation makes the run fail, naming the
@@ -74,7 +77,7 @@ failed notification fails a step in the product's release workflow.
      `GITHUB_TOKEN` start no workflows, so the PR's `pull_request` checks and the post-merge
      `push` runs would never fire.
    - A GitHub App token is an equivalent drop-in, if the owner prefers one.
-6. **Validation (tap, generic, also run in `verify.yml`).** For each changed file:
+6. **Validation (tap).** It runs in the reconciler's trusted `pr` job, never in the job that ran product code. `verify.yml` runs the release-order part (`check-release-order.mjs`), and its `fetch` job proves every sha. For each changed file:
    - it is registered to that project;
    - its version equals the release tag;
    - every url is `https://github.com/<project>/releases/download/v<version>/…`;
