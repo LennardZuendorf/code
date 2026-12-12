@@ -34,3 +34,4 @@ node_modules/
 
 # Cargo build output (F4).
 /target/
+.vibe/last-inject

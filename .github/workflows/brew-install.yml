@@ -9,17 +9,17 @@ name: brew-install
 #
 # It is its own workflow, not a leg of clean-install, because the two gates fail for unrelated
 # reasons (curl/tarball vs. tap/formula) and a release train should not wait for a brew tap
-# clone to name the one that broke. Both fire on `release: published`.
+# clone to name the one that broke.
 #
-#   release published   -> runs automatically; the tag comes from the event payload
-#   workflow_dispatch   -> re-check an old stable tag: gh workflow run brew-install.yml -f tag=v0.5.0
+# It is manual only. It used to fire on `release: published`, which raced the tap: the tap's
+# reconciler renders the formula after the release notifies it, so a cold tap clone at publish
+# time could still hold the previous version. Run it once the tap PR has merged:
 #
-# Prereleases are skipped: the release workflow only bumps the tap for stable tags, so there is
-# no formula to prove (and asserting one would be red on every prerelease by design).
+#   gh workflow run brew-install.yml -f tag=v0.5.0
+#
+# Pass a stable tag only: the tap follows stable releases, so a prerelease has no formula.
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -30,7 +30,7 @@ on:
 permissions:
   contents: read
 
-# One run at a time: two release-triggered runs would fight over the same tap and Homebrew.
+# One run at a time: two runs would fight over the same tap and Homebrew.
 concurrency:
   group: brew-install
   cancel-in-progress: false
@@ -38,8 +38,6 @@ concurrency:
 jobs:
   brew-install:
     name: brew install (${{ matrix.os }})
-    # A prerelease has no formula in the tap by design (release.yml publishes stable only).
-    if: github.event_name != 'release' || github.event.release.prerelease == false
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -72,8 +70,8 @@ jobs:
       # locally and in the mutation check that proves this gate can fail.
       - name: Prove the tap installs this release
         env:
-          # A release event carries the tag in its payload; a manual run passes it as an input.
+          # The tag is the dispatch input.
           # Never a literal: the version asserted is derived from this, so a bump cannot turn
           # this leg red on its own.
-          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          TAG: ${{ inputs.tag }}
         run: bash scripts/check-brew-install.sh

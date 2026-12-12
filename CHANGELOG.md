@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The release notifies the Homebrew tap instead of pushing to it.** The publish job sends one
+  `repository_dispatch` after the release is public; the tap's reconciler renders
+  `Formula/vibe-kit.rb` with `packaging/homebrew/render` at the tag and auto-merges. A missing
+  `HOMEBREW_TAP_TOKEN` or a failed dispatch fails the step. `brew-install.yml` is now
+  `workflow_dispatch` only, since a release trigger raced the tap.
+
 ## [0.6.1] - 2026-12-10 — install and skill discovery, made reliable (vibe#192–#215)
 
 The 0.6.0 content, with the release gate fixed. `v0.6.0` was tagged and **published

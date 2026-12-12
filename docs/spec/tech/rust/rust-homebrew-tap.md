@@ -7,7 +7,7 @@ applies:
   - "tests/release-homebrew.sh"
   - "tests/check-brew-install.sh"
   - ".github/workflows/brew-install.yml"
-updated: 2026-12-10
+updated: 2026-12-12
 ---
 
 # Homebrew Tap
@@ -17,16 +17,15 @@ One stable CLI formula, published into the shared tap `LennardZuendorf/homebrew-
 
 ## Publish
 
-The `release` workflow's publish job runs `sh scripts/release/homebrew.sh dist tap` after the
-GitHub release is public, for stable tags only, stages `Formula/vibe-kit.rb` — the only path
-it touches — then commits `chore: release vibe <ver>` and pushes to the tap's `main`, retrying
-after a rebase at most 3 times. The renderer re-verifies every tarball against `SHA256SUMS`,
-takes the version from the tag, refuses a prerelease unless `--allow-prerelease`, and rejects
-an unknown `{{VAR}}`. Publish fails when `HOMEBREW_TAP_TOKEN` is unset and refuses a formula
-older than the tap's. The checkout is read-only (`persist-credentials: false`) and the push
-authenticates from the environment through a git credential helper, so the token reaches
-neither `argv` nor `tap/.git/config`; a post-checkout step fails the job if either reappears,
-and `tests/release-homebrew.sh` runs both steps, with a control.
+Vibe does not push to the tap. After the GitHub release is public, for stable tags only, the
+`release` workflow's publish job runs one `Notify the Homebrew tap` step: a `repository_dispatch`
+(`event_type=release`, `client_payload[project]=LennardZuendorf/vibe`) to the tap, authenticated
+by `HOMEBREW_TAP_TOKEN` as `GH_TOKEN`. The tap's reconciler then runs
+`packaging/homebrew/render` at the release tag, writes `Formula/vibe-kit.rb` and auto-merges the
+PR. A missing `HOMEBREW_TAP_TOKEN` or a failed dispatch fails the publish step loudly; the
+release stays public and a re-run re-notifies. `scripts/release/homebrew.sh` stays as the engine: it re-verifies every tarball against `SHA256SUMS`, takes the version from
+the tag, refuses a prerelease unless `--allow-prerelease`, and rejects an unknown `{{VAR}}`.
+`tests/release-homebrew.sh` runs the notify step against a stub `gh`.
 
 ## Tap ownership
 
@@ -44,8 +43,8 @@ leaves every other tap file byte-identical and creates no other file:
 ## Prove the install
 
 The tap's own workflow proves the tap parses and packages install; it cannot prove *this
-repository's release*. `scripts/check-brew-install.sh` does, on `release: published` for stable
-tags and on `workflow_dispatch`: tap from nothing, confirm the tap carries the tag's version
+repository's release*. `scripts/check-brew-install.sh` does, on `workflow_dispatch` only (a
+release trigger raced the tap's reconciler) for a stable tag: tap from nothing, confirm the tap carries the tag's version
 and loads on every OS and arch (`brew readall` — the failure homebrew-tap#5/#6 hid), install
 `<tap>/vibe-kit`, assert `vibe --version` and the three aliases, `brew test`, then uninstall and
 assert no alias survives. The version comes from the tag, never a literal, and `TAP_URL` points

@@ -245,91 +245,14 @@ jobs:
           gh release edit "$TAG" --draft=false --prerelease="$PRERELEASE"
           gh release view "$TAG" --json tagName,isPrerelease,assets --jq '.tagName, .isPrerelease, (.assets[].name)'
 
-      # The tap follows stable releases only. The release is already public when this runs, so
-      # a missing token fails the job loudly rather than leaving the tap silently behind. The tap
-      # is shared with other projects: this step commits Formula/vibe-kit.rb and nothing else.
-      - name: Check the tap token
+      # The tap follows stable releases only. The release is already public when this runs. The
+      # tap's reconciler renders Formula/vibe-kit.rb itself (packaging/homebrew/render at this
+      # tag) and auto-merges; vibe only notifies. A missing token or a failed dispatch fails the
+      # job loudly rather than leaving the tap silently behind.
+      - name: Notify the Homebrew tap
         if: env.PRERELEASE != 'true'
-        env:
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        env: { GH_TOKEN: "${{ secrets.HOMEBREW_TAP_TOKEN }}" }
         run: |
-          test -n "$HOMEBREW_TAP_TOKEN" || {
-            echo "::error::HOMEBREW_TAP_TOKEN is not set; the Homebrew tap was not updated" >&2
-            exit 1
-          }
-
-      - name: Check out the tap
-        if: env.PRERELEASE != 'true'
-        uses: actions/checkout@v4
-        with:
-          repository: LennardZuendorf/homebrew-tap
-          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          # Read only. The write credential is handed to the one push below, from the
-          # environment, so it never lands in tap/.git/config for a later step to read.
-          persist-credentials: false
-          path: tap
-
-      # The read-only checkout is the whole fix, so prove it ran: a token in the remote
-      # URL or in tap/.git/config fails the release instead of leaking quietly.
-      - name: Assert the tap checkout holds no write credential
-        if: env.PRERELEASE != 'true'
-        run: |
-          set -eu
-          url=$(git -C tap config --get remote.origin.url)
-          case "$url" in
-            *://*@*)
-              echo "::error::the tap checkout carries a credential in its remote URL ($url)" >&2
-              exit 1
-              ;;
-          esac
-          if grep -Eqi 'x-access-token|HOMEBREW_TAP_TOKEN|password=' tap/.git/config; then
-            echo "::error::tap/.git/config holds a credential; persist-credentials must stay off" >&2
-            exit 1
-          fi
-          echo "tap checkout is credential-free: $url"
-
-      - name: Render and push the Homebrew formula
-        if: env.PRERELEASE != 'true'
-        env:
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          # A prompt would hang the job; the helper below always answers.
-          GIT_TERMINAL_PROMPT: '0'
-        run: |
-          set -eu
-          # The push authenticates from the environment. A credential helper answers git
-          # with the token, so it reaches neither argv nor tap/.git/config and nothing
-          # later in the job can reuse it.
-          tap_git() {
-            GIT_CONFIG_COUNT=1 \
-              GIT_CONFIG_KEY_0=credential.helper \
-              GIT_CONFIG_VALUE_0='!f() { printf "username=x-access-token\npassword=%s\n" "$HOMEBREW_TAP_TOKEN"; }; f' \
-              git -C tap "$@"
-          }
-          # Never move the tap backwards: refuse a formula older than the one already published.
-          current=$(sed -n 's|.*/releases/download/v\([^/]*\)/.*|\1|p' tap/Formula/vibe-kit.rb | head -n 1)
-          if [ -n "$current" ] && [ "$(printf '%s\n%s\n' "$current" "$VERSION" | sort -V | tail -n 1)" != "$VERSION" ]; then
-            echo "::error::tap publishes $current, newer than $VERSION; refusing to move the tap backwards" >&2
-            exit 1
-          fi
-          sh scripts/release/homebrew.sh dist tap
-          git -C tap add -- Formula/vibe-kit.rb
-          if git -C tap diff --cached --quiet; then
-            echo "tap already current for $VERSION"
-            exit 0
-          fi
-          git -C tap config user.name 'github-actions[bot]'
-          git -C tap config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git -C tap commit -m "chore: release vibe $VERSION"
-          for attempt in 1 2 3; do
-            if tap_git push origin HEAD:main; then
-              # The push must not have written the token down on its way out.
-              if grep -Eqi 'x-access-token|HOMEBREW_TAP_TOKEN|password=' tap/.git/config; then
-                echo "::error::the tap push left a credential in tap/.git/config" >&2
-                exit 1
-              fi
-              exit 0
-            fi
-            echo "tap push rejected (attempt $attempt of 3); rebasing onto the tap" >&2
-            tap_git pull --rebase origin main
-          done
-          exit 1
+          if [ -z "$GH_TOKEN" ]; then echo "::error::HOMEBREW_TAP_TOKEN is not set; the release is public but the tap was not notified. Add the secret and re-run this job."; exit 1; fi
+          gh api repos/LennardZuendorf/homebrew-tap/dispatches -f event_type=release -f 'client_payload[project]=LennardZuendorf/vibe' \
+            || { echo "::error::tap dispatch failed; the release is public but the tap was not notified. Re-run this job."; exit 1; }

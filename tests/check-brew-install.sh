@@ -90,19 +90,17 @@ has "$code" 'brew tap "$TAP" "$TAP_URL"' && pass "mutable" "TAP_URL can redirect
 
 # --- the workflow that calls it ------------------------------------------------------------
 wf=$(cat "$WF")
-has "$wf" 'release:' && has "$wf" 'types: [published]' && pass "trigger" "fires on release: published" || fail "trigger" "does not fire on release: published"
+if grep -Eq '^[[:space:]]*release:' <<<"$wf"; then fail "trigger" "still fires on a release event, racing the tap"; else pass "trigger" "no release trigger; manual only"; fi
 has "$wf" 'workflow_dispatch:' && has "$wf" 'tag:' && pass "manual" "can re-check an old tag by dispatch" || fail "manual" "has no tag input for a manual run"
 has "$wf" 'ubuntu-latest' && has "$wf" 'macos-latest' && pass "both-hosts" "runs on ubuntu-latest and macos-latest" || fail "both-hosts" "does not run on both hosted OSes"
 has "$wf" 'bash scripts/check-brew-install.sh' && pass "calls-gate" "calls the gate script verbatim" || fail "calls-gate" "does not call scripts/check-brew-install.sh"
-has "$wf" 'github.event.release.tag_name' && pass "tag-from-event" "takes the tag from the release event" || fail "tag-from-event" "does not take the tag from the release event"
+has "$wf" 'TAG: ${{ inputs.tag }}' && pass "tag-from-event" "takes the tag from the dispatch input" || fail "tag-from-event" "does not take the tag from the dispatch input"
 # A pinned TAG value would make the leg pass or fail on a version nobody chose.
 if grep -Eq 'TAG: *v?[0-9]+\.[0-9]+' <<<"$wf"; then
   fail "no-pinned-tag" "the workflow pins a literal TAG: $(grep -Eo 'TAG: *v?[0-9]+\.[0-9]+' <<<"$wf" | head -n 1)"
 else
   pass "no-pinned-tag" "the workflow pins no literal TAG"
 fi
-# Prereleases never reach the tap; asserting one would be red by design.
-has "$wf" "release.prerelease" && pass "skip-prerelease" "skips a prerelease release" || fail "skip-prerelease" "would go red on a prerelease by design"
 
 echo "=== results: $PASS passed, $FAIL failed ==="
 [[ $FAIL -eq 0 ]] || exit 1
