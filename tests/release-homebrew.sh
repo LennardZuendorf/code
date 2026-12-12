@@ -353,6 +353,24 @@ if command -v ruby >/dev/null 2>&1; then
 else
   echo "  SKIP [ruby-syntax] ruby not installed"
 fi
+# ---- render entry point: run from a different cwd with relative args ------------
+RENDER="$TPL/render"
+RX="$SCRATCH/render-cwd"
+mkdir -p "$RX"
+cp -R "$D1" "$RX/rel"
+OUT="$(cd "$RX" && sh "$RENDER" rel out 2>&1)"; RC=$?
+[[ $RC -eq 0 ]] && pass "entry-ok" "render entry point exits 0 from another cwd" || fail "entry-ok" "exit $RC: $OUT"
+ENTRY_FILES="$(cd "$RX/out" 2>/dev/null && find . -type f | LC_ALL=C sort | tr '\n' ' ')"
+[[ "$ENTRY_FILES" == "./Formula/vibe-kit.rb " ]] && pass "entry-files" "writes exactly Formula/vibe-kit.rb" || fail "entry-files" "wrote: $ENTRY_FILES"
+ENTRY_OK=1
+while read -r sum name; do
+  grep -q "/$name\"" "$RX/out/Formula/vibe-kit.rb" 2>/dev/null && grep -q "sha256 \"$sum\"" "$RX/out/Formula/vibe-kit.rb" 2>/dev/null || ENTRY_OK=0
+done <"$D1/SHA256SUMS"
+[[ $ENTRY_OK -eq 1 ]] && pass "entry-sums" "url and sha256 lines match SHA256SUMS" || fail "entry-sums" "formula does not match the fixture SHA256SUMS"
+OUT="$(cd "$RX" && sh "$RENDER" nope out2 2>&1)"; RC=$?
+if [[ $RC -ne 0 && ! -e "$RX/out2/Formula/vibe-kit.rb" ]]; then pass "entry-fail" "bad release dir fails and leaves no partial file"; else fail "entry-fail" "exit $RC, partial file present"; fi
+[[ -x "$RENDER" ]] && pass "entry-exec" "render is executable" || fail "entry-exec" "render is not executable"
+
 OUT="$(sh -n "$HB" 2>&1)"; RC=$?
 [[ $RC -eq 0 ]] && pass "posix-sh" "the renderer parses as POSIX sh" || fail "posix-sh" "$OUT"
 if command -v shellcheck >/dev/null 2>&1; then
